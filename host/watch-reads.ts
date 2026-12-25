@@ -1,5 +1,5 @@
 import { type BadLock, deleteLock, type LockOfARun, readLocks, withTheRunOfTheLock } from "../github/claim.ts";
-import { faultOfTheLabels, placeLabel } from "../github/names.ts";
+import { faultOfTheLabels, hasLabel, placeLabel } from "../github/names.ts";
 import { type ListedIssue, pollRepository } from "../github/poll.ts";
 import type { IssueRead } from "../github/read.ts";
 import { checkWatchPage } from "../github/watch-page.ts";
@@ -9,6 +9,7 @@ import type { LocalRunHere } from "./machine.ts";
 import { issuesWhoseRunGotNotes } from "./notes.ts";
 import type { Settings } from "./settings.ts";
 import { scheduleIssues, specCandidates } from "./spec-schedule.ts";
+import { SPEC_LOCK } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
 import { emptyLandingMemory, type LandingMemory, observePullRequests, withLandings } from "./watch-landing.ts";
 
@@ -22,7 +23,7 @@ type ThisMachineHere = { readonly places: readonly string[]; readonly localIssue
 export function whatMatters(listed: readonly ListedIssue[], machine: ThisMachineHere): Matter {
 	const changeOf = new Map(listed.map((issue) => [issue.number, issue.change]));
 	const labels = machine.places.map(placeLabel);
-	const labelled = listed.filter((issue) => issue.labels.some((label) => labels.includes(label)));
+	const labelled = listed.filter((issue) => issue.labels.some((label) => hasLabel(labels, label)));
 	const all = new Set([...labelled.map((issue) => issue.number), ...machine.localIssues]);
 	specCandidates(listed, all);
 	const labelsOf = new Map(listed.map((issue) => [issue.number, issue.labels]));
@@ -37,7 +38,7 @@ export type LocksOfThisTick = {
 export function locksOfThisTick(host: Host): LocksOfThisTick {
 	const { locks, bad } = readLocks(host.locks);
 	for (const lock of locks) {
-		if (lock.attempt === 0 && lock.data.role === "reviewer" && lock.data.expiresAt <= host.now()) {
+		if (lock.attempt === SPEC_LOCK.attempt && lock.data.role === SPEC_LOCK.role && lock.data.expiresAt <= host.now()) {
 			deleteLock(host.locks, lock.issue, lock.sha);
 		}
 	}

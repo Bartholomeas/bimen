@@ -1,18 +1,19 @@
 import { isDeepStrictEqual } from "node:util";
 import { shaOfLock } from "../github/claim.ts";
+import { hasLabel, hasPlaceLabel, STOP_LABEL } from "../github/names.ts";
 import type { ListedIssue } from "../github/poll.ts";
-import type { IssueRead } from "../github/read.ts";
+import { type IssueRead, issueRequest } from "../github/read.ts";
 import { type IssueGraph, readIssueGraph } from "../github/spec-graph.ts";
 import type { IssueView } from "../loop/world.ts";
 import { messageOf } from "./error-facts.ts";
 import { readIssueAtMerge, readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
-import { type Progress, agentReady as ready, specProgress } from "./spec-progress.ts";
+import { type Progress, specProgress } from "./spec-progress.ts";
 import { alreadyReported } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
 import type { IssuesOfThisTick } from "./watch-reads.ts";
 
-const assigned = (row: ListedIssue) => row.labels.some((label) => label.startsWith("run:"));
+const assigned = (row: ListedIssue) => hasPlaceLabel(row.labels);
 
 export function specCandidates(listed: readonly ListedIssue[], selected: Set<number>) {
 	const parents = new Set(listed.filter(assigned).map((row) => row.number));
@@ -24,7 +25,7 @@ export function specCandidates(listed: readonly ListedIssue[], selected: Set<num
 	}
 	for (const row of listed) {
 		const parent = row.graph?.parent;
-		if (parent && selected.has(parent) && parents.has(parent) && ready(row.labels)) {
+		if (parent && selected.has(parent) && parents.has(parent) && !row.graph?.total) {
 			selected.add(row.number);
 		}
 	}
@@ -79,11 +80,12 @@ function asTicket(child: IssueRead, parent: IssueRead, progress: Progress): Issu
 	const { graph, view } = child;
 	const { schedule: _schedule, ...rest } = view;
 	const place = view.place ?? parent.view.place;
-	const ticket = { ...child, specification: parent.issue, view: { ...rest, place } };
+	const inputs = view.place === undefined ? [issueRequest(child.issue), ...view.inputs] : view.inputs;
+	const ticket = { ...child, specification: parent.issue, view: { ...rest, place, inputs } };
 	if (parent.view.stop || !parent.view.open) {
 		return stopped(ticket);
 	}
-	if (!graph || graph.total || !ready(child.issue.labels) || view.role !== "builder" || progress.gate === "merged") {
+	if (!graph || graph.total || view.role !== "builder" || progress.gate === "merged") {
 		return waiting(ticket);
 	}
 	const repair = progress.latest === child.issue.number && (progress.gate === "changes" || progress.gate === "failed");
@@ -120,12 +122,12 @@ function planSpec(host: Host, issues: IssuesOfThisTick, parent: IssueRead, child
 	}
 }
 
-function assignmentEnded(local: LocalRunHere | undefined, read: IssueRead, graph: IssueGraph, grouped: boolean) {
+function assignmentEnded(local: LocalRunHere | undefined, graph: IssueGraph, grouped: boolean) {
 	if (!local || local.facts.review || graph.incomplete) {
 		return false;
 	}
 	const spec = local.facts.specification;
-	return graph.total > 0 || (spec ? !grouped || spec !== graph.parent || !ready(read.issue.labels) : grouped);
+	return graph.total > 0 || (spec ? !grouped || spec !== graph.parent : grouped);
 }
 
 function planGroups(
@@ -176,7 +178,7 @@ export function scheduleIssues(
 		const parent = graph.parent ? index.get(graph.parent) : undefined;
 		const grouped = parent !== undefined && assigned(parent);
 		const local = runs.find((run) => run.facts.repository === host.repository && run.facts.issue === number);
-		if (assignmentEnded(local, read, graph, grouped) || parent?.labels.includes("stop")) {
+		if (assignmentEnded(local, graph, grouped) || (parent && hasLabel(parent.labels, STOP_LABEL))) {
 			issues.set(number, stopped(read));
 			continue;
 		}
@@ -198,8 +200,8 @@ function verifiedBlockers(host: Host, parent: IssueRead, graph: IssueGraph, publ
 			throw new Error(`Cannot verify blocker #${number} in this specification`);
 		}
 		const blocker = readIssueForTick(host, number, true);
-		if (!ready(blocker.issue.labels) || shaOfLock(host.locks, number)) {
-			throw new Error(`Blocker #${number} is not an idle agent ticket`);
+		if (shaOfLock(host.locks, number)) {
+			throw new Error(`Blocker #${number} is still locked`);
 		}
 		reads.push({ ...blocker, graph: relation });
 		for (const dependency of relation.blockers) {
@@ -227,7 +229,7 @@ export function freshAssignment(host: Host, prior: IssueRead, publishing?: strin
 	if (!prior.specification) {
 		if (graph.parent) {
 			const fields = readIssueAtMerge(host, graph.parent);
-			if (fields.labels.includes("stop") || fields.labels.some((label) => label.startsWith("run:"))) {
+			if (hasLabel(fields.labels, STOP_LABEL) || hasPlaceLabel(fields.labels)) {
 				return undefined;
 			}
 		}

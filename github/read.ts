@@ -129,6 +129,12 @@ export function issueAndCommentsUnchanged(
 }
 
 export const ID_OF_THE_ISSUE_AS_INPUT = "issue";
+export const issueRequest = (issue: IssueText): Input => ({
+	id: ID_OF_THE_ISSUE_AS_INPUT,
+	kind: "request",
+	at: issue.at,
+});
+
 export function readIssue(
 	gh: Exec,
 	repository: string,
@@ -144,10 +150,10 @@ export function readIssue(
 	const ofComments = commentInputs(gh, repository, comments, markAuthor);
 	const inputs: Input[] = [...ofComments.inputs];
 	const texts = new Map<string, InputText>(ofComments.texts.map((text) => [text.id, text]));
-	if (labels.place !== undefined || issue.labels.includes("ready-for-agent")) {
-		inputs.push({ id: ID_OF_THE_ISSUE_AS_INPUT, kind: "request", at: issue.at });
-		const byABot = authorIsABot ? { byABot: true } : {};
-		texts.set(ID_OF_THE_ISSUE_AS_INPUT, { id: ID_OF_THE_ISSUE_AS_INPUT, author, at: issue.at, body: "", ...byABot });
+	const byABot = authorIsABot ? { byABot: true } : {};
+	texts.set(ID_OF_THE_ISSUE_AS_INPUT, { id: ID_OF_THE_ISSUE_AS_INPUT, author, at: issue.at, body: "", ...byABot });
+	if (labels.place !== undefined) {
+		inputs.push(issueRequest(issue));
 	}
 	const marks = marksIn(comments, markAuthor);
 	const stop = labels.stop ? readStopLabel(gh, repository, number, comments, markAuthor) : undefined;

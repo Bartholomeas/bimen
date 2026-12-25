@@ -26,6 +26,8 @@ const RUN_BRANCH = /^run\/[1-9]\d*$/;
 const RUN_ID = /^(.+)-(\d+)-([a-z]+)-(\d+)$/;
 
 export const placeLabel = (place: string) => `${PLACE_PREFIX}${place}`;
+export const hasPlaceLabel = (labels: readonly string[]) =>
+	labels.some((label) => label.toLowerCase().startsWith(PLACE_PREFIX));
 
 export function runId(name: RunName): string {
 	return `${name.repository}-${name.issue}-${name.role}-${name.attempt}`;
@@ -45,6 +47,7 @@ export function parseRunId(id: string): RunName | undefined {
 export const branchName = (issue: number) => `${BRANCH_PREFIX}${issue}`;
 export const isARunBranch = (branch: string) => RUN_BRANCH.test(branch);
 export const sameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
+export const hasLabel = (labels: readonly string[], name: string) => labels.some((label) => sameName(label, name));
 
 export const isKnowledgeMaintenance = (labels: readonly string[]) =>
 	labels.some((label) => sameName(label, "knowledge-maintenance"));
@@ -68,9 +71,9 @@ export function readLabels(labels: readonly string[]): IssueLabels {
 	return {
 		place: oneValueOf(labels, PLACE_PREFIX),
 		role: roleOfAnIssueNamed(oneValueOf(labels, ROLE_PREFIX)),
-		needsOwner: labels.some((label) => sameName(label, NEEDS_OWNER_LABEL)),
-		stop: labels.some((label) => sameName(label, STOP_LABEL)),
-		fast: labels.some((label) => sameName(label, FAST_LABEL)),
+		needsOwner: hasLabel(labels, NEEDS_OWNER_LABEL),
+		stop: hasLabel(labels, STOP_LABEL),
+		fast: hasLabel(labels, FAST_LABEL),
 	};
 }
 

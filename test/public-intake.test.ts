@@ -143,6 +143,7 @@ test("no claim for a labelled report, edit, outside assignment or incomplete his
 		},
 		{ timelineItems: page([]) },
 		{ labels: page([]) },
+		{ labels: page([]), timelineItems: page([]) },
 		{ timelineItems: page([assigned, { ...assigned, __typename: "UnlabeledEvent" }]) },
 		{ timelineItems: { ...page([assigned]), pageInfo: { hasNextPage: true } } },
 		{ labels: { ...page([label]), totalCount: 2 } },

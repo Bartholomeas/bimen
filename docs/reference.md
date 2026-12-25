@@ -24,7 +24,7 @@ There are two roles:
 | builder | none | Changes code and ends with a pull request. |
 | reviewer | set by code | Reviews the pull request of a builder. |
 
-For [one Draft PR per specification](how-it-works.md#one-draft-for-a-specification), place `run:<place>` on the parent and `ready-for-agent` on its direct tickets. Use native dependencies for ordering. Review and merge the combined revision yourself.
+For [one Draft PR per specification](how-it-works.md#one-draft-for-a-specification), put `run:<place>` on the parent. Direct tickets inherit the place unless the repository pins a task owner. Use `stop` to hold individual tickets and native dependencies for ordering. Review and merge the combined revision yourself.
 
 ## Install and setup
 

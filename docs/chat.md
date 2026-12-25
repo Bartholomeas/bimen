@@ -49,9 +49,10 @@ Choose the next action
   relevant promise and one acceptance example in each trusted assignment.
   When preparing several existing children in a trusted Limen checkout,
   use the outcome command's --draft mode below with the approved brief.
-  For one combined draft, mark eligible direct children `ready-for-agent`
-  and place `run:<place>` on the parent. Use native GitHub dependencies,
-  not prose, to order them. Keep decisions that change the product with me.
+  For one combined draft, put `run:<place>` on the parent. Check all direct
+  tickets first. They inherit the place unless the repository pins a task
+  owner. Use `stop` to hold a ticket and native GitHub dependencies to order
+  the work. Keep decisions that change the product with me.
 - Before dispatch, verify a trusted private target, an eligible place for
   this repo and the review and merge policy. A place is a capability, not a
   model. A label's existence isn't proof. For example, on a relevant host,

@@ -2,6 +2,7 @@ import { whatTheOutcomeDoes } from "../extension/roles.ts";
 import { readObject } from "../github/api-json.ts";
 import { checksOrNoCheckOf, repositoryHasWorkflows } from "../github/checks.ts";
 import { permissionsLookedUpOnce } from "../github/comments.ts";
+import { hasLabel, REVIEW_LABEL } from "../github/names.ts";
 import type { IssueRead } from "../github/read.ts";
 import { readRepositoryRule } from "../github/repository-rule.ts";
 import { type ReviewFacts, reviewFactsOf } from "../github/reviews.ts";
@@ -19,10 +20,6 @@ export type Progress = {
 	readonly latest?: number;
 };
 
-export const agentReady = (labels: readonly string[]) =>
-	labels.includes("ready-for-agent") &&
-	!["ready-for-human", "needs-info", "needs-triage"].some((name) => labels.includes(name));
-
 function verifiedTickets(host: Host, draft: SpecDraft, children: readonly IssueRead[]) {
 	const candidates = new Map(children.map((child) => [child.issue.number, child]));
 	const integrated = new Set<number>();
@@ -36,7 +33,7 @@ function verifiedTickets(host: Host, draft: SpecDraft, children: readonly IssueR
 			return false;
 		}
 		candidates.delete(number);
-		if (!agentReady(child.issue.labels) || !draft.tickets.includes(number) || !graph.blockers.every(verify)) {
+		if (!draft.tickets.includes(number) || !graph.blockers.every(verify)) {
 			return false;
 		}
 		if (!contains(host, draft, child)) {
@@ -63,6 +60,7 @@ function contains(host: Host, draft: SpecDraft, read: IssueRead): boolean {
 	return includesCommit(host, draft.head, mark.commit);
 }
 
+const MAX_CACHED_COMPARISONS = 4096;
 const ancestry = new Set<string>();
 
 function includesCommit(host: Host, head: string, commit: string) {
@@ -74,7 +72,7 @@ function includesCommit(host: Host, head: string, commit: string) {
 	if (comparison.status !== "ahead" || comparison.behind_by !== 0) {
 		return false;
 	}
-	if (ancestry.size >= 4096) {
+	if (ancestry.size >= MAX_CACHED_COMPARISONS) {
 		ancestry.clear();
 	}
 	ancestry.add(path);
@@ -113,7 +111,8 @@ function gateOf(host: Host, parent: IssueRead, draft: SpecDraft): Pick<Progress,
 		feedback.inputs.length > 0 ||
 		host.taskOwnerId ||
 		policy.rule.review === "always" ||
-		(policy.rule.review === "label" && (parent.issue.labels.includes("review") || draft.labels.includes("review")));
+		(policy.rule.review === "label" &&
+			(hasLabel(parent.issue.labels, REVIEW_LABEL) || hasLabel(draft.labels, REVIEW_LABEL)));
 	if (required && host.whyNoReviewerRun !== undefined) {
 		throw new Error(host.whyNoReviewerRun);
 	}

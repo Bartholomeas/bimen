@@ -188,7 +188,7 @@ function completePage(page: Fields) {
 const controlled = (name: string) =>
 	name.startsWith(PLACE_PREFIX) ||
 	name.startsWith(ROLE_PREFIX) ||
-	[NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL, "ready-for-agent"].includes(name) ||
+	[NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL].includes(name) ||
 	isKnowledgeMaintenance([name]);
 
 function assignedLabels(task: Fields, id: number, writer: string) {
@@ -217,7 +217,7 @@ function assignedLabels(task: Fields, id: number, writer: string) {
 		}
 	}
 	if (
-		(!readLabels(labels).place && !labels.includes("ready-for-agent")) ||
+		!readLabels(labels).place ||
 		labels.length !== applied.size ||
 		labels.some((label) => !applied.has(label.toLowerCase()))
 	) {

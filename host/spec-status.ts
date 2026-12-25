@@ -13,11 +13,13 @@ import { readIssueForTick } from "./issue-read.ts";
 import { specProgress } from "./spec-progress.ts";
 import { type Host, repositoryName, type TickState } from "./tick-state.ts";
 
+export const SPEC_LOCK = { role: "reviewer", attempt: 0 } as const;
+
 export function withSpecLock<T>(host: Host, issue: number, write: (lock: Lock) => T): T | undefined {
-	const run = runId({ repository: repositoryName(host.repository), issue, role: "reviewer", attempt: 0 });
+	const run = runId({ repository: repositoryName(host.repository), issue, ...SPEC_LOCK });
 	const data = {
 		run,
-		role: "reviewer",
+		role: SPEC_LOCK.role,
 		sawUpTo: 0,
 		machine: host.machine,
 		build: host.build,

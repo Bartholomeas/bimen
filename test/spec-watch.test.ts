@@ -9,13 +9,12 @@ import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { ALPHA, FAKE_MODEL, watchWorld } from "./watch-world.ts";
 
 const api = await fakeGitHubOfThisFile();
-const ready = ["ready-for-agent"];
 function specification() {
 	const world = watchWorld([ALPHA], { realPauseMs: 20 });
 	world.writeConfig({ repositories: [ALPHA], places: ["mac"], engine: FAKE_MODEL });
 	const github = world.githubOf(ALPHA);
 	const parent = github.addIssue({ number: 7, labels: ["run:mac"] });
-	const ticket = (number: number, labels = ready) => github.addIssue({ number, parent: 7, labels: [...labels] });
+	const ticket = (number: number, labels: string[] = []) => github.addIssue({ number, parent: 7, labels });
 	world.afterEachTick.push(({ number }) => {
 		if (number > 40) {
 			world.controller.abort();
@@ -98,19 +97,20 @@ test(
 );
 
 test(
-	"human, triage, cyclic, missing and external blockers wait even with explicit placement; needs-owner is local",
+	"stop, needs-owner, cyclic, missing and external blockers hold only the affected tickets",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const { world, github, ticket } = specification();
-		for (const [index, label] of ["ready-for-human", "needs-info", "needs-triage", "needs-owner"].entries()) {
-			ticket(10 + index, [...ready, label, "run:mac"]);
-		}
-		ticket(14, []).body = "No readiness";
+		ticket(10, ["stop"]);
+		ticket(11, ["needs-owner"]);
+		ticket(12, ["run:mac", "stop"]);
+		ticket(13, ["run:mac", "needs-owner"]);
+		ticket(14, ["run:linux"]);
 		ticket(15).blockers = [16];
 		ticket(16).blockers = [15];
-		ticket(17, [...ready, "run:mac"]).blockers = [99];
+		ticket(17, ["run:mac"]).blockers = [99];
 		github.addIssue({ number: 20 });
-		ticket(18, [...ready, "run:mac"]).blockers = [20];
+		ticket(18, ["run:mac"]).blockers = [20];
 		ticket(19);
 		world.afterEachTick.push(() => {
 			if (github.pullRequests.length) {
@@ -129,7 +129,7 @@ test(
 	},
 );
 
-test("new dependencies and human reassignment invalidate integrated work", TEST_THAT_STARTS_PROCESSES, async () => {
+test("new dependencies and owner holds invalidate integrated work", TEST_THAT_STARTS_PROCESSES, async () => {
 	const { world, github, ticket } = specification();
 	const first = ticket(8);
 	const second = ticket(9);
@@ -152,11 +152,11 @@ test("new dependencies and human reassignment invalidate integrated work", TEST_
 				external.state = "closed";
 			}
 		} else if (stage === 3 && pull.body.includes("Closes #9")) {
-			first.labels.push("ready-for-human");
+			first.labels.push("needs-owner");
 			stage++;
 		} else if (stage === 4) {
 			assert.equal(notified, false);
-			first.labels = [...ready];
+			first.labels = [];
 			first.blockers = [9];
 			stage++;
 		} else if (stage === 5) {
@@ -172,10 +172,33 @@ test("new dependencies and human reassignment invalidate integrated work", TEST_
 	assert.equal(stage, 7, world.lines.join("\n"));
 });
 
+test(
+	"an active specification picks up new direct tickets but not grandchildren",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const { world, github, ticket } = specification();
+		ticket(8);
+		github.addIssue({ number: 9, parent: 8 });
+		world.afterEachTick.push(({ number }) => {
+			if (number === 1) {
+				assert.deepEqual(localRunsHere(world.runsRoot), []);
+				ticket(10);
+			}
+			if (github.pullRequests.length) {
+				world.controller.abort();
+			}
+		});
+		assert.equal(await world.watch(), 0);
+		assert.deepEqual(github.pullRequests[0]?.body.match(/^Closes #\d+$/gm), ["Closes #10"], world.lines.join("\n"));
+		assert.deepEqual(runMarksOf(github, 8), []);
+		assert.deepEqual(runMarksOf(github, 9), []);
+	},
+);
+
 test("closing the assigned parent cannot dispatch a standalone child", TEST_THAT_STARTS_PROCESSES, async () => {
 	const { world, github, parent, ticket } = specification();
 	parent.state = "closed";
-	ticket(8, [...ready, "run:mac"]);
+	ticket(8, ["run:mac"]);
 	world.afterEachTick.push(({ number }) => {
 		assert.deepEqual(localRunsHere(world.runsRoot), []);
 		if (number === 2) {
@@ -188,11 +211,11 @@ test("closing the assigned parent cannot dispatch a standalone child", TEST_THAT
 
 test("parent stop ends the active child and prevents new starts", TEST_THAT_STARTS_PROCESSES, async () => {
 	const { world, github, parent, ticket } = specification();
-	ticket(8, [...ready, "run:mac"]).body = "Fake engine: wait-for-the-test";
+	ticket(8).body = "Fake engine: wait-for-the-test";
 	world.afterEachTick.push(({ number }) => {
 		if (number === 1) {
 			assert.equal(localRunsHere(world.runsRoot)[0]?.facts.issue, 8);
-			parent.labels.push("stop");
+			parent.labels.push("STOP");
 			ticket(9);
 		}
 		if (number === 5) {
@@ -242,7 +265,7 @@ test(
 test("required review is on the combined head and never auto-merges", TEST_THAT_STARTS_PROCESSES, async () => {
 	const review = reviewWorld(api, "Fake reviewer: request-changes 1");
 	const { world, github } = review;
-	github.addIssue({ number: 8, parent: 7, labels: [...ready] });
+	github.addIssue({ number: 8, parent: 7 });
 	review.stopWhen(() => github.comments.some((row) => row.issue === 7 && row.body.includes("<!-- limen-spec ")));
 	try {
 		assert.equal(await world.watch(), 0);
