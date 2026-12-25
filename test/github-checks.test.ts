@@ -129,3 +129,63 @@ test("a fast track needs a successful check run or commit status, and a failure 
 	assert.equal(checksOfTheHead([greenRun], "pending", []), "passed");
 	assert.equal(checksOfTheHead([{ ...greenRun, status: "queued", conclusion: null }], "pending", []), "pending");
 });
+
+const TITLE_WORKFLOW = 11;
+const OTHER_WORKFLOW = 22;
+const actionsRun = (suite: number, workflow: number, fields: object = {}) => ({
+	check_suite_id: suite,
+	workflow_id: workflow,
+	event: "pull_request",
+	head_branch: "run/1",
+	...fields,
+});
+const titleRun = (suite: number, conclusion: string | null, startedAt: string) => ({
+	id: suite,
+	name: "title",
+	head_sha: HEAD,
+	status: conclusion === null ? "in_progress" : "completed",
+	conclusion,
+	started_at: startedAt,
+	app: { id: 15368 },
+	check_suite: { id: suite },
+});
+const EARLIER = "2026-01-01T10:00:00Z";
+const LATER = "2026-01-01T11:00:00Z";
+const ghWithRuns = (runs: readonly object[], actionsRuns?: readonly object[]) =>
+	ghThatAnswers({
+		[`repos/${REPOSITORY}/commits/${HEAD}/check-runs`]: [{ total_count: runs.length, check_runs: runs }],
+		[`repos/${REPOSITORY}/commits/${HEAD}/status`]: { state: "pending", statuses: [] },
+		...(actionsRuns && {
+			[`repos/${REPOSITORY}/actions/runs?head_sha=${HEAD}`]: [{ workflow_runs: actionsRuns }],
+		}),
+	});
+
+test("a failure that a later run of the same check in the same workflow replaced does not count, and a later run that did not finish makes the checks pending", () => {
+	const actions = [actionsRun(1, TITLE_WORKFLOW), actionsRun(2, TITLE_WORKFLOW)];
+	const green = ghWithRuns([titleRun(2, "success", LATER), titleRun(1, "failure", EARLIER)], actions);
+	assert.equal(checksOf(green, REPOSITORY, HEAD), "passed");
+	assert.deepEqual(
+		checksOn(green, REPOSITORY, HEAD).map((each) => each.conclusion),
+		["success"],
+	);
+	const running = ghWithRuns([titleRun(2, null, LATER), titleRun(1, "failure", EARLIER)], actions);
+	assert.equal(checksOf(running, REPOSITORY, HEAD), "pending");
+});
+
+test("a failure stays when the later run of the same name is skipped, or is of another workflow, event or branch, or is older, or the workflows cannot be read", () => {
+	const runs = [titleRun(2, "success", LATER), titleRun(1, "failure", EARLIER)];
+	const first = actionsRun(1, TITLE_WORKFLOW);
+	for (const second of [
+		actionsRun(2, OTHER_WORKFLOW),
+		actionsRun(2, TITLE_WORKFLOW, { event: "push" }),
+		actionsRun(2, TITLE_WORKFLOW, { head_branch: "other" }),
+	]) {
+		assert.equal(checksOf(ghWithRuns(runs, [first, second]), REPOSITORY, HEAD), "failed");
+	}
+	const same = [first, actionsRun(2, TITLE_WORKFLOW)];
+	const skipped = [titleRun(2, "skipped", LATER), titleRun(1, "failure", EARLIER)];
+	assert.equal(checksOf(ghWithRuns(skipped, same), REPOSITORY, HEAD), "failed");
+	const failedLast = [titleRun(2, "failure", LATER), titleRun(1, "success", EARLIER)];
+	assert.equal(checksOf(ghWithRuns(failedLast, same), REPOSITORY, HEAD), "failed");
+	assert.equal(checksOf(ghWithRuns(runs), REPOSITORY, HEAD), "failed");
+});

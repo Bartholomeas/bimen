@@ -10,6 +10,7 @@ const ALLOWED = {
 		metadata: "read",
 		checks: "read",
 		statuses: "read",
+		actions: "read",
 	},
 	reviewer: {
 		contents: "write",
@@ -20,7 +21,7 @@ const ALLOWED = {
 		statuses: "read",
 	},
 };
-const NEVER_GRANTED = ["workflows", "administration", "secrets", "actions"];
+const NEVER_GRANTED = ["workflows", "administration", "secrets"];
 
 test("each manifest holds only the allowed permissions, at the allowed level", () => {
 	for (const role of APP_ROLES) {
