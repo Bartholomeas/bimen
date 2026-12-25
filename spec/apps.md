@@ -34,7 +34,7 @@ With `--organization <name>`, the form goes to the settings of the organization,
 | `checks` | read | read | Code reads the checks and the combined status of a head before a review and before a merge. This row is the read of the check runs (`repos/<repo>/commits/<sha>/check-runs`). |
 | `statuses` | read | read | Code reads the checks and the combined status of a head before a review and before a merge. This row is the read of the combined status (`repos/<repo>/commits/<sha>/status`). |
 
-The builder alone also asks for `actions` (read). Code reads the runs of a head (`repos/<repo>/actions/runs?head_sha=<sha>`) when a later check run of the same name may have replaced a failed one. Two workflows may hold a job of one name, so the name alone cannot say it. Without the permission every check run counts.
+The builder alone also asks for `actions` (read). Code reads the runs of a head (`repos/<repo>/actions/runs?head_sha=<sha>`) when a later check run of the same name may have replaced a failed one. Two workflows may hold a job of one name, so the name alone cannot say it. Only a run of the same workflow for the same pull request replaces a failure; a push or manual run replaces none, because its inputs are unknown. Without the permission every check run counts.
 
 Why the reviewer has `contents: write` (decided by the owner on 2026-11-21): GitHub counts an approval for a required review only when the reviewer has write access to the repository. Seen on GitHub on 2026-11-21: with one required review on `main`, the approval of the reviewer App with `contents: read` did not count ("At least 1 approving review is required by reviewers with write access").
 

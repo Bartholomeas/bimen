@@ -196,6 +196,8 @@ test("a failure stays when it is not certain that the later run is of the same w
 	for (const fields of [
 		{ workflow_id: undefined },
 		{ event: "" },
+		{ event: "workflow_dispatch", pull_requests: [] },
+		{ event: "push" },
 		{ head_branch: null },
 		{ pull_requests: [] },
 		{ pull_requests: [{ number: 1 }, { number: 2 }] },

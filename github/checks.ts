@@ -74,15 +74,14 @@ function workflowsOf(gh: Exec, repository: string, head: string): Map<unknown, s
 
 function originOf(run: Fields): string | undefined {
 	const { workflow_id: workflow, event, head_branch: branch, pull_requests: pulls } = run;
-	if (typeof workflow !== "number" || !event || !branch) {
+	const [pull, ...others] = Array.isArray(pulls) ? pulls : [];
+	const number = pull === undefined ? undefined : fieldsOf(pull, "a pull request of a run").number;
+	const onOnePullRequest =
+		String(event).startsWith("pull_request") && others.length === 0 && typeof number === "number";
+	if (typeof workflow !== "number" || !branch || !onOnePullRequest) {
 		return undefined;
 	}
-	const onPullRequest = String(event).startsWith("pull_request");
-	const numbers = Array.isArray(pulls) ? pulls.map((pull) => fieldsOf(pull, "a pull request of a run").number) : [];
-	if (onPullRequest && (numbers.length !== 1 || typeof numbers[0] !== "number")) {
-		return undefined;
-	}
-	return JSON.stringify([workflow, event, branch, onPullRequest ? numbers[0] : null]);
+	return JSON.stringify([workflow, event, branch, number]);
 }
 
 const nestedId = (value: unknown) => (typeof value === "object" && value !== null && "id" in value ? value.id : null);
