@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { missingPin } from "../extension/knowledge.ts";
 import { TASK_FILE } from "../extension/record.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
@@ -8,6 +9,7 @@ import type { FixOfAPullRequest, ReviewOfAPullRequest, RunMark } from "../loop/w
 import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
+import { writeCleanupScaffold } from "./cleanup-closure.ts";
 import { seedFor } from "./dependency-seed.ts";
 import { extensionOfTheProvider, startEngine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
@@ -69,6 +71,23 @@ function variablesLineOf(sandbox: SandboxChoice) {
 	return line === undefined ? {} : { commandVariablesLine: line };
 }
 
+function cleanupAtStart(host: Host, record: string, prompt: string) {
+	if (!host.cleanupWork) {
+		return {};
+	}
+	writeCleanupScaffold(record, prompt);
+	return { cleanupWork: true, cleanupPlatform: process.platform } as const;
+}
+
+function sandboxForRun(host: Host, current: SandboxChoice, run: string, knowledge: SandboxChoice["knowledge"]) {
+	const managedE2e = host.managedE2e?.(run, current.name, current.shared);
+	return {
+		...current,
+		...(knowledge ? { knowledge } : {}),
+		...(managedE2e ? { managedE2e } : {}),
+	};
+}
+
 function startLocally(tick: TickState, claimed: Claimed): Started {
 	const { host, read } = tick;
 	const { mark, branch, now } = claimed;
@@ -80,6 +99,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		return fixedPrompt;
 	}
 	writeFixedPrompt(folder, fixedPrompt.text);
+	const cleanup = cleanupAtStart(host, folder.record, fixedPrompt.text);
 	const review = claimed.review && { pullRequest: claimed.review.pullRequest, commit: workspace.head };
 	const details = blockAfterTheTask(tick, claimed, workspace);
 	const current = host.sandboxAtStart?.() ?? host.sandbox;
@@ -89,7 +109,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 			fault: "A required knowledge source is not approved on this machine. Check the project pins and machine grants.",
 		};
 	}
-	const sandbox = knowledge ? { ...current, knowledge } : current;
+	const sandbox = sandboxForRun(host, current, basename(folder.root), knowledge);
 	const message = firstMessage({
 		run: mark.run,
 		role: mark.role,
@@ -136,6 +156,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		model: modelLabel(host.engine),
 		...(host.fullBuild?.startsWith(host.build) ? { releaseCommit: host.fullBuild } : {}),
 		sandbox: sandbox.name,
+		...cleanup,
 		...(claimed.fix?.blocker === "checks-failed" ? { checksFailedRepair: true } : {}),
 		...(isKnowledgeMaintenance(read.issue.labels) ? { knowledgeMaintenance: true } : {}),
 		...(review ? { review } : {}),

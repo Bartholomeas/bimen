@@ -1,21 +1,26 @@
 import { parseArgs } from "node:util";
+import { watchCleanupControl } from "./cleanup-control.ts";
+import { cleanupHandshake, cleanupScopeKey } from "./cleanup-protocol.ts";
 import { COMMAND_NAME } from "./command-name.ts";
 import { configPathOf, type MachineConfig, readMachineConfig } from "./config.ts";
 import { diskAdmission } from "./disk-reserve.ts";
+import { hourlyDockerCache } from "./docker-cache.ts";
+import { e2eScope } from "./docker-cleanup-scope.ts";
+import { assessE2e, e2eProjects } from "./e2e-cleanup.ts";
 import { messageOf } from "./error-facts.ts";
 import { langfuseOf, type SendTrace } from "./langfuse.ts";
 import { limenPlacesOf } from "./limen-home.ts";
-import { liveWatchOf, takeWatchLock } from "./lock-file.ts";
+import { liveWatchOf, takeWatchLock, type WatchLock } from "./lock-file.ts";
 import {
 	endTheDrainAtTheStart,
 	localRunsHere,
-	removerOfOldRuns,
 	runsToDrain,
 	sayEachNotARunOnce,
 	sayerOfTheDrain,
 	sayerOfUnservedRuns,
 } from "./machine.ts";
 import { outageMemoryOf } from "./outage.ts";
+import { assessWork, type CleanupScope, cleanupIds, optedInRunIsOver } from "./retirement.ts";
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
 import { watchTick } from "./tick.ts";
 import { setWatchBuild } from "./watch-build.ts";
@@ -65,16 +70,113 @@ type Watch = {
 	readonly endOfTick: () => void;
 	readonly send: SendTrace | undefined;
 	readonly indexes: ReturnType<typeof workIndexes>;
+	readonly lock: WatchLock;
 };
 
+function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: () => void, stop: AbortSignal) {
+	const { config, settings, lock } = watch;
+	const enabled = config.cleanup?.work === true;
+	const newer: string[] = [];
+	const queued = new Map<string, number>();
+	let discoverE2eAt = 0;
+	const maintainDockerCache = hourlyDockerCache();
+	let handshake: ReturnType<typeof cleanupHandshake>;
+	try {
+		handshake = cleanupHandshake(root, cleanupScopeKey(config, settings, outside.platform), lock.pid);
+	} catch {
+		outside.print("Cleanup control: unverifiable-watch-lock");
+		return { tick: () => {}, close: () => Promise.resolve(), cleanupWork: false };
+	}
+	const control = watchCleanupControl(handshake, lock.held, wake, outside.print);
+	if (enabled) {
+		try {
+			for (const id of cleanupIds(root)) {
+				if (optedInRunIsOver(root, id)) {
+					queued.set(id, 0);
+				}
+			}
+		} catch {
+			outside.print("Cleanup: startup inventory unavailable.");
+		}
+	}
+	const reapE2e = (scope: CleanupScope["e2e"], active: () => boolean) => {
+		const now = outside.now();
+		if (!scope?.pin.reapE2E || now < discoverE2eAt || !lock.held()) {
+			return false;
+		}
+		discoverE2eAt = now + 60_000;
+		const project = e2eProjects(scope, false).projects.find(({ state }) => state === "eligible");
+		if (!project) {
+			return false;
+		}
+		if (active() && assessE2e(scope, project.id, "automatic", active).state === "removed") {
+			discoverE2eAt = 0;
+		}
+		return true;
+	};
+	const nextWorkspace = () => {
+		const recent = newer.shift();
+		if (recent !== undefined || !enabled) {
+			return recent;
+		}
+		const time = outside.now();
+		for (const [candidate, again] of queued) {
+			if (again <= time) {
+				return candidate;
+			}
+		}
+	};
+	const tick = (host: CleanupScope["host"], repositories: readonly string[]) => {
+		const now = outside.now;
+		const effective = { ...config, repositories };
+		const key = cleanupScopeKey(effective, settings, outside.platform);
+		const workspace: CleanupScope = {
+			root,
+			platform: outside.platform,
+			key: `${key}:${handshake.generation}`,
+			now,
+			held: lock.held,
+			host,
+		};
+		const e2e = e2eScope(workspace, effective, outside);
+		const scope = e2e ? { ...workspace, e2e } : workspace;
+		const active = () => !stop.aborted && !control.operatorPending();
+		if (stop.aborted || control.tick(scope, key) || !active()) {
+			return;
+		}
+		const id = nextWorkspace();
+		if (id === undefined) {
+			if (!reapE2e(e2e, active) && e2e) {
+				maintainDockerCache(e2e, active);
+			}
+			return;
+		}
+		const result = assessWork(scope, id, false, "automatic", active);
+		if (control.operatorPending()) {
+			queued.set(id, 0);
+		} else if (["remote", "repository-unavailable", "unverified", "issue-lock", "process"].includes(result.reason)) {
+			queued.set(id, now() + 60_000);
+		} else {
+			queued.delete(id);
+		}
+	};
+	return {
+		tick,
+		close: control.close,
+		cleanupWork: enabled,
+		cleanupDocker: config.cleanup?.docker,
+		...(enabled ? { workEnded: (id: string) => newer.push(id) } : {}),
+	};
+}
+
 async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSignal) {
-	const { config, settings, endOfTick, send, indexes } = watch;
+	const { config, settings, endOfTick, send, indexes, lock } = watch;
 	const outage = outside.outage ?? outageMemoryOf(settings.limits.outageBackoffMs);
 	const sleep = sleepThatAWakeEnds(outside.sleep);
 	const memory: WatchMemory = new Map();
-	const parts = { ...outside, outage, wake: sleep.wake, memory, indexes };
-	const runsRoot = limenPlacesOf(parts).runs;
-	const removeOldRuns = removerOfOldRuns(runsRoot, parts);
+	const runsRoot = limenPlacesOf(outside).runs;
+	const { tick: clean, close, ...cleanup } = cleanupForWatch(runsRoot, outside, watch, sleep.wake, stop);
+	const parts = { ...outside, outage, wake: sleep.wake, memory, indexes, ...cleanup };
 	const hasSpace = diskAdmission(runsRoot, parts.environment, parts.print, parts.readDisk);
 	const writers: HeldWriters = new Map();
 	const failing: FailingWriters = new Map();
@@ -83,36 +185,43 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 	const sayTheDrain = sayerOfTheDrain(runsRoot, settings.machine.machine, parts.print);
 	const sayUnservedRuns = sayerOfUnservedRuns(runsRoot, parts.print);
 	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(settings.machine.places, parts.print);
-	while (!stop.aborted) {
-		indexes.beginTick(runsRoot);
-		let tick: ActivityOfATick = ACTIVITY_OF_A_TICK_THAT_FAILED;
-		try {
-			removeOldRuns();
-			const repositories = repositoriesNow();
-			for (const repository of memory.keys()) {
-				if (!repositories.includes(repository)) {
-					memory.delete(repository);
+	try {
+		while (!stop.aborted && lock.held()) {
+			indexes.beginTick(runsRoot);
+			let tick: ActivityOfATick = ACTIVITY_OF_A_TICK_THAT_FAILED;
+			try {
+				const repositories = repositoriesNow();
+				for (const repository of memory.keys()) {
+					if (!repositories.includes(repository)) {
+						memory.delete(repository);
+					}
 				}
+				const pending = runsToDrain(runsRoot);
+				const hosts = await hostsOfThisTick(parts, settings, repositories, writers, pending);
+				const ready = repositoriesWithAWriter(repositories, hosts, failing, parts.print);
+				sayUnservedRuns(pending, repositories, ready);
+				sayTheDrain();
+				makeSureOfTheLabels(ready, hosts);
+				const admitted = hasSpace();
+				tick = watchTick(ready, hosts, memory, settings, parts.print, sayNotARun, send, () => admitted && hasSpace());
+				sayTheDrain();
+				clean((repository) => {
+					const host = hosts.get(repository);
+					return typeof host === "object" ? host : undefined;
+				}, repositories);
+			} catch (error) {
+				indexes.restrictTo([]);
+				forgetUnpolledHeads(memory);
+				parts.print(`The tick failed: ${messageOf(error)}`);
 			}
-			const pending = runsToDrain(runsRoot);
-			const hosts = await hostsOfThisTick(parts, settings, repositories, writers, pending);
-			const ready = repositoriesWithAWriter(repositories, hosts, failing, parts.print);
-			sayUnservedRuns(pending, repositories, ready);
-			sayTheDrain();
-			makeSureOfTheLabels(ready, hosts);
-			const admitted = hasSpace();
-			tick = watchTick(ready, hosts, memory, settings, parts.print, sayNotARun, send, () => admitted && hasSpace());
-			sayTheDrain();
-		} catch (error) {
-			indexes.restrictTo([]);
-			forgetUnpolledHeads(memory);
-			parts.print(`The tick failed: ${messageOf(error)}`);
+			indexes.endTick();
+			endOfTick();
+			if (!stop.aborted) {
+				await sleep.untilTheNextTick(tick, settings.tickMs, stop);
+			}
 		}
-		indexes.endTick();
-		endOfTick();
-		if (!stop.aborted) {
-			await sleep.untilTheNextTick(tick, settings.tickMs, stop);
-		}
+	} finally {
+		await close();
 	}
 }
 
@@ -157,7 +266,11 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 			parts.platform === "darwin" ? here : undefined,
 		);
 		setWatchBuild(runsRoot, lock, commit);
-		await tickUntilStopped(here, { config, settings, endOfTick: log.endOfTick, send: traces?.send, indexes }, stop);
+		await tickUntilStopped(
+			here,
+			{ config, settings, endOfTick: log.endOfTick, send: traces?.send, indexes, lock },
+			stop,
+		);
 		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
 		parts.print(
 			`${COMMAND_NAME} watch stopped after its tick. ${live} live run(s) go on. The next watch serves only configured repositories.`,

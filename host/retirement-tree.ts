@@ -1,141 +1,285 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
 	type BigIntStats,
+	closeSync,
+	constants,
+	fstatSync,
 	lstatSync,
 	opendirSync,
-	readdirSync,
-	realpathSync,
+	openSync,
+	readFileSync,
 	renameSync,
 	rmdirSync,
 	unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import { pinnedPrivateEntry, pinnedPrivateFolder, privateFolder } from "./private-inventory.ts";
-import { inputPath } from "./private-paths.ts";
-import type { RunFolder } from "./run-folder.ts";
+import { type RunFolder, WORK_FOLDER } from "./run-folder.ts";
 
-export type Target =
-	| { readonly kind: "work" }
-	| { readonly kind: "cache"; readonly path: string; readonly recipe: string };
 const EXACT = { bigint: true } as const;
 const MOST_ENTRIES = 250_000;
 const MOST_DEPTH = 48;
-const identity = (entry: BigIntStats) => `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
+const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+const LIMIT = "inventory-limit";
+const UNSAFE = "unsafe-tree";
 
-function destination(folder: RunFolder, target: Target) {
-	if (target.kind === "work") {
-		return folder.work;
+const identity = (entry: BigIntStats) => `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
+const content = (entry: BigIntStats) => `${identity(entry)}:${entry.mode}:${entry.mtimeNs}:${entry.size}`;
+const version = (entry: BigIntStats) => `${content(entry)}:${entry.ctimeNs}:${entry.nlink}`;
+
+function mountOf(fd: number): string {
+	if (process.platform !== "linux") {
+		return "";
 	}
-	if (
-		target.kind !== "cache" ||
-		!target.recipe ||
-		!inputPath(target.path) ||
-		!/^(?:home|tmp|code)\//.test(target.path)
-	) {
-		throw Error("Not a cache output");
+	const id = /^mnt_id:\s+(\d+)$/m.exec(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"))?.[1];
+	if (id === undefined) {
+		throw Error(UNSAFE);
 	}
-	let path = folder.work;
-	for (const component of target.path.split("/")) {
-		path = join(path, component);
-		if (privateFolder(path).dev !== privateFolder(folder.work).dev) {
-			throw Error("Other volume");
-		}
-	}
-	return path;
+	return id;
 }
 
-const version = (entry: BigIntStats) => `${identity(entry)}:${entry.ctimeNs}:${entry.size}`;
+function pin<T>(path: string, info: BigIntStats, inspect: (parent: string, fd: number) => T): T {
+	const fd = openSync(path, OPEN_DIRECTORY);
+	try {
+		const pinned = fstatSync(fd, EXACT);
+		if (identity(pinned) !== identity(info)) {
+			throw Error(UNSAFE);
+		}
+		return inspect(pinnedPrivateFolder(fd, pinned), fd);
+	} finally {
+		closeSync(fd);
+	}
+}
 
-function walk(root: string, device: bigint) {
-	const inventory = new Map<string, string>();
+type Entry = {
+	readonly kind: "directory" | "file" | "symlink";
+	readonly size: bigint;
+	readonly info: BigIntStats;
+};
+
+type Inventory = {
+	readonly stamp: string;
+	readonly bytes: bigint;
+	readonly entries: ReadonlyMap<string, Entry>;
+	readonly base: BigIntStats;
+};
+
+export type RetirementTree = {
+	readonly stamp: string;
+	readonly bytes: bigint;
+	readonly entries: ReadonlyMap<string, Pick<Entry, "kind" | "size">>;
+	readonly unchanged: () => boolean;
+	readonly remove: (
+		held: () => boolean,
+		prepare: () => boolean,
+		ready?: () => boolean,
+	) => "changed" | "removed" | "interrupted";
+};
+
+function entryKind(info: BigIntStats): Entry["kind"] {
+	if (info.isDirectory()) {
+		return "directory";
+	}
+	if (info.isFile()) {
+		return "file";
+	}
+	if (info.isSymbolicLink()) {
+		return "symlink";
+	}
+	throw Error(UNSAFE);
+}
+
+function walk(root: string, device: bigint, mount: string): Inventory {
+	const entries = new Map<string, Entry>();
+	const hardlinks = new Set<string>();
 	let remaining = MOST_ENTRIES;
+	let bytes = 0n;
+	function visit(path: string, relative: string, depth: number) {
+		const current = lstatSync(path, EXACT);
+		if (current.dev !== device) {
+			throw Error(UNSAFE);
+		}
+		const kind = entryKind(current);
+		entries.set(relative, { kind, size: current.size, info: current });
+		if (kind === "directory") {
+			directory(path, current, relative, depth);
+		}
+		if (kind === "directory" || current.nlink === 1n) {
+			bytes += current.blocks * 512n;
+		} else {
+			const id = identity(current);
+			if (!hardlinks.has(id)) {
+				hardlinks.add(id);
+				bytes += current.blocks * 512n;
+			}
+		}
+	}
+
 	function directory(path: string, info: BigIntStats, relative: string, depth: number) {
-		if (depth > MOST_DEPTH || info.dev !== device || !info.isDirectory()) {
-			throw Error("Unsupported folder");
+		if (depth > MOST_DEPTH) {
+			throw Error(LIMIT);
+		}
+		if (info.dev !== device || !info.isDirectory()) {
+			throw Error(UNSAFE);
 		}
 		pinnedPrivateEntry(path, info, (fd) => {
+			if (mountOf(fd) !== mount) {
+				throw Error(UNSAFE);
+			}
 			const parent = pinnedPrivateFolder(fd, info);
 			const dir = opendirSync(parent);
 			try {
 				for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+					if (--remaining < 0) {
+						throw Error(LIMIT);
+					}
 					const name = entry.name;
-					if (--remaining < 0 || name.includes("\uFFFD") || name.includes("/")) {
-						throw Error("Unverifiable inventory");
+					if (name.includes("\uFFFD") || name.includes("/")) {
+						throw Error(UNSAFE);
 					}
-					const child = join(parent, name);
-					const current = lstatSync(child, EXACT);
-					const key = join(relative, name);
-					if (current.dev !== device || (!current.isDirectory() && (!current.isFile() || current.nlink !== 1n))) {
-						throw Error("Unsafe entry");
-					}
-					inventory.set(key, version(current));
-					if (current.isDirectory()) {
-						directory(child, current, key, depth + 1);
-					}
+					visit(join(parent, name), join(relative, name), depth + 1);
 				}
 			} finally {
 				dir.closeSync();
 			}
 		});
 	}
-	const base = privateFolder(root);
+	const base = lstatSync(root, EXACT);
 	directory(root, base, "", 0);
-	const digest = createHash("sha256").update(identity(base));
-	for (const key of [...inventory.keys()].sort()) {
-		digest.update("\n").update(JSON.stringify([key, inventory.get(key)]));
+	bytes += base.blocks * 512n;
+	// Rename changes the root ctime, but not any descendant's metadata.
+	const digest = createHash("sha256").update(`${content(base)}:${base.nlink}`);
+	for (const [key, entry] of [...entries].sort(([a], [b]) => (a < b ? -1 : Number(a > b)))) {
+		digest.update("\n").update(JSON.stringify([key, version(entry.info)]));
 	}
-	return { stamp: digest.digest("hex"), inventory, rootId: identity(base) };
+	return { stamp: digest.digest("hex"), bytes, entries, base };
 }
 
-function remove(path: string, tree: ReturnType<typeof walk>, relative: string, held: () => boolean) {
-	if (!held()) {
-		throw Error("Lost exclusive lease");
+function removeTree(root: string, tree: Inventory, mount: string, attached: () => boolean, held: () => boolean) {
+	const unlinked = new Map<string, bigint>();
+	function verify(path: string, relative: string, parentAttached: () => boolean) {
+		if (!held() || !parentAttached()) {
+			throw Error(UNSAFE);
+		}
+		const info = lstatSync(path, EXACT);
+		const expected = relative ? tree.entries.get(relative)?.info : tree.base;
+		if (expected === undefined || content(info) !== content(expected)) {
+			throw Error(UNSAFE);
+		}
+		const id = identity(info);
+		const alreadyUnlinked = unlinked.get(id) ?? 0n;
+		if (
+			info.nlink !== expected.nlink - alreadyUnlinked ||
+			(alreadyUnlinked === 0n && info.ctimeNs !== expected.ctimeNs)
+		) {
+			throw Error(UNSAFE);
+		}
+		return { info, id, alreadyUnlinked };
 	}
-	const info = lstatSync(path, EXACT);
-	const unchanged = relative ? tree.inventory.get(relative) === version(info) : tree.rootId === identity(info);
-	if (!unchanged) {
-		throw Error("Changed tree");
+
+	function remove(path: string, relative: string, parentAttached: () => boolean) {
+		const { info, id, alreadyUnlinked } = verify(path, relative, parentAttached);
+		if (!info.isDirectory()) {
+			if (!held() || !parentAttached() || version(lstatSync(path, EXACT)) !== version(info)) {
+				throw Error(UNSAFE);
+			}
+			unlinkSync(path);
+			if (info.nlink > 1n) {
+				unlinked.set(id, alreadyUnlinked + 1n);
+			}
+			return;
+		}
+		pin(path, info, (parent, fd) => {
+			const stillAttached = () => parentAttached() && identity(lstatSync(path, EXACT)) === id;
+			if (mountOf(fd) !== mount || !held() || !stillAttached()) {
+				throw Error(UNSAFE);
+			}
+			const dir = opendirSync(parent);
+			try {
+				for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+					if (entry.name.includes("\uFFFD") || entry.name.includes("/")) {
+						throw Error(UNSAFE);
+					}
+					remove(join(parent, entry.name), join(relative, entry.name), stillAttached);
+				}
+			} finally {
+				dir.closeSync();
+			}
+			if (!held() || !stillAttached()) {
+				throw Error(UNSAFE);
+			}
+			rmdirSync(path);
+		});
 	}
-	if (info.isFile() && info.nlink === 1n) {
-		unlinkSync(path);
-		return;
-	}
-	if (!info.isDirectory() || realpathSync.native(path) !== path) {
-		throw Error("Changed tree");
-	}
-	for (const name of readdirSync(path)) {
-		remove(join(path, name), tree, join(relative, name), held);
-	}
-	if (!held() || identity(lstatSync(path, EXACT)) !== identity(info)) {
-		throw Error("Replaced tree");
-	}
-	rmdirSync(path);
+	remove(root, "", attached);
 }
 
-export function retirementTree(folder: RunFolder, target: Target) {
-	const device = privateFolder(folder.root).dev;
-	if (privateFolder(folder.work).dev !== device) {
-		throw Error("Other volume");
+export function retirementTree(folder: RunFolder): RetirementTree {
+	let root: BigIntStats;
+	let tree: Inventory;
+	try {
+		if (folder.work !== join(folder.root, WORK_FOLDER)) {
+			throw Error(UNSAFE);
+		}
+		root = privateFolder(folder.root);
+		tree = pin(folder.root, root, (parent, fd) => walk(join(parent, WORK_FOLDER), root.dev, mountOf(fd)));
+		if (identity(privateFolder(folder.root)) !== identity(root)) {
+			throw Error(UNSAFE);
+		}
+	} catch (error) {
+		throw Error(error instanceof Error && error.message === LIMIT ? LIMIT : UNSAFE);
 	}
-	const path = destination(folder, target);
-	const tree = walk(path, device);
-	const { stamp } = tree;
-	const quarantine = join(folder.root, `.retiring-${randomUUID()}`);
+	const { stamp, bytes, entries } = tree;
+	const attached = () => identity(privateFolder(folder.root)) === identity(root);
 	return {
 		stamp,
-		remove(held: () => boolean) {
-			if (!held() || destination(folder, target) !== path || walk(path, device).stamp !== stamp || !held()) {
-				return "changed";
-			}
-			renameSync(path, quarantine);
+		bytes,
+		entries,
+		unchanged() {
 			try {
-				if (!held() || walk(quarantine, device).stamp !== stamp) {
-					return "interrupted";
-				}
-				remove(quarantine, tree, "", held);
-				return "removed";
+				return pin(
+					folder.root,
+					root,
+					(parent, fd) => walk(join(parent, WORK_FOLDER), root.dev, mountOf(fd)).stamp === stamp && attached(),
+				);
 			} catch {
-				return "interrupted";
+				return false;
+			}
+		},
+		remove(held, prepare, ready = () => true) {
+			let quarantined = false;
+			try {
+				if (!held()) {
+					return "changed";
+				}
+				return pin(folder.root, root, (parent, fd) => {
+					const mount = mountOf(fd);
+					const path = join(parent, WORK_FOLDER);
+					const quarantine = join(parent, `.retiring-${randomUUID()}`);
+					if (!prepare() || !held()) {
+						return "changed";
+					}
+					const latest = walk(path, root.dev, mount);
+					if (latest.stamp !== stamp || !ready() || !held() || !attached()) {
+						return "changed";
+					}
+					if (version(lstatSync(path, EXACT)) !== version(latest.base)) {
+						return "changed";
+					}
+					renameSync(path, quarantine);
+					quarantined = true;
+					if (!held()) {
+						return "interrupted";
+					}
+					const detached = walk(quarantine, root.dev, mount);
+					if (detached.stamp !== stamp) {
+						return "interrupted";
+					}
+					removeTree(quarantine, detached, mount, attached, held);
+					return "removed";
+				});
+			} catch {
+				return quarantined ? "interrupted" : "changed";
 			}
 		},
 	};

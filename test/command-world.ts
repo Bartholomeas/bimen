@@ -47,6 +47,7 @@ type OneIssue = {
 	readonly machine?: string;
 	readonly engine?: EngineDefaults;
 	readonly pushOnEvents?: boolean;
+	readonly cleanupWork?: boolean;
 };
 
 function endsAfter(limitMs: number, sleep: WatchParts["sleep"]): WatchParts["sleep"] {
@@ -105,7 +106,7 @@ const localRunsOf = (host: Host, issue: number) =>
 
 export async function runOneIssue(
 	parts: WatchParts,
-	{ repository, issue, machine, engine, pushOnEvents }: OneIssue,
+	{ repository, issue, machine, engine, pushOnEvents, cleanupWork }: OneIssue,
 ): Promise<number> {
 	mkdirSync(limenPlacesOf(parts).runs, { recursive: true });
 	const writer = await writerFor(parts, [repository]);
@@ -117,7 +118,12 @@ export async function runOneIssue(
 	const onEvents = pushOnEvents ? { pushOnEvents: [repository] } : {};
 	const config = { file: "", repositories: [repository], ...onEvents, limits: {}, engine: engine ?? {} };
 	const settings = settingsOf(config, { machine, places: undefined }, parts);
-	const host = hostOf({ ...parts, memory: new Map() }, repository, settings, writer);
+	const host = hostOf(
+		{ ...parts, memory: new Map(), ...(cleanupWork ? { cleanupWork } : {}) },
+		repository,
+		settings,
+		writer,
+	);
 	if (!tickOfOneIssue(host, issue, settings, parts.print)) {
 		return EXIT_WHEN_THE_FIRST_TICK_FAILS;
 	}
@@ -172,10 +178,10 @@ export function commandWorld(behavior = "commit-and-finish", labels = ["run:mac"
 		tickMs: 50,
 		cloneUrl: () => world.bare,
 	};
-	const run = (more: Partial<WatchParts> = {}) =>
+	const run = (more: Partial<WatchParts> = {}, cleanupWork = false) =>
 		runOneIssue(
 			{ ...parts, ...more, sleep: endsAfter(LONGEST_COMMAND_RUN_IN_A_TEST_MS, more.sleep ?? parts.sleep) },
-			{ repository: REPOSITORY, issue: 7, engine: FAKE_ENGINE_MODEL, pushOnEvents },
+			{ repository: REPOSITORY, issue: 7, engine: FAKE_ENGINE_MODEL, pushOnEvents, cleanupWork },
 		);
 	return { world, lines, onLine, parts, run };
 }

@@ -28,6 +28,13 @@ export type Host = {
 	readonly build: string;
 	readonly fullBuild?: string | undefined;
 	readonly runsRoot: string;
+	readonly cleanupWork?: boolean;
+	readonly managedE2e?: (
+		run: string,
+		sandbox: string,
+		shared: string | undefined,
+	) => import("../extension/sandbox-settings.ts").ManagedE2eEnvironment | undefined;
+	readonly workEnded?: (id: string) => void;
 	readonly dependencyHome?: string;
 	readonly cloneUrl: string;
 	readonly locks: LockPlace;

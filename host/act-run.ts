@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { moveLock } from "../github/claim.ts";
 import { endThatIsWritten, theLockMovedSinceThisTickReadIt } from "./end-of-a-run.ts";
 import { messageOf } from "./error-facts.ts";
@@ -113,10 +114,13 @@ export function cleanLocal(tick: TickState, action: ActionOf<"clean-local">): st
 	}
 	const left = endWhatTheRunLeft(local.folder.root, action.run);
 	markOver(local.folder.record, tick.host.now());
+	if (local.facts.cleanupWork) {
+		tick.host.workEnded?.(basename(local.folder.root));
+	}
 	const over = `cleaned ${action.run}: the local run is over, and its folder stays in ${local.folder.root}`;
 	const recover =
 		local.hasResult && !endThatIsWritten(tick, action.run)
-			? "no matching lock here or end mark on the issue; preserve the handoff and checkout for the owner before retention expires"
+			? "no matching lock here or end mark on the issue; preserve the handoff and checkout for the owner"
 			: "";
 	return over + said([recover, left]);
 }

@@ -25,8 +25,9 @@ import {
 } from "../extension/record.ts";
 import { WATCH_LOCK_FILE } from "../extension/watch-lock.ts";
 import { lockReference } from "../github/claim.ts";
-import { readRunsFolder, removeOldRuns } from "../host/machine.ts";
+import { readRunsFolder } from "../host/machine.ts";
 import { processAlive } from "../host/process.ts";
+import { cleanupStatus } from "../host/retirement.ts";
 import {
 	createRunFolder,
 	type LocalRunFacts,
@@ -97,7 +98,7 @@ test("the watch and preview accept scoped and legacy records but leave a mismatc
 	const mismatch = runFolderName(`rook/${SECRET}`, run);
 	assert.equal(others[0]?.name, mismatch);
 	const all = readdirSync(root);
-	removeOldRuns(root, NOW + 15 * DAY_MS, () => undefined);
+	assert.equal(cleanupStatus(root).runs.find((row) => row.id === mismatch)?.state, "unverified");
 	assert.deepEqual(readdirSync(root), all);
 });
 

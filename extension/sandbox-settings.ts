@@ -14,6 +14,16 @@ export const PLATFORM_OF_EACH_SANDBOX: Readonly<Record<SandboxOfACommand, string
 const NAME_OF_EACH_PLATFORM: Readonly<Record<string, string>> = { darwin: "macOS", linux: "Linux" };
 
 export type CommandVariables = Readonly<Record<string, string>>;
+const E2E_VARIABLES = [
+	"LIMEN_E2E_OWNER",
+	"LIMEN_E2E_RUN",
+	"LIMEN_E2E_STATE_DIR",
+	"LIMEN_E2E_CONTEXT",
+	"LIMEN_E2E_SOCKET",
+	"LIMEN_E2E_DAEMON",
+	"LIMEN_E2E_DOCKER_CONFIG",
+] as const;
+export type ManagedE2eEnvironment = Readonly<Record<(typeof E2E_VARIABLES)[number], string>>;
 export type SandboxSettings = {
 	readonly name: SandboxName;
 	readonly readOnly: readonly string[];
@@ -22,6 +32,7 @@ export type SandboxSettings = {
 	readonly machServices: readonly string[];
 	readonly localSockets: readonly string[];
 	readonly commandVariables: CommandVariables;
+	readonly managedE2e?: ManagedE2eEnvironment;
 	readonly shared?: string;
 	readonly references?: readonly Reference[];
 	readonly knowledge?: readonly Reference[];
@@ -33,6 +44,7 @@ const FIELDS_OF_THE_SETTINGS = [
 	"name",
 	...LISTS_OF_THE_SETTINGS,
 	"commandVariables",
+	"managedE2e",
 	"shared",
 	"references",
 	"knowledge",
@@ -178,6 +190,23 @@ function sharedFolderAt(fields: Readonly<Record<string, unknown>>): { readonly s
 	return { shared: fields.shared };
 }
 
+function managedE2eAt(value: unknown): ManagedE2eEnvironment {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		throw wrong("managedE2e", "must be an object");
+	}
+	const fields = value as Record<string, unknown>;
+	if (
+		Object.keys(fields).length !== E2E_VARIABLES.length ||
+		E2E_VARIABLES.some((key) => {
+			const value = fields[key];
+			return !isTextThatIsNotEmpty(value) || value.includes("\0") || /[\r\n]/.test(value);
+		})
+	) {
+		throw wrong("managedE2e", "must bind all managed E2E variables");
+	}
+	return fields as ManagedE2eEnvironment;
+}
+
 function settingsOf(content: unknown, platform: string): SandboxSettings {
 	const fields = fieldsOfTheSettings(content);
 	const name = nameOfTheSandboxAt(fields.name, platform);
@@ -185,6 +214,9 @@ function settingsOf(content: unknown, platform: string): SandboxSettings {
 		if (field in fields && name === NO_SANDBOX) {
 			throw wrong(field, "needs a sandbox");
 		}
+	}
+	if ("managedE2e" in fields && name !== "sandbox-exec") {
+		throw wrong("managedE2e", "needs a sandbox with the host PID namespace");
 	}
 	const builder = fields.builderRepository;
 	if (builder !== undefined && (name === NO_SANDBOX || !isTextThatIsNotEmpty(builder))) {
@@ -202,6 +234,7 @@ function settingsOf(content: unknown, platform: string): SandboxSettings {
 		machServices: listAt(fields.machServices, "machServices"),
 		localSockets: listAt(fields.localSockets, "localSockets"),
 		commandVariables: commandVariablesAt(fields.commandVariables),
+		...("managedE2e" in fields ? { managedE2e: managedE2eAt(fields.managedE2e) } : {}),
 	};
 }
 

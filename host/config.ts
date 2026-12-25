@@ -16,6 +16,7 @@ import {
 } from "../extension/sandbox-settings.ts";
 import { sameName } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
+import type { DockerPin } from "./docker-pin.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LimenPlaces } from "./limen-home.ts";
 import { checkReferenceBoundary, type Grants, grantsOf } from "./reference-grants.ts";
@@ -139,6 +140,7 @@ export type MachineConfig = SandboxConfig & {
 	readonly places?: readonly string[];
 	readonly limits: ConfiguredLimits;
 	readonly engine: EngineDefaults;
+	readonly cleanup?: { readonly work?: boolean; readonly docker?: DockerPin };
 };
 type ConfigPath = { readonly path: string };
 type FieldOfFolders = "readOnlyFolders" | "writableFolders";
@@ -178,6 +180,7 @@ const TOP_FIELDS = [
 	"references",
 	"knowledge",
 	"traceProjects",
+	"cleanup",
 	...SANDBOX_FIELDS,
 ] as const;
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -334,6 +337,43 @@ function taskOwners(value: unknown, repositories: readonly string[]) {
 		Object.entries(ids).map(([name, id]) => [name.toLowerCase(), wholeNumberAbove0(id, `taskOwnerIds.${name}`)]),
 	);
 }
+function cleanupDockerAt(value: unknown): DockerPin {
+	const fields = objectAt(value, "cleanup.docker", [
+		"context",
+		"socketPath",
+		"daemonId",
+		"reapE2E",
+		"defaultCacheMaxBytes",
+		"maintenanceScript",
+	]);
+	if ("reapE2E" in fields && typeof fields.reapE2E !== "boolean") {
+		throw wrong("cleanup.docker.reapE2E", "must be a boolean");
+	}
+	return {
+		context: textAt(fields.context, "cleanup.docker.context", /^[A-Za-z0-9][A-Za-z0-9_.-]*$/),
+		socketPath: absolutePathAt(fields.socketPath, "cleanup.docker.socketPath"),
+		daemonId: textAt(fields.daemonId, "cleanup.docker.daemonId", /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/),
+		...(typeof fields.reapE2E === "boolean" ? { reapE2E: fields.reapE2E } : {}),
+		...("defaultCacheMaxBytes" in fields
+			? { defaultCacheMaxBytes: wholeNumberAbove0(fields.defaultCacheMaxBytes, "cleanup.docker.defaultCacheMaxBytes") }
+			: {}),
+		...("maintenanceScript" in fields
+			? { maintenanceScript: absolutePathAt(fields.maintenanceScript, "cleanup.docker.maintenanceScript") }
+			: {}),
+	};
+}
+
+function cleanupAt(value: unknown): NonNullable<MachineConfig["cleanup"]> {
+	const fields = objectAt(value, "cleanup", ["work", "docker"]);
+	if ("work" in fields && typeof fields.work !== "boolean") {
+		throw wrong("cleanup.work", "must be a boolean");
+	}
+	return {
+		...(typeof fields.work === "boolean" ? { work: fields.work } : {}),
+		...("docker" in fields ? { docker: cleanupDockerAt(fields.docker) } : {}),
+	};
+}
+
 function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox): MachineConfig {
 	const top = objectAt(content, undefined, TOP_FIELDS);
 	const limits = objectAt(top.limits ?? {}, "limits", LIMIT_FIELDS);
@@ -353,6 +393,7 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		...("places" in top ? { places: listAt(top.places, "places", NAME_IN_A_LABEL) } : {}),
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
 		engine: engineAt(top.engine ?? {}),
+		...("cleanup" in top ? { cleanup: cleanupAt(top.cleanup) } : {}),
 		...sandbox,
 		...("references" in top ? { references: grantsOf(top.references, repositories) } : {}),
 		...("knowledge" in top ? { knowledge: grantsOf(top.knowledge, repositories, "knowledge") } : {}),
@@ -367,7 +408,9 @@ export const configPathOf = (flag: string | undefined, places: LimenPlaces): Con
 export function parseMachineConfig(text: string): unknown {
 	const content: unknown = JSON.parse(text);
 	if (typeof content === "object" && content) {
-		const field = ["knowledge", "traceProjects", "references", "taskOwnerIds"].find((name) => name in content);
+		const field = ["knowledge", "traceProjects", "references", "taskOwnerIds", "cleanup"].find(
+			(name) => name in content,
+		);
 		if (field && repeatedKeys(text, content)) {
 			throw new Error(`a configuration with ${field} must have no duplicate JSON keys`);
 		}

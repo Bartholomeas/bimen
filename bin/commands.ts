@@ -7,6 +7,7 @@ import { updateCommand } from "../cli/update.ts";
 import { commitOfTheCopy } from "../host/build.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { watchCommand } from "../host/watch.ts";
+import { cleanupCommand } from "./cleanup.ts";
 import { type LimenParts, machineFactsOf, updateFactsOf } from "./parts.ts";
 
 export type Command = {
@@ -53,6 +54,27 @@ export const COMMANDS: readonly Command[] = [
 		name: "watch",
 		summary: "Run the loop of this machine until a signal.",
 		run: (args, parts) => watchCommand(args, parts.watch, parts.stopSignal()),
+	},
+	{
+		name: "cleanup",
+		subcommand: "status",
+		arguments: "--json",
+		summary: "Read local run cleanup results.",
+		run: (args, parts) => cleanupCommand("status", args, parts),
+	},
+	{
+		name: "cleanup",
+		subcommand: "preview",
+		arguments: "--json [--legacy]",
+		summary: "Check workspace cleanup eligibility without removing anything.",
+		run: (args, parts) => cleanupCommand("preview", args, parts),
+	},
+	{
+		name: "cleanup",
+		subcommand: "apply",
+		arguments: "--json [--candidate <id>:<proof>] [--e2e-candidate <project>:<proof>] [--legacy]",
+		summary: "Remove only explicitly confirmed, freshly revalidated workspaces or E2E projects.",
+		run: (args, parts) => cleanupCommand("apply", args, parts),
 	},
 	{
 		name: "apps",

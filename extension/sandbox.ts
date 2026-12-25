@@ -240,7 +240,13 @@ export async function wireSandbox(
 		environment: world.host,
 		ownerHome: world.ownerHome,
 	});
-	const environment = commandEnvironment(plan, world.host, name, options.sandbox.commandVariables);
+	const environment = commandEnvironment(
+		plan,
+		world.host,
+		name,
+		options.sandbox.commandVariables,
+		options.sandbox.managedE2e,
+	);
 	const inTheSandbox = commandFormOf(name, plan, record, world.linux ?? linuxSystemOf, environment);
 	registerGuardedTools(pi, { factories, plan, environment, inTheSandbox, snapshots });
 	const active = [...TOOLS_OF_A_RUN_IN_THE_SANDBOX];
