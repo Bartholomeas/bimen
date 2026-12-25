@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { branchName } from "../github/names.ts";
 import { messageOf } from "./error-facts.ts";
 import { type Exec, succeeded } from "./exec.ts";
 import { MOST_WAIT_FOR_THE_LOCK_OF_A_LOCAL_COPY_MS, waitForTheLockOfTheLocalCopy } from "./lock-file.ts";
@@ -107,6 +108,8 @@ const REMOTE_BRANCHES = `refs/remotes/${REMOTE}/`;
 const REMOTE_DEFAULT = `${REMOTE_BRANCHES}HEAD`;
 const FIELDS_OF_A_REMOTE_BRANCH = "%(refname)%00%(objectname)%00%(symref)";
 const NO_SIGNING_IN_THE_CLONE = ["--config", "commit.gpgsign=false", "--config", "tag.gpgsign=false"];
+const NO_HOOKS_OR_REPLACEMENTS = ["--no-replace-objects", "-c", "core.hooksPath=/dev/null"];
+const MERGE_IDENTITY = ["-c", "user.name=Limen", "-c", "user.email=limen@localhost"];
 
 type RemoteBranch = { readonly name: string; readonly commit: string; readonly pointsTo: string };
 
@@ -114,6 +117,53 @@ export const cloneUrlOf = (repository: string) => `https://github.com/${reposito
 
 function gitIn(git: Exec, code: string) {
 	return (what: string, ...argv: string[]) => succeeded(git({ argv, cwd: code }), what).trim();
+}
+
+export const workspacePlumbing =
+	(git: Exec): Exec =>
+	(call) =>
+		git({
+			...call,
+			argv: [...NO_HOOKS_OR_REPLACEMENTS, ...call.argv],
+			environment: { ...call.environment, GIT_GRAFT_FILE: "" },
+		});
+
+export function containsCommit(git: Exec, code: string, integration: string, head: string): boolean {
+	const answer = workspacePlumbing(git)({ argv: ["merge-base", "--is-ancestor", head, integration], cwd: code });
+	if (answer.status === 1) {
+		return false;
+	}
+	succeeded(answer, "git merge-base");
+	return true;
+}
+
+export function mergeWorkspaceHeads(git: Exec, code: string, target: string, source: string): string {
+	if (target === source || containsCommit(git, code, target, source)) {
+		return target;
+	}
+	if (containsCommit(git, code, source, target)) {
+		return source;
+	}
+	const plumbing = workspacePlumbing(git);
+	const merged = plumbing({ argv: ["merge-tree", "--write-tree", "--name-only", target, source], cwd: code });
+	if (merged.status === 1) {
+		const conflicts = merged.stdout.slice(merged.stdout.indexOf("\n") + 1).trim();
+		throw new Error(`Git could not combine ${target} and ${source} due to a merge conflict.\n${conflicts}`);
+	}
+	const tree = succeeded(merged, "git merge-tree").trim();
+	return gitIn(plumbing, code)(
+		"git commit-tree",
+		...MERGE_IDENTITY,
+		"commit-tree",
+		tree,
+		"--no-gpg-sign",
+		"-p",
+		target,
+		"-p",
+		source,
+		"-m",
+		`Merge ${source} into ${target}`,
+	);
 }
 
 function remoteBranchesOf(git: Exec, code: string): RemoteBranch[] {
@@ -142,6 +192,7 @@ export function prepareWorkspace(
 	code: string,
 	branch: string,
 	identity?: GitIdentity,
+	parent?: number,
 ): WorkspaceWithRefs {
 	const { git } = source;
 	cloneOf(source, ["--no-checkout", ...NO_SIGNING_IN_THE_CLONE, ...identityOfTheClone(identity)], code);
@@ -152,17 +203,20 @@ export function prepareWorkspace(
 		throw new Error(`The clone has no default branch: ${REMOTE_DEFAULT} names no branch of ${REMOTE}.`);
 	}
 	const defaultBranch = defaultName.slice(REMOTE_BRANCHES.length);
-	const existing = remote.find((each) => each.name === `${REMOTE_BRANCHES}${branch}`);
-	const startPoint = existing ? `${REMOTE}/${branch}` : `${REMOTE}/${defaultBranch}`;
-	gitIn(git, code)("git switch", "switch", "--quiet", "--no-track", "-c", branch, startPoint);
 	const remoteHeads = new Map(
 		remote.filter((ref) => !ref.pointsTo).map((ref) => [ref.name.slice(REMOTE_BRANCHES.length), ref.commit]),
 	);
+	const existing = remoteHeads.get(branch);
+	const parentHead = parent === undefined ? undefined : remoteHeads.get(branchName(parent));
+	const head =
+		existing && parentHead ? mergeWorkspaceHeads(git, code, existing, parentHead) : (existing ?? parentHead ?? base);
+	const checkout = parent === undefined ? git : workspacePlumbing(git);
+	gitIn(checkout, code)("git switch", "switch", "--quiet", "--no-track", "-c", branch, head);
 	return {
 		branch,
 		defaultBranch,
 		base,
-		head: existing?.commit ?? base,
+		head,
 		branchExisted: existing !== undefined,
 		remoteHeads,
 	};

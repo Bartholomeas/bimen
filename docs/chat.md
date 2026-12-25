@@ -49,8 +49,9 @@ Choose the next action
   relevant promise and one acceptance example in each trusted assignment.
   When preparing several existing children in a trusted Limen checkout,
   use the outcome command's --draft mode below with the approved brief.
-  A link alone won't give either role the example. Parentage is not a
-  prerequisite or permission. Keep decisions that change the product with me.
+  For one combined draft, mark eligible direct children `ready-for-agent`
+  and place `run:<place>` on the parent. Use native GitHub dependencies,
+  not prose, to order them. Keep decisions that change the product with me.
 - Before dispatch, verify a trusted private target, an eligible place for
   this repo and the review and merge policy. A place is a capability, not a
   model. A label's existence isn't proof. For example, on a relevant host,
@@ -118,7 +119,7 @@ node bin/outcome.ts octo/desk 7 --draft <<'JSON'
 JSON
 ```
 
-Only open descendants qualify for a draft. Review each generated body with its owner-approved scope before using it as the trusted issue assignment. The operator supplies the example once; neither role needs to read a parent. Do not pipe unreviewed GitHub text into this command. No assignment, edit or start happens here. A child created by other means will not inherit free-form parent text. A new run can see verified open links in Nearby work, not permission to change related work.
+Only open descendants qualify for a draft. Review each generated body with its owner-approved scope before using it as the trusted issue assignment. The operator supplies the example once; neither role needs to read a parent. Do not pipe unreviewed GitHub text into this command. No assignment, edit or start happens here. A ticket in a dispatched specification also receives its parent's brief. A new run can see verified open links in Nearby work, not permission to change related work.
 
 For a direct API check instead, replace the fictional `octo/desk#7` below with a repository and parent you may inspect. This lists direct children, their parent and closing revisions without retrieving discussion text. Compare the result with [what actually ran](reference.md#can-both-roles-run-the-project-check).
 

@@ -24,6 +24,7 @@ import { noteWhatIsNew } from "./notes.ts";
 import { whyTheBranchWaits } from "./pull-request-facts.ts";
 import { branchMovedOf, push } from "./push.ts";
 import type { Settings } from "./settings.ts";
+import { reportSpecStatus } from "./spec-status.ts";
 import type { Host, TickState } from "./tick-state.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
@@ -62,6 +63,8 @@ function apply(tick: TickState, action: Action): string {
 			return closeLanded(tick, action);
 		case "owner-answered":
 			return ownerAnswered(tick, action);
+		case "spec-status":
+			return reportSpecStatus(tick);
 		case "say-stop":
 			return sayStop(tick, action);
 	}

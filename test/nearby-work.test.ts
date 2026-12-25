@@ -8,7 +8,7 @@ import { projectPicture } from "../host/project-picture.ts";
 import { PROPOSED_LIMITS } from "../host/settings.ts";
 import type { LocksOfThisTick } from "../host/watch-reads.ts";
 import { failed, fieldOf, ok, okText } from "./fake-gh.ts";
-import { AT, gitHubWith, HEAD, issue, pullRequest, R } from "./poll-world.ts";
+import { AT, gitHubWith, HEAD, issue, labelsOf, pullRequest, R } from "./poll-world.ts";
 
 const OBSERVED = Date.parse(AT);
 const START = OBSERVED + 60_000;
@@ -21,7 +21,7 @@ const titleOf = (number: number, title: string, ...labels: string[]) => ({
 	author: { __typename: "User", id: "owner" },
 	lastEditedAt: null,
 	timelineItems: { totalCount: 0 },
-	labels: { nodes: labels.map((name) => ({ name })) },
+	labels: labelsOf(...labels),
 });
 const pr = (fields: Record<string, unknown> = {}) => pullRequest(23, { headRefName: "run/2", ...fields });
 const claim = (number: number, expiresAt: number) =>
@@ -72,7 +72,7 @@ test("both roles see related open rows before unrelated work, with no extra read
 	const node = (n: number, parent: number) => ({
 		...titleOf(n, `Item ${n}`),
 		id: `i${n}`,
-		parent: { id: `i${parent}` },
+		parent: parent ? { id: `i${parent}`, number: parent, repository: { nameWithOwner: R } } : null,
 	});
 	const siblings = Array.from({ length: 6 }, (_, i) => node(10 + i, 5));
 	const unrelated = Array.from({ length: 60 }, (_, i) => node(100 + i, 900));

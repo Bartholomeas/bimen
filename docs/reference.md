@@ -24,6 +24,8 @@ There are two roles:
 | builder | none | Changes code and ends with a pull request. |
 | reviewer | set by code | Reviews the pull request of a builder. |
 
+For [one Draft PR per specification](how-it-works.md#one-draft-for-a-specification), place `run:<place>` on the parent and `ready-for-agent` on its direct tickets. Use native dependencies for ordering. Review and merge the combined revision yourself.
+
 ## Install and setup
 
 You need a Mac or a Linux machine with Node 24 or later, `git`, `gh` and Pi. On Linux you also need bubblewrap (`sudo apt install bubblewrap`). `gh` must be logged in for `limen repo add`, which opens a pull request as you. On a machine with no login of `gh`, `limen repo add <owner/name> --no-prepare --yes` adds the repository as the builder App and opens no pull request. `limen watch` uses the tokens of the Apps and needs no login of `gh`.

@@ -20,6 +20,7 @@ import { readLabels } from "./names.ts";
 import { ownerTask } from "./owner-task.ts";
 import type { BlockingReview } from "./reviews.ts";
 import { type MarkOnGitHub, marksIn } from "./run-mark.ts";
+import type { IssueGraph } from "./spec-graph.ts";
 
 export type IssueText = {
 	readonly number: number;
@@ -87,6 +88,9 @@ export function commentInputs(gh: Exec, repository: string, comments: readonly C
 }
 
 export type IssueRead = {
+	readonly graph?: IssueGraph;
+	readonly specification?: IssueText;
+	readonly reviewScope?: readonly string[];
 	readonly view: IssueView;
 	readonly questionBudget?: QuestionBudget;
 	readonly blockingReview?: BlockingReview & { readonly pullRequest: number };
@@ -140,7 +144,7 @@ export function readIssue(
 	const ofComments = commentInputs(gh, repository, comments, markAuthor);
 	const inputs: Input[] = [...ofComments.inputs];
 	const texts = new Map<string, InputText>(ofComments.texts.map((text) => [text.id, text]));
-	if (labels.place !== undefined) {
+	if (labels.place !== undefined || issue.labels.includes("ready-for-agent")) {
 		inputs.push({ id: ID_OF_THE_ISSUE_AS_INPUT, kind: "request", at: issue.at });
 		const byABot = authorIsABot ? { byABot: true } : {};
 		texts.set(ID_OF_THE_ISSUE_AS_INPUT, { id: ID_OF_THE_ISSUE_AS_INPUT, author, at: issue.at, body: "", ...byABot });

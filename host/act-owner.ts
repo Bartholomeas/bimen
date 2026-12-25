@@ -32,7 +32,7 @@ function requesterOf(host: Host, read: IssueRead): string | undefined {
 	return mayWrite(permissionsLookedUpOnce(host.gh, host.repository)(text.author)) ? text.author : undefined;
 }
 
-function personToMention(host: Host, read: IssueRead): string | undefined {
+export function personToMention(host: Host, read: IssueRead): string | undefined {
 	try {
 		return requesterOf(host, read);
 	} catch {
@@ -145,7 +145,8 @@ function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last:
 		const { view } = read;
 		const stillExhausted = runsAtTheLimit(view, host.limits)?.at(-1)?.run === run;
 		const changed = `#${issue} changed since this tick read it, so this machine asks nothing`;
-		if (!view.open || view.stop || view.needsOwner || view.place !== tick.read.view.place || !stillExhausted) {
+		const place = view.place ?? (tick.read.specification && tick.read.view.place);
+		if (!view.open || view.stop || view.needsOwner || place !== tick.read.view.place || !stillExhausted) {
 			return changed;
 		}
 		const matchesQuestion = budgetQuestionFor(host.markAuthor, run);

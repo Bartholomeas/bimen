@@ -89,6 +89,11 @@ export type Input = {
 export type RunMark = MarkLine & { readonly attempt: number };
 
 export type IssueView = {
+	readonly schedule?:
+		| "wait"
+		| "complete"
+		| { readonly review: number; readonly head: string }
+		| { readonly ready: number; readonly head: string };
 	readonly number: number;
 	readonly open: boolean;
 	readonly place: string | undefined;
@@ -145,7 +150,7 @@ type ClaimAndStart = WorkOnAPullRequest & {
 type OnRun = { readonly issue: number; readonly run: string };
 type OnPullRequest = { readonly issue: number; readonly pullRequest: number };
 type KindOnARun = "publish" | "push" | "renew" | "stop-local" | "clean-local";
-type KindOnAnIssue = "owner-answered" | "say-stop";
+type KindOnAnIssue = "owner-answered" | "say-stop" | "spec-status";
 export type Action =
 	| ClaimAndStart
 	| (OnRun & { readonly kind: "end-run"; readonly outcome: OutcomeThatTheLoopWrites; readonly overLimit?: OverALimit })

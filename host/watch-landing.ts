@@ -254,8 +254,10 @@ export function withLandings(
 	issuesWhoseRunGotNotes: readonly number[] = [],
 ): IssuesOfThisTick {
 	const reads = (read: IssueRead) =>
-		readsItsPullRequest(read.view) ||
-		(read.view.stop === undefined && issuesWhoseRunGotNotes.includes(read.view.number));
+		!read.specification &&
+		!read.view.schedule &&
+		(readsItsPullRequest(read.view) ||
+			(read.view.stop === undefined && issuesWhoseRunGotNotes.includes(read.view.number)));
 	const waiting = new Set([...issues.values()].filter(reads).map((read) => read.view.number));
 	const seenBeforeReview = timesBeforeReview(host, issues, memory, waiting);
 	if (waiting.size === 0) {

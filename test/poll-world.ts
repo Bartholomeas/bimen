@@ -7,11 +7,23 @@ export const AT = "2026-12-11T09:00:00Z";
 const COST_OF_ONE_REQUEST = 1;
 const REPOSITORY_ID = 76543;
 
+export const labelsOf = (...names: readonly string[]) => ({
+	totalCount: names.length,
+	pageInfo: { hasNextPage: false },
+	nodes: names.map((name) => ({ name })),
+});
+
 export const issue = (number: number) => ({
 	number,
+	state: "OPEN",
+	parent: null,
+	subIssuesSummary: { total: 0, completed: 0 },
+	subIssues: { totalCount: 0 },
+	issueDependenciesSummary: { blockedBy: 0, totalBlockedBy: 0 },
+	blockedBy: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] },
 	updatedAt: AT,
 	comments: { totalCount: 2 },
-	labels: { nodes: [{ name: "run:mac" }] },
+	labels: labelsOf("run:mac"),
 });
 
 export const pullRequest = (number: number, fields: Record<string, unknown> = {}) => ({

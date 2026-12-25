@@ -9,6 +9,16 @@ Suppose two machines both see `run:linux` on issue 42 in a [trusted private repo
 5. **Review.** When required, a separate run judges the assigned commit. Limen matches a published builder report to its attempt and identifies whether the reported commit matches the checkout. Two attempts can end on the same commit. A matching report tells the reviewer what to verify, not whether the checks passed.
 6. **Land.** A repository rule sets who can merge. I start with manual merge. A new head needs new evidence. Some changes, including changes to the rules or protected project instructions, always need a person. A merge closes the linked issue; it doesn't deploy the result.
 
+## One draft for a specification
+
+Create native GitHub sub-issues in the same repository. Give each a concrete task and mark the ones a builder may take `ready-for-agent`. Put `run:mac` (or another served place) on the parent once. A direct child can override the place with its own `run:`. A container never gets a builder, even when all its children are closed. Placement does not cascade to grandchildren.
+
+Use GitHub's **Blocked by** relationship. An open blocker outside the specification waits for closure, even with explicit placement. Within the specification, a dependent can start while its predecessor is open, but only after its published commit is in the combined draft and the current head passes applicable checks and review. A cycle waits for you to correct the links. Missing or contradictory data, or more than 100 blockers or labels on one issue, prevents a start.
+
+Builders have separate branches and runs. A new ticket starts from the combined work so far. The host serializes integration on `run/<parent>` and records each ticket in the same Draft PR. On restart it checks the branch, draft and published handoffs again. Leave the managed block intact. Resolve conflicts on the affected ticket. `needs-owner` there does not block independent work. `ready-for-human`, `needs-info` and `needs-triage` take precedence over agent readiness. `stop` on the parent stops active tickets and prevents new starts.
+
+Keep the PR in draft until the parent comment names the revision ready for acceptance. Check the original example against that revision. Only the owner marks it ready and merges, even under an automatic merge policy. The closing lines target the tickets, not the specification. Once all children close, the host posts a completion comment and removes the parent placement. Check what actually shipped, including any children closed without implementation, then close the parent yourself.
+
 ## What reaches the first turn?
 
 For each GitHub attempt, Limen starts a fresh Pi session with one code checkout. It does not replay the last session or put every file in the prompt. The [host](../host/engine.ts) disables automatic loading of personal skills, extensions and prompt templates. It loads Limen’s extension explicitly.

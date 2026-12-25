@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Answer, Call } from "../host/exec.ts";
+import { type Answer, type Call, execOf } from "../host/exec.ts";
 import {
 	type Api,
 	authorOf,
@@ -10,6 +10,8 @@ import {
 	type FakeUser,
 	failed,
 	fieldOf,
+	newPullRequestFields,
+	nextNumberOfAnIssueOrAPullRequest,
 	ok,
 	okText,
 	secondsOnly,
@@ -32,7 +34,7 @@ export type FakeCheck = {
 	readonly html_url?: string;
 };
 
-const LINE_THAT_CLOSES_AN_ISSUE = /^Closes #(\d+)(?![\d])/m;
+const LINE_THAT_CLOSES_AN_ISSUE = /^Closes #(\d+)(?![\d])/gm;
 const HEAD_MOVED = "Head branch was modified. Review and try the merge again.";
 const NOT_MERGEABLE = "Pull Request is not mergeable";
 const SECOND_MS = 1000;
@@ -45,6 +47,7 @@ function pullJsonOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 	return {
 		number: pull.number,
 		state: pull.state,
+		draft: pull.draft ?? false,
 		merged: pull.mergedHead !== undefined,
 		mergeable: computed ? pull.mergeableState !== "dirty" : null,
 		mergeable_state: pull.mergeableState,
@@ -80,9 +83,10 @@ function merge(api: Api, pull: FakePullRequest, bare: string): Answer {
 		mergedWith: fieldOf(call.argv, "merge_method", call.stdin),
 	});
 	pull.updated_at = secondsOnly(github.now());
-	const [, issue] = LINE_THAT_CLOSES_AN_ISSUE.exec(pull.body) ?? [];
-	if (issue && github.issues.get(Number(issue))?.state === "open") {
-		closeIssue(github, Number(issue), "completed", call);
+	for (const [, issue] of pull.body.matchAll(LINE_THAT_CLOSES_AN_ISSUE)) {
+		if (github.issues.get(Number(issue))?.state === "open") {
+			closeIssue(github, Number(issue), "completed", call);
+		}
 	}
 	return ok({ sha: `merge-of-${head}`, merged: true, message: "Pull Request successfully merged" });
 }
@@ -122,6 +126,10 @@ function onePullRequest(api: Api, number: number, rest: string, bare: string): A
 	const pull = github.pullRequests.find((candidate) => candidate.number === number);
 	if (!pull) {
 		return failed("Not Found", 404);
+	}
+	if (method === "PATCH" && rest === "" && call.stdin) {
+		pull.body = JSON.parse(call.stdin).body;
+		return ok(pullJsonOf(github, pull, bare));
 	}
 	if (method === "PUT" && rest === "/merge") {
 		return merge(api, pull, bare);
@@ -196,6 +204,22 @@ export function pullApi(api: Api, bare: string): Answer | undefined {
 		return sha ? ok({ ref: `refs/heads/${branch}`, object: { type: "commit", sha } }) : failed("Not Found", 404);
 	}
 	const prefix = `repos/${github.repository}/pulls`;
+	if (method === "POST" && path === prefix && call.stdin) {
+		const pull = {
+			...newPullRequestFields(nextNumberOfAnIssueOrAPullRequest(github), github.now()),
+			...JSON.parse(call.stdin),
+			author: authorOf(call, github).login,
+			comments: [],
+			commentAuthors: [],
+		};
+		github.pullRequests.push(pull);
+		return ok(pullJsonOf(github, pull, bare));
+	}
+	const [, base, head] = /\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})\?/.exec(path) ?? [];
+	if (base && head) {
+		const result = execOf("git")({ cwd: bare, argv: ["merge-base", "--is-ancestor", base, head] });
+		return result.status === 0 ? ok({ status: "ahead", behind_by: 0 }) : ok({ status: "diverged", behind_by: 1 });
+	}
 	if (method === "GET" && path.startsWith(`${prefix}?`)) {
 		const params = new URLSearchParams(path.split("?")[1]);
 		const head = params.get("head");

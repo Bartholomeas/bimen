@@ -33,6 +33,7 @@ test("one poll of a repository with 100 open issues and 40 open pull requests is
 		labels: ["run:mac"],
 		change: JSON.stringify([AT, 2, ["run:mac"]]),
 		updatedAt: AT,
+		graph: { total: 0, closed: 0, blockers: [], externalBlocker: false, incomplete: false },
 	});
 });
 

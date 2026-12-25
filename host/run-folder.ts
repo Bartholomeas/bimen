@@ -146,6 +146,7 @@ export type LocalRunFacts = {
 	readonly base: string;
 	readonly pushed: string;
 	readonly branchOnRemote: boolean;
+	readonly specification?: number;
 	readonly pushing?: string;
 	readonly prCreateAttempted?: true;
 	readonly started: number;
@@ -159,7 +160,7 @@ export type LocalRunFacts = {
 };
 
 const TEXTS = ["repository", "run", "branch", "defaultBranch", "base", "pushed", "model"] as const;
-const NUMBERS = ["issue", "attempt", "pid", "started"] as const;
+const NUMBERS = ["issue", "attempt", "pid", "started", "specification"] as const;
 
 export const localRunText = (facts: LocalRunFacts) => `${JSON.stringify(facts, null, 2)}\n`;
 
@@ -202,6 +203,7 @@ export function localRunFrom(content: string, what: string): LocalRunFacts {
 		base: text("base"),
 		pushed: text("pushed"),
 		branchOnRemote: writtenBeforeTheFact ? text("pushed") !== text("base") : fields.branchOnRemote === true,
+		...(fields.specification === undefined ? {} : { specification: number("specification") }),
 		...(pushing ? { pushing } : {}),
 		started: number("started"),
 		model: text("model"),

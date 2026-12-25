@@ -108,11 +108,11 @@ test("each fact of the instruction file is the fact of the code: the rule file, 
 	assert.ok(text.includes(`${PROPOSED_LIMITS.mostRunsForOneIssue} runs by default`));
 });
 
-test("version 17 names limen without changing setup or handoff guidance", () => {
-	assert.equal(VERSION_OF_THE_INSTRUCTIONS, 17);
+test("the current instructions describe shared drafts and upgrade the previous version", () => {
+	assert.match(text, /`ready-for-agent` on direct GitHub sub-issues/);
 	assert.ok(text.includes("`limen repo add <owner/name>`"));
-	const ofTheVersionBefore = versionOf(text.replace("Version 17 of this file.", "Version 16 of this file."));
-	assert.equal(ofTheVersionBefore, 16);
+	const ofTheVersionBefore = versionOf(text.replace("Version 18 of this file.", "Version 17 of this file."));
+	assert.equal(ofTheVersionBefore, 17);
 	assert.ok(text.includes("## Start with one product choice"));
 	assert.ok(text.includes("A builder run that works on the issue gets such a comment as a note"));
 	assert.ok(text.includes("It gets a new title or a new body of the issue as a note too"));

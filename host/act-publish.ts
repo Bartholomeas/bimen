@@ -14,6 +14,7 @@ import {
 	planPublication,
 	runPublication,
 } from "../github/publication.ts";
+import { ensureSpecDraft } from "../github/spec-draft.ts";
 import { partsThatAskTheOwner } from "./act-owner.ts";
 import {
 	commentOfFailedPublication,
@@ -24,6 +25,7 @@ import {
 	lineOf,
 	lockMovedForTheEnd,
 	type Pushed,
+	requireLiveLock,
 } from "./end-of-a-run.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LocalRunHere } from "./machine.ts";
@@ -39,6 +41,9 @@ import { stopProcessTree } from "./process.ts";
 import { type PublicationSource, recheckPublicationSource, recordPublication } from "./publication-receipt.ts";
 import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
+import { integrateTicket } from "./spec-git.ts";
+import { freshAssignment } from "./spec-schedule.ts";
+import { withSpecLock } from "./spec-status.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
 type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "questionToTheOwner"> & {
@@ -74,7 +79,11 @@ function withoutWhatIsDone(tick: TickState, run: string, pullRequest: number | u
 	const previous =
 		pullRequest === undefined
 			? undefined
-			: commentOfARun(pullComments(host, read.issue.number, pullRequest), host.markAuthor, run);
+			: commentOfARun(
+					pullComments(host, read.specification?.number ?? read.issue.number, pullRequest),
+					host.markAuthor,
+					run,
+				);
 	const remaining = steps
 		.filter((step) => step.kind !== "open-pull-request")
 		.filter((step) => {
@@ -117,7 +126,7 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 		}
 		const existing = opened?.recovered || host.taskOwnerId ? number : facts.openPullRequest;
 		const { steps, commentId } = withoutWhatIsDone(tick, end.mark.run, existing, plan);
-		const recovering = host.taskOwnerId || opened?.recovered || local.facts.prCreateAttempted;
+		const recovering = !read.specification && (host.taskOwnerId || opened?.recovered || local.facts.prCreateAttempted);
 		const check =
 			recovering && number !== undefined ? () => requireRecoveredPullRequest(publication, closed, number) : undefined;
 		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId);
@@ -136,7 +145,7 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 function prepareFailure(publication: Publication, problem: string) {
 	const { tick, end, lock } = publication;
 	const recovery =
-		!end.problem && end.handoff && opensAPullRequest(end.handoff)
+		!tick.read.specification && !end.problem && end.handoff && opensAPullRequest(end.handoff)
 			? { ...end.code, baseCommit: publication.local.facts.base }
 			: undefined;
 	const mark = { ...end.mark, publicationFailed: true } as const;
@@ -149,7 +158,7 @@ function prepareFailure(publication: Publication, problem: string) {
 	return { head, write };
 }
 
-function writeTheDocuments(publication: Publication): Documents {
+function writeTheDocuments(publication: Publication, integrated?: FactsOfThePlan): Documents {
 	const { end, local } = publication;
 	const { handoff } = end;
 	if (!handoff || end.problem !== undefined) {
@@ -157,7 +166,7 @@ function writeTheDocuments(publication: Publication): Documents {
 	}
 	let facts: FactsOfThePlan;
 	try {
-		facts = factsOfThePlan(publication, handoff);
+		facts = integrated ?? factsOfThePlan(publication, handoff);
 	} catch (error) {
 		return prepareFailure(publication, `the publication stopped: ${messageOf(error)}`).write();
 	}
@@ -169,6 +178,9 @@ function writeTheDocuments(publication: Publication): Documents {
 	}
 	const writes = documentsOf(publication, handoff, facts);
 	if ("problem" in writes) {
+		if (integrated) {
+			throw new Error(writes.problem);
+		}
 		return prepareFailure(publication, writes.problem).write();
 	}
 	return { ...writes, asks: endsWithAQuestionToTheOwner(handoff), mark: end.mark };
@@ -214,6 +226,49 @@ function listedAfterCreation(publication: Publication, number: number) {
 	}
 }
 
+function publishDocuments(publication: Publication) {
+	const { tick, local, end, lock } = publication;
+	const { host, read } = tick;
+	const spec = local.facts.specification;
+	if (!spec || !end.handoff || !opensAPullRequest(end.handoff) || end.problem) {
+		return writeTheDocuments(publication);
+	}
+	if (read.specification?.number !== spec) {
+		return undefined;
+	}
+	return withSpecLock(host, spec, (parentLock) => {
+		const { head, base } = end.code;
+		const fresh = freshAssignment(host, read, head);
+		if (!fresh?.view.open || fresh.view.needsOwner || fresh.specification?.number !== spec) {
+			return undefined;
+		}
+		const fence = () => {
+			requireLiveLock(host, lock);
+			requireLiveLock(host, parentLock);
+		};
+		fence();
+		let merged: string;
+		try {
+			merged = integrateTicket(host.git, local.folder.code, spec, head, local.facts.base);
+		} catch (error) {
+			fence();
+			return prepareFailure(publication, messageOf(error)).write();
+		}
+		fence();
+		const openPullRequest = ensureSpecDraft(
+			host.gh,
+			host.repository,
+			host.markAuthor,
+			fresh.specification,
+			base,
+			merged,
+			[lock.issue],
+		);
+		fence();
+		return writeTheDocuments(publication, { openPullRequest, listedHead: head });
+	});
+}
+
 export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	const local = localRunOf(tick, action.run);
 	const current = runInTheView(tick, action.run);
@@ -248,7 +303,11 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 		source = source && recheckPublicationSource(local.folder, source, updated);
 	};
 	const publication = { tick, end, lock, local, observeCreation };
-	const documents = writeTheDocuments(publication);
+	const spec = local.facts.specification;
+	const documents = publishDocuments(publication);
+	if (!documents) {
+		return `publication of ${action.run} waits for specification #${spec}`;
+	}
 	const released = labelAndReleaseTheLock(tick, lock, {
 		...documents,
 		...("head" in push ? { candidate: push.head } : {}),
@@ -258,7 +317,7 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	if ("problem" in documents) {
 		return `ended ${action.run}: ${end.mark.outcome}, but ${documents.problem}; the label needs-owner is set`;
 	}
-	if (released && source && completedAt < lock.data.expiresAt) {
+	if (!spec && released && source && completedAt < lock.data.expiresAt) {
 		const created = documents.created !== undefined && listedAfterCreation(publication, documents.created);
 		if (documents.wroteListedCommit || created) {
 			const facts = created ? { ...local.facts, prCreateAttempted: true as const } : local.facts;

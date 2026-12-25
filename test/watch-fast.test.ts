@@ -37,7 +37,9 @@ function addFast({ github }: World, { by = OCTO, at = minutesAgo(3), throughAnAp
 	const through = throughAnApp ? { performed_via_github_app: { slug: "some-app" } } : {};
 	const event: FakeEvent = { event: "labeled", label: { name: "fast" }, created_at: at, actor: by, ...through };
 	issue?.events.push(event);
-	issue?.labels.push("fast");
+	if (issue && !issue.labels.includes("fast")) {
+		issue.labels.push("fast");
+	}
 }
 
 function beforeTheHostReadsThePullRequestToMerge({ github }: World, change: () => void): void {

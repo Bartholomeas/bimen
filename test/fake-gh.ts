@@ -28,6 +28,7 @@ export type FakeIssue = {
 	updated_at: string;
 	user: FakeUser;
 	parent: number | undefined;
+	blockers?: readonly number[];
 	state_reason: string | null;
 	closed_at: string | null;
 	closed_by: FakeUser | null;
@@ -43,6 +44,7 @@ type FakeComment = {
 };
 export type FakeRename = { readonly filename: string; readonly previous_filename: string };
 export type FakePullRequest = {
+	draft?: boolean;
 	number: number;
 	state: "open" | "closed";
 	labels: string[];
@@ -276,6 +278,9 @@ export function requestOf(call: Pick<Call, "argv" | "stdin">): string | undefine
 		return path;
 	}
 	const query = fieldOf(call.argv, "query", call.stdin);
+	if (query?.includes("query IssueGraph(")) {
+		return `the issue graph of ${repository}#${fieldOf(call.argv, "number", call.stdin)}`;
+	}
 	return query?.includes("collaborators(") ? `the title proof of ${repository}` : pollOf(repository);
 }
 

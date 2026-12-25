@@ -80,7 +80,7 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"  ✓ pass     Merge method   The repository allows squash, the method of the",
 	"                            rule.",
 	"  ✓ pass     Secrets        The repository has no Actions secret.",
-	"  ✓ pass     Instructions   .github/limen.md is version 17.",
+	"  ✓ pass     Instructions   .github/limen.md is version 18.",
 	"",
 	"octo/beta",
 	"  ✓ pass     Reach          Public; the default branch is main. Read as octo,",

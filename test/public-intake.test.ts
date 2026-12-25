@@ -65,7 +65,7 @@ function scene(visibility: unknown, issue: object, configure = true) {
 	github.permissions.set(visitor.login, "write");
 	world.writeConfig(configure ? pinned : config);
 	const gh: Exec = (call) => {
-		if (apiPathOf(call.argv) !== "graphql") {
+		if (apiPathOf(call.argv) !== "graphql" || fieldOf(call.argv, "query", call.stdin)?.includes("query IssueGraph(")) {
 			return world.parts.gh(call);
 		}
 		if (fieldOf(call.argv, "number", call.stdin)) {
@@ -264,7 +264,7 @@ type ReviewWorld = ReturnType<typeof reviewWorld>;
 
 function publicGitHub({ world, github, issue }: ReviewWorld, edit: () => object): Exec {
 	return (call) => {
-		if (apiPathOf(call.argv) !== "graphql") {
+		if (apiPathOf(call.argv) !== "graphql" || fieldOf(call.argv, "query", call.stdin)?.includes("query IssueGraph(")) {
 			return world.parts.gh(call);
 		}
 		const number = Number(fieldOf(call.argv, "number", call.stdin));

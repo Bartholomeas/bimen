@@ -14,7 +14,8 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 
 - Write one issue per outcome. Split work that can land separately. Give it a title of at most 72 characters, subject first, stating what becomes true. Start with the goal: what becomes true, in a few sentences. Optionally add `## Where to look` with the key files and tests. Then a section `## Done when`, with one result that a person can check on each line. Then a section `## Not in scope`, with the nearby work that the run must not do.
 - A builder run whose task needs more time than one run has commits its finished steps and ends with the outcome `continue`. Code pushes the branch and writes the summary as a comment on the issue, with no pull request. The next builder run starts by itself and goes on from the branch and that summary. Each such run is a run of the budget of a request: 8 runs by default, and then the issue waits for the owner.
-- The label `run:<place>` starts a run. A place is a name that a machine of the owner serves. A Mac with its default places serves `run:mac`, and a Linux machine `run:linux`. Ask the owner for the other places. An issue has one `run:` label at most.
+- Put at most one `run:<place>` label on an issue. A Mac serves `run:mac` by default, a Linux machine `run:linux`. Ask the owner for other places.
+- For one draft pull request, put `run:<place>` on the specification and `ready-for-agent` on direct GitHub sub-issues. Use native dependencies. A ticket can override the place, not blockers or parent `stop`. An integrated ticket can unlock the next before merge. Only the owner accepts and merges the draft after the readiness comment.
 - A comment with a line that starts with `@limen` also starts a run on its issue. A run that works never gets such a comment as a note: it starts the next run.
 - The label `review` asks for a review of the pull request of a run by a second run, when the rule file says `review: label`. The rule file can also ask for a review of each pull request, or of none.
 
@@ -35,8 +36,7 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 
 ## Do not
 
-- Add the label `fast` without the owner's word: the review that it skips can find a real defect.
-- Push to a branch `run/<n>`: it belongs to the runs of issue `<n>`.
+- Add `fast` without the owner's word or push to `run/<n>`, the branch of issue `<n>`.
 - Change `.github/limen.json`, the `AGENTS.md` at the root, a file that the field `context` lists, or this file, in a pull request of a run. Code never merges a pull request that changes the rule file, the `AGENTS.md` at the root or a listed file: it waits for a person, and code asks the owner one time to merge it by hand.
 - Edit a comment that Limen wrote: its hidden lines hold the state of the run.
 - Create, move or delete a Git reference under `refs/limen/`. The reference `refs/limen/lock/<n>` holds the run that works on issue `<n>`.
@@ -56,4 +56,4 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 - `method`: `squash` (the default), `merge` or `rebase`: how code merges.
 - `context`: a list of paths of files of this repository, from its root (the default: no file). Each run gets the `AGENTS.md` at the root and each listed file, as code reads them from the default branch when the run starts. List the few files that set the standard of this repository and seldom change.
 
-Version 17 of this file. `{{limen.command}} repo add <owner/name>` offers a newer version when Limen changes.
+Version 18 of this file. `{{limen.command}} repo add <owner/name>` offers a newer version when Limen changes.

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { APPROVED } from "../github/reviews.ts";
 import { type AdvisorySource, coordinatorAdvice } from "../host/coordinator-advice.ts";
 import { earlier, example, reviewerLogin, verdicts } from "./coordinator-advice-example.ts";
-import { HEAD, issue, pullRequest } from "./poll-world.ts";
+import { HEAD, issue, labelsOf, pullRequest } from "./poll-world.ts";
 import { base, branch, decision, files, fixture, issues, now, other, pulls, title } from "./project-picture-example.ts";
 
 const read = (source: AdvisorySource | undefined, at = now) =>
@@ -65,7 +65,7 @@ test("only a direct declaration to an owner hold raises the sequencing question;
 	const dependencies = { repositoryId: 76543, observedAt: now, complete: true, edges: [[76543, 2, 7]] };
 	assert.deepEqual(read({ ...source, dependencies }), quiet);
 	assert.deepEqual(read(separate([])), quiet);
-	assert.deepEqual(read(separate([], [issue(7), { ...decision, labels: { nodes: [] } }, branch])), quiet);
+	assert.deepEqual(read(separate([], [issue(7), { ...decision, labels: labelsOf() }, branch])), quiet);
 });
 
 test("only a distinct shared path at the two confirmed tips raises the comparison question", () => {
@@ -104,8 +104,7 @@ test("distinct reviewer App requests since approval, latest on this head, not ro
 });
 
 test("a stop suppresses the wake; a hold stays visible and never becomes a reply, retry or release", () => {
-	const withLabel = (name: string) =>
-		example(verdicts, [{ ...issue(7), labels: { nodes: [{ name }] } }, decision, branch]);
+	const withLabel = (name: string) => example(verdicts, [{ ...issue(7), labels: labelsOf(name) }, decision, branch]);
 	assert.deepEqual(read(withLabel("STOP")), quiet);
 	assert.deepEqual(read(withLabel("needs-owner")), { ...advice(held, overlap, repeated), needsOwner: true });
 });
@@ -315,7 +314,10 @@ test("an incomplete or ambiguous project is not a quiet project and cannot leak 
 		{ ...source, files: new Map([...files].slice(0, 1)) },
 		{ ...source, files: new Map(files).set(3, { repositoryId: 76543, complete: true, base, head: HEAD, paths: [] }) },
 		{ ...source, files: new Map(files).set(3, { repositoryId: 76543, complete: false, base, head: other, paths: [] }) },
-		example([], [issue(7), { ...decision, labels: { nodes: Array(100).fill({ name: "label" }) } }, branch]),
+		example(
+			[],
+			[issue(7), { ...decision, labels: labelsOf(...Array.from({ length: 100 }, (_, i) => `label-${i}`)) }, branch],
+		),
 		example([], [issue(7), { ...decision, updatedAt: new Date(now + 1).toISOString() }, branch]),
 		example([], [...issues, decision]),
 		example([], [issue(7), branch]),
