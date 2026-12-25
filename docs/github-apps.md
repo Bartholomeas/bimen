@@ -31,8 +31,9 @@ A private App belongs to the account that can install it. Don't make personal Ap
 | Pull requests | Write | Write |
 | Issues | Write | Read |
 | Metadata, checks and commit statuses | Read | Read |
+| Actions | Read | None |
 
-The builder publishes branches, locks, comments and PRs. It merges only when policy allows. The reviewer submits a verdict on a specific commit. **The reviewer key is not read-only.** GitHub required write access for a review to count in my protected-branch test. The host restricts how Limen uses that identity; anyone who obtains the key isn't bound by those restrictions. Neither manifest asks for workflows, actions, administration or secrets.
+The builder publishes branches, locks, comments and PRs. It merges only when policy allows. The reviewer submits a verdict on a specific commit. **The reviewer key is not read-only.** GitHub required write access for a review to count in my protected-branch test. The host restricts how Limen uses that identity; anyone who obtains the key isn't bound by those restrictions. Neither manifest asks for workflows, administration or secrets. The builder reads Actions to tell which workflow a check is of, so that a failure which a later run replaced does not count. That also lets its token read logs and artifacts. To an App that exists, add "Actions: read-only" on its page and accept it on the installation; until then every check run counts.
 
 The watch uses short-lived installation tokens. It doesn't need your interactive `gh` login. Preparing a repository with a PR does. On subsequent machines `--no-prepare` skips the PR; without a personal login it uses the builder App.
 

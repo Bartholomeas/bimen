@@ -34,6 +34,8 @@ With `--organization <name>`, the form goes to the settings of the organization,
 | `checks` | read | read | Code reads the checks and the combined status of a head before a review and before a merge. This row is the read of the check runs (`repos/<repo>/commits/<sha>/check-runs`). |
 | `statuses` | read | read | Code reads the checks and the combined status of a head before a review and before a merge. This row is the read of the combined status (`repos/<repo>/commits/<sha>/status`). |
 
+The builder alone also asks for `actions` (read). Code reads the runs of a head (`repos/<repo>/actions/runs?head_sha=<sha>`) when a later check run of the same name may have replaced a failed one. Two workflows may hold a job of one name, so the name alone cannot say it. Without the permission every check run counts.
+
 Why the reviewer has `contents: write` (decided by the owner on 2026-11-21): GitHub counts an approval for a required review only when the reviewer has write access to the repository. Seen on GitHub on 2026-11-21: with one required review on `main`, the approval of the reviewer App with `contents: read` did not count ("At least 1 approving review is required by reviewers with write access").
 
 What this costs: the token of the reviewer App can push code and create references, as the token of the builder can. The model of a run never holds a token; only host code does, so a reviewer run still cannot push. Code of the host that runs with the reviewer token can.
@@ -42,7 +44,7 @@ So the builder App can merge a pull request that the reviewer App approved, and 
 
 `checks` and `statuses` came later than the other rows, because merge by code reads the checks of a pull request. The manifest asks for both, so `limen apps create` gives the permissions to a new App at once, and its first installation has them. The manifest flow only creates an App: it changes no App that exists. An App that exists gets a new permission when its owner adds it on the App page ("Permissions & events"). GitHub then asks each installation of that App to accept the new permission, and the permission does not work on an installation until its account accepts it. Without the two permissions, an App cannot read the checks of a private repository.
 
-No App has `workflows`, `administration`, `secrets` or `actions`. A run must not change a workflow, the settings or the protection of a repository, or a secret. A test fails when a manifest holds any permission outside this table.
+No App has `workflows`, `administration` or `secrets`, and no App writes `actions`. A run must not change a workflow, the settings or the protection of a repository, or a secret. A test fails when a manifest holds any permission outside this table.
 
 The manifest makes both Apps not public. The owner of Apps of a personal account makes them public on GitHub, so that an organization can install them. Both subscribe to no event and have a webhook that is not active (`hook_attributes.active` is `false`). The loop of Limen polls GitHub; it needs no webhook.
 

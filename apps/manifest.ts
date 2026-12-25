@@ -4,8 +4,8 @@ export const APP_ROLES = ["builder", "reviewer"] as const;
 export type AppRole = (typeof APP_ROLES)[number];
 
 type Access = "read" | "write";
-type AllowedPermission = "contents" | "issues" | "pull_requests" | "metadata" | "checks" | "statuses";
-type Permissions = Readonly<Record<AllowedPermission, Access>>;
+type AllowedPermission = "contents" | "issues" | "pull_requests" | "metadata" | "checks" | "statuses" | "actions";
+type Permissions = Readonly<Partial<Record<AllowedPermission, Access>>>;
 
 const PERMISSIONS_OF: Readonly<Record<AppRole, Permissions>> = {
 	builder: {
@@ -15,6 +15,7 @@ const PERMISSIONS_OF: Readonly<Record<AppRole, Permissions>> = {
 		metadata: "read",
 		checks: "read",
 		statuses: "read",
+		actions: "read",
 	},
 	reviewer: {
 		contents: "write",

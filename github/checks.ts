@@ -16,6 +16,7 @@ const CONCLUSIONS_OF_A_FAILED_CHECK = ["failure", "timed_out", "cancelled", "act
 const STATES_OF_A_FAILED_STATUS = ["failure", "error"];
 const STATUS_OF_A_FINISHED_CHECK = "completed";
 const STATE_OF_A_PENDING_STATUS = "pending";
+const CONCLUSION_OF_A_SKIPPED_CHECK = "skipped";
 const ON_ONE_PAGE = 100;
 const BETWEEN_THE_TITLE_AND_THE_SUMMARY = "\n\n";
 
@@ -55,6 +56,57 @@ function statusOf(value: unknown): CheckOnACommit {
 	};
 }
 
+function workflowsOf(gh: Exec, repository: string, head: string): Map<unknown, string> {
+	const path = `repos/${repository}/actions/runs?head_sha=${head}&per_page=${ON_ONE_PAGE}`;
+	const answer = gh({ argv: ["api", "--paginate", "--slurp", path] });
+	if (answer.status !== 0) {
+		return new Map();
+	}
+	const pages = listOf(parseJson(answer.stdout, "the workflow runs"), "pages");
+	const runs = pages.flatMap((page) => listOf(fieldsOf(page, "a page of workflow runs").workflow_runs, "the runs"));
+	return new Map(
+		runs.map((value) => {
+			const run = fieldsOf(value, "a workflow run");
+			return [run.check_suite_id, JSON.stringify([run.workflow_id, run.event, run.head_branch])];
+		}),
+	);
+}
+
+const nestedId = (value: unknown) => (typeof value === "object" && value !== null && "id" in value ? value.id : null);
+
+function standingRunsOf(gh: Exec, repository: string, head: string, values: readonly unknown[]) {
+	const runs = values.map((value) => {
+		const fields = fieldsOf(value, "a check run");
+		return {
+			value,
+			check: checkRunOf(value),
+			name: JSON.stringify([nestedId(fields.app), textOrEmpty(fields, "name")]),
+			suite: nestedId(fields.check_suite),
+			startedAt: Date.parse(textOrEmpty(fields, "started_at")),
+		};
+	});
+	type Run = (typeof runs)[number];
+	const mayReplace = (later: Run, failed: Run) =>
+		later.name === failed.name &&
+		later.suite !== failed.suite &&
+		later.check.conclusion !== CONCLUSION_OF_A_SKIPPED_CHECK &&
+		later.startedAt > failed.startedAt;
+	const doubted = runs.filter((run) => run.check.verdict === "failed" && runs.some((other) => mayReplace(other, run)));
+	if (doubted.length === 0) {
+		return runs.map((run) => run.check);
+	}
+	const workflows = workflowsOf(gh, repository, head);
+	const replaced = new Set(
+		doubted.filter((failed) => {
+			const workflow = workflows.get(failed.suite);
+			return runs.some(
+				(later) => mayReplace(later, failed) && workflow !== undefined && workflows.get(later.suite) === workflow,
+			);
+		}),
+	);
+	return runs.filter((run) => !replaced.has(run)).map((run) => run.check);
+}
+
 type ChecksRead = { readonly runs: readonly CheckOnACommit[]; readonly status: Fields };
 
 function readChecks(gh: Exec, repository: string, head: string) {
@@ -63,7 +115,7 @@ function readChecks(gh: Exec, repository: string, head: string) {
 	const pages = listOf(parseJson(answer, "the check runs"), "pages");
 	const runs = pages.flatMap((page) => listOf(fieldsOf(page, "a page of check runs").check_runs, "the check runs"));
 	const status = readObject(gh, `repos/${repository}/commits/${head}/status?per_page=${ON_ONE_PAGE}`, "the status");
-	return { runs: runs.map(checkRunOf), status, raw: runs };
+	return { runs: standingRunsOf(gh, repository, head, runs), status, raw: runs };
 }
 
 export function checksOn(gh: Exec, repository: string, head: string): CheckOnACommit[] {
