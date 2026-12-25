@@ -56,7 +56,7 @@ function statusOf(value: unknown): CheckOnACommit {
 	};
 }
 
-function workflowsOf(gh: Exec, repository: string, head: string): Map<unknown, string> {
+function workflowsOf(gh: Exec, repository: string, head: string): Map<unknown, string | undefined> {
 	const path = `repos/${repository}/actions/runs?head_sha=${head}&per_page=${ON_ONE_PAGE}`;
 	const answer = gh({ argv: ["api", "--paginate", "--slurp", path] });
 	if (answer.status !== 0) {
@@ -67,9 +67,22 @@ function workflowsOf(gh: Exec, repository: string, head: string): Map<unknown, s
 	return new Map(
 		runs.map((value) => {
 			const run = fieldsOf(value, "a workflow run");
-			return [run.check_suite_id, JSON.stringify([run.workflow_id, run.event, run.head_branch])];
+			return [run.check_suite_id, originOf(run)];
 		}),
 	);
+}
+
+function originOf(run: Fields): string | undefined {
+	const { workflow_id: workflow, event, head_branch: branch, pull_requests: pulls } = run;
+	if (typeof workflow !== "number" || !event || !branch) {
+		return undefined;
+	}
+	const onPullRequest = String(event).startsWith("pull_request");
+	const numbers = Array.isArray(pulls) ? pulls.map((pull) => fieldsOf(pull, "a pull request of a run").number) : [];
+	if (onPullRequest && (numbers.length !== 1 || typeof numbers[0] !== "number")) {
+		return undefined;
+	}
+	return JSON.stringify([workflow, event, branch, onPullRequest ? numbers[0] : null]);
 }
 
 const nestedId = (value: unknown) => (typeof value === "object" && value !== null && "id" in value ? value.id : null);
@@ -86,8 +99,12 @@ function standingRunsOf(gh: Exec, repository: string, head: string, values: read
 		};
 	});
 	type Run = (typeof runs)[number];
+	const alone = (run: Run) =>
+		!runs.some((other) => other !== run && other.name === run.name && other.suite === run.suite);
 	const mayReplace = (later: Run, failed: Run) =>
 		later.name === failed.name &&
+		alone(later) &&
+		alone(failed) &&
 		later.suite !== failed.suite &&
 		later.check.conclusion !== CONCLUSION_OF_A_SKIPPED_CHECK &&
 		later.startedAt > failed.startedAt;

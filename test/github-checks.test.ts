@@ -137,6 +137,7 @@ const actionsRun = (suite: number, workflow: number, fields: object = {}) => ({
 	workflow_id: workflow,
 	event: "pull_request",
 	head_branch: "run/1",
+	pull_requests: [{ number: 1 }],
 	...fields,
 });
 const titleRun = (suite: number, conclusion: string | null, startedAt: string) => ({
@@ -188,4 +189,26 @@ test("a failure stays when the later run of the same name is skipped, or is of a
 	const failedLast = [titleRun(2, "failure", LATER), titleRun(1, "success", EARLIER)];
 	assert.equal(checksOf(ghWithRuns(failedLast, same), REPOSITORY, HEAD), "failed");
 	assert.equal(checksOf(ghWithRuns(runs), REPOSITORY, HEAD), "failed");
+});
+
+test("a failure stays when it is not certain that the later run is of the same workflow, pull request and job", () => {
+	const runs = [titleRun(2, "success", LATER), titleRun(1, "failure", EARLIER)];
+	for (const fields of [
+		{ workflow_id: undefined },
+		{ event: "" },
+		{ head_branch: null },
+		{ pull_requests: [] },
+		{ pull_requests: [{ number: 1 }, { number: 2 }] },
+	]) {
+		const actions = [actionsRun(1, TITLE_WORKFLOW, fields), actionsRun(2, TITLE_WORKFLOW, fields)];
+		assert.equal(checksOf(ghWithRuns(runs, actions), REPOSITORY, HEAD), "failed", JSON.stringify(fields));
+	}
+	const same = [actionsRun(1, TITLE_WORKFLOW), actionsRun(2, TITLE_WORKFLOW)];
+	const otherPullRequest = [
+		actionsRun(1, TITLE_WORKFLOW),
+		actionsRun(2, TITLE_WORKFLOW, { pull_requests: [{ number: 2 }] }),
+	];
+	assert.equal(checksOf(ghWithRuns(runs, otherPullRequest), REPOSITORY, HEAD), "failed");
+	const twoJobsOfOneName = [...runs, { ...titleRun(1, "success", EARLIER), id: 3 }];
+	assert.equal(checksOf(ghWithRuns(twoJobsOfOneName, same), REPOSITORY, HEAD), "failed");
 });
