@@ -94,7 +94,7 @@ function standingRunsOf(gh: Exec, repository: string, head: string, values: read
 			check: checkRunOf(value),
 			name: JSON.stringify([nestedId(fields.app), textOrEmpty(fields, "name")]),
 			suite: nestedId(fields.check_suite),
-			startedAt: Date.parse(textOrEmpty(fields, "started_at")),
+			id: Number(fields.id),
 		};
 	});
 	type Run = (typeof runs)[number];
@@ -106,7 +106,7 @@ function standingRunsOf(gh: Exec, repository: string, head: string, values: read
 		alone(failed) &&
 		later.suite !== failed.suite &&
 		later.check.conclusion !== CONCLUSION_OF_A_SKIPPED_CHECK &&
-		later.startedAt > failed.startedAt;
+		later.id > failed.id;
 	const doubted = runs.filter((run) => run.check.verdict === "failed" && runs.some((other) => mayReplace(other, run)));
 	if (doubted.length === 0) {
 		return runs.map((run) => run.check);

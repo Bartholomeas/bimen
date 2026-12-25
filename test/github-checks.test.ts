@@ -171,6 +171,8 @@ test("a failure that a later run of the same check in the same workflow replaced
 	);
 	const running = ghWithRuns([titleRun(2, null, LATER), titleRun(1, "failure", EARLIER)], actions);
 	assert.equal(checksOf(running, REPOSITORY, HEAD), "pending");
+	const queued = { ...titleRun(2, null, LATER), status: "queued", started_at: null };
+	assert.equal(checksOf(ghWithRuns([queued, titleRun(1, "failure", EARLIER)], actions), REPOSITORY, HEAD), "pending");
 });
 
 test("a failure stays when the later run of the same name is skipped, or is of another workflow, event or branch, or is older, or the workflows cannot be read", () => {
