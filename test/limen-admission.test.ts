@@ -51,6 +51,17 @@ test("admission explains a proposed issue locally without dispatch, fallbacks or
 	await check(["run:mac", "needs-owner"], "held");
 	await check(["run:mac", "stop"], "stopped");
 	await check(["run:mac", "--engine"], "", 2);
+	await check(["run:mac", "model:secret"], "unserved-model");
+	const models = { Astra: { provider: "private", model: "secret", thinking: "medium" } };
+	writeFileSync(config, JSON.stringify({ repositories: ["private/project"], places: ["mac"], models }));
+	for (const effort of ["low", "medium", "high"]) {
+		await check(["run:mac", "Model:ASTRA", `effort:${effort}`], "served", 0);
+	}
+	await check(["run:mac", "model:"], "invalid-model");
+	await check(["run:mac", "model:astra", "MODEL:secret"], "conflicting-models");
+	await check(["run:mac", "effort:low", "Effort:HIGH"], "conflicting-efforts");
+	await check(["run:mac", "effort:xhigh"], "unsupported-effort");
+	await check(["run:mac", "effort:"], "unsupported-effort");
 	writeFileSync(config, "bad");
 	await check(["run:mac"], "unknown-configuration");
 	assert.deepEqual(calls, []);

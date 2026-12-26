@@ -21,6 +21,9 @@ export const STOP_LABEL = "stop";
 export const FAST_LABEL = "fast";
 export const PLACE_PREFIX = "run:";
 export const ROLE_PREFIX = "role:";
+export const MODEL_PREFIX = "model:";
+export const EFFORT_PREFIX = "effort:";
+export const EFFORTS = ["low", "medium", "high"] as const;
 const BRANCH_PREFIX = "run/";
 const RUN_BRANCH = /^run\/[1-9]\d*$/;
 const RUN_ID = /^(.+)-(\d+)-([a-z]+)-(\d+)$/;
@@ -49,8 +52,11 @@ export const sameName = (one: string, other: string) => one.toLowerCase() === ot
 export const isKnowledgeMaintenance = (labels: readonly string[]) =>
 	labels.some((label) => sameName(label, "knowledge-maintenance"));
 
-export function labelsOfAMachine(places: readonly string[]): string[] {
+export function labelsOfAMachine(places: readonly string[], aliases: readonly string[] = []): string[] {
 	const labels = [...places.map(placeLabel), NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL, FAST_LABEL];
+	if (aliases.length) {
+		labels.push(...aliases.map((name) => MODEL_PREFIX + name), ...EFFORTS.map((level) => EFFORT_PREFIX + level));
+	}
 	return labels.filter((label, index) => labels.findIndex((each) => sameName(each, label)) === index);
 }
 
@@ -62,6 +68,33 @@ function oneValueOf(labels: readonly string[], prefix: string): string | undefin
 		throw new Error(`The issue has more than one "${prefix}" label: ${values.join(", ")}.`);
 	}
 	return values[0];
+}
+
+export function modelRequest(labels: readonly string[]) {
+	let alias: string | undefined;
+	let effort: string | undefined;
+	for (const label of labels) {
+		const name = label.toLowerCase();
+		if (name.startsWith(MODEL_PREFIX)) {
+			if (alias !== undefined) {
+				return "conflicting-models";
+			}
+			alias = name.slice(MODEL_PREFIX.length);
+		}
+		if (name.startsWith(EFFORT_PREFIX)) {
+			if (effort !== undefined) {
+				return "conflicting-efforts";
+			}
+			effort = name.slice(EFFORT_PREFIX.length);
+		}
+	}
+	if (alias === "") {
+		return "invalid-model";
+	}
+	if (effort !== undefined && !EFFORTS.some((level) => level === effort)) {
+		return "unsupported-effort";
+	}
+	return { alias, effort };
 }
 
 export function readLabels(labels: readonly string[]): IssueLabels {

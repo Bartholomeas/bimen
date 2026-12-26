@@ -8,7 +8,13 @@ import { type Action, currentRunOf, type IssueView, type Limits, type MachineVie
 const actionOfTheDecision = (decision: StartDecision): Action[] =>
 	decision.kind === "wants-a-start" || decision.kind === "nothing" ? [] : [decision];
 
-export function decide(issues: readonly IssueView[], machine: MachineView, limits: Limits, now: number): Action[] {
+export function decide(
+	issues: readonly IssueView[],
+	machine: MachineView,
+	limits: Limits,
+	now: number,
+	canStart?: (start: WantsAStart) => boolean,
+): Action[] {
 	const actions: Action[] = [];
 	const wantStarts: WantsAStart[] = [];
 	for (const read of issues) {
@@ -38,7 +44,11 @@ export function decide(issues: readonly IssueView[], machine: MachineView, limit
 		actions.push(...landingActions(issue), ...answered);
 		const decision = startOrReview(issue, machine, limits, now);
 		actions.push(...actionOfTheDecision(decision));
-		if (decision.kind === "wants-a-start" && !waitsAfterADeath(issue, limits, now)) {
+		if (
+			decision.kind === "wants-a-start" &&
+			!waitsAfterADeath(issue, limits, now) &&
+			(!canStart || canStart(decision))
+		) {
 			wantStarts.push(decision);
 		}
 	}

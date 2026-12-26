@@ -1,4 +1,4 @@
-import { PLACE_PREFIX, placeLabel, ROLE_PREFIX, readLabels } from "../github/names.ts";
+import { modelRequest, PLACE_PREFIX, placeLabel, ROLE_PREFIX, readLabels } from "../github/names.ts";
 import { NAME_IN_A_LABEL } from "../host/config.ts";
 import { settingsOf } from "../host/settings.ts";
 import { type CapacityFacts, localConfiguration } from "./capacity.ts";
@@ -36,6 +36,13 @@ export async function admissionOf(labels: readonly string[], local: CapacityFact
 	const config = await localConfiguration(local);
 	if (!config) {
 		return "unknown-configuration";
+	}
+	const request = modelRequest(labels);
+	if (typeof request === "string") {
+		return request;
+	}
+	if (request.alias && !config.models?.has(request.alias)) {
+		return "unserved-model";
 	}
 	const { machine } = settingsOf(config, { machine: undefined, places: undefined }, local);
 	return machine.places.some((place) => labels.includes(placeLabel(place))) ? "served" : "unserved-place";

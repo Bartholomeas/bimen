@@ -49,6 +49,22 @@ test("a wrong configuration file names its field, and limen watch exits with 4 b
 			JSON.stringify({ repositories: [ALPHA], engine: { model: "two words" } }),
 			'the field "engine.model" must be text',
 		],
+		[
+			JSON.stringify({ repositories: [ALPHA], models: { a: {}, A: {} } }),
+			'the field "models" names one entry two times',
+		],
+		[
+			JSON.stringify({ repositories: [ALPHA], models: { a: FAKE_MODEL } }),
+			'the field "models.a.thinking" must be one of low, medium, high',
+		],
+		[
+			JSON.stringify({ repositories: [ALPHA], models: { a: { thinking: "high" } } }),
+			'the field "models.a.provider" must be text',
+		],
+		[
+			JSON.stringify({ repositories: [ALPHA], models: { a: { bridge: "/tmp" } } }),
+			'the field "models.a.bridge" is not known',
+		],
 		[JSON.stringify([ALPHA]), "the file must hold one JSON object"],
 		[
 			JSON.stringify({ repositories: [ALPHA], pushOnEvents: ["octo/alpha", "rook/beta"] }),

@@ -53,6 +53,7 @@ export type Host = {
 	readonly denyWorkIndex?: (repository: string) => void;
 };
 export type TickState = {
+	readonly parentRequest?: { readonly alias: string | undefined; readonly effort: string | undefined };
 	readonly host: Host;
 	readonly read: IssueRead;
 	readonly nearby?: NearbyWork;

@@ -62,6 +62,21 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 	if (named !== github.repository) {
 		return failed(`GraphQL: Could not resolve to a Repository with the name '${named}'.`);
 	}
+	if (field("query")?.includes("query ParentModel(")) {
+		const number = Number(field("number"));
+		const parentNumber = github.issues.get(number)?.parent;
+		const issue = parentNumber === undefined ? undefined : github.issues.get(parentNumber);
+		const repository = { nameWithOwner: github.repository };
+		const labels = issue?.labels.map((name) => ({ name })) ?? [];
+		const parent = issue
+			? {
+					id: `issue-${issue.number}`,
+					repository,
+					labels: { ...pageOf(labels, undefined, 100), totalCount: labels.length },
+				}
+			: null;
+		return ok({ data: { repository: { ...repository, issue: { number, parent } } } });
+	}
 	const issues = [...github.issues.values()]
 		.filter((issue) => issue.state === "open")
 		.sort((a, b) => a.number - b.number)

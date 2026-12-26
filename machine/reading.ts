@@ -118,7 +118,7 @@ function repositoryReads(gh: Exec, labelsNeeded: () => readonly string[]) {
 export function readingOf(facts: DoctorFacts): Reading {
 	const config = once(() => readConfig(facts));
 	const settings = once(() => settingsFrom(facts, config()));
-	const labelsNeeded = once(() => labelsOfAMachine(settings().machine.places));
+	const labelsNeeded = once(() => labelsOfAMachine(settings().machine.places, [...(settings().models?.keys() ?? [])]));
 	const gh = facts.program(GH);
 	const login = once(() => readLogin(gh, facts.environment));
 	return {

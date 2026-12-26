@@ -5,7 +5,10 @@ import { type Fields, fieldsOf, listOf, parseJson, textIn } from "./api-json.ts"
 import { type CommentOnGitHub, permissionsLookedUpOnce } from "./comments.ts";
 import {
 	branchName,
+	EFFORT_PREFIX,
 	isKnowledgeMaintenance,
+	MODEL_PREFIX,
+	modelRequest,
 	NEEDS_OWNER_LABEL,
 	PLACE_PREFIX,
 	REVIEW_LABEL,
@@ -188,12 +191,14 @@ function completePage(page: Fields) {
 const controlled = (name: string) =>
 	name.startsWith(PLACE_PREFIX) ||
 	name.startsWith(ROLE_PREFIX) ||
+	name.startsWith(MODEL_PREFIX) ||
+	name.startsWith(EFFORT_PREFIX) ||
 	[NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL].includes(name) ||
 	isKnowledgeMaintenance([name]);
 
-function assignedLabels(task: Fields, id: number, writer: string) {
+function assignedLabels(task: Fields, id: number, writer: string, controls = controlled) {
 	const names = completePage(part(task, "labels")).map((row) => text(row, "name"));
-	const labels = names.filter((label) => controlled(label.toLowerCase()));
+	const labels = names.filter((label) => controls(label.toLowerCase()));
 	const applied = new Set<string>();
 	for (const event of completePage(part(task, "timelineItems"))) {
 		if (event.__typename === "ReopenedEvent" && owner(part(event, "actor"), id)) {
@@ -203,7 +208,7 @@ function assignedLabels(task: Fields, id: number, writer: string) {
 			throw refused();
 		}
 		const name = text(part(event, "label"), "name").toLowerCase();
-		if (!controlled(name)) {
+		if (!controls(name)) {
 			continue;
 		}
 		const actor = part(event, "actor");
@@ -216,14 +221,94 @@ function assignedLabels(task: Fields, id: number, writer: string) {
 			applied.delete(name);
 		}
 	}
-	if (
-		!readLabels(labels).place ||
-		labels.length !== applied.size ||
-		labels.some((label) => !applied.has(label.toLowerCase()))
-	) {
+	if (labels.length !== applied.size || labels.some((label) => !applied.has(label.toLowerCase()))) {
 		throw refused();
 	}
 	return labels;
+}
+
+const PARENT_MODEL = `query ParentModel($owner: String!, $name: String!, $number: Int!, $pinned: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issue(number: $number) {
+      number
+      link: timelineItems(last: 1, itemTypes: [PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT]) @include(if: $pinned) {
+        nodes { ... on ParentIssueAddedEvent { actor { ${ACTOR} } parent { id } } }
+      }
+      parent {
+        id repository { nameWithOwner }
+        labels(first: 100) { totalCount nodes { name } pageInfo { hasNextPage } }
+        timelineItems(first: 100, itemTypes: [LABELED_EVENT UNLABELED_EVENT]) @include(if: $pinned) {
+          totalCount pageInfo { hasNextPage }
+          nodes {
+            __typename
+            ... on LabeledEvent { actor { ${ACTOR} } label { name } }
+            ... on UnlabeledEvent { actor { ${ACTOR} } label { name } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+type ModelSource = Source & { readonly taskOwnerId?: number | undefined };
+type ModelIssue = { readonly number: number; readonly labels: readonly string[] };
+
+function parentLabels(source: ModelSource, number: number, controls: (name: string) => boolean) {
+	const { gh, repository, taskOwnerId: pin } = source;
+	const [login, name] = repository.split("/");
+	const argv = [
+		"api",
+		"graphql",
+		"-f",
+		`query=${PARENT_MODEL}`,
+		"-f",
+		`owner=${login}`,
+		"-f",
+		`name=${name}`,
+		"-F",
+		`number=${number}`,
+		"-F",
+		`pinned=${pin !== undefined}`,
+	];
+	const what = "the parent issue model";
+	const answer = fieldsOf(parseJson(succeeded(gh({ argv }), what), what), what);
+	const repo = part(part(answer, "data"), "repository");
+	const issue = part(repo, "issue");
+	if (answer.errors !== undefined || !sameName(text(repo, "nameWithOwner"), repository) || issue.number !== number) {
+		throw refused();
+	}
+	if (issue.parent === null) {
+		return [];
+	}
+	const parent = part(issue, "parent");
+	if (!sameName(text(part(parent, "repository"), "nameWithOwner"), repository)) {
+		return [];
+	}
+	if (!pin) {
+		return completePage(part(parent, "labels"))
+			.map((row) => text(row, "name"))
+			.filter((label) => controls(label.toLowerCase()));
+	}
+	const labels = assignedLabels(parent, pin, source.markAuthor, controls);
+	if (labels.length) {
+		const [link] = nodes(part(issue, "link"));
+		if (!link || !owner(part(link, "actor"), pin) || text(part(link, "parent"), "id") !== text(parent, "id")) {
+			throw refused();
+		}
+	}
+	return labels;
+}
+
+export function builderRequest(source: ModelSource, issue: ModelIssue, hasParent: boolean) {
+	const child = modelRequest(issue.labels);
+	if (!hasParent || typeof child === "string" || (child.alias && child.effort)) {
+		return child;
+	}
+	const missing = (name: string) =>
+		(!child.alias && name.startsWith(MODEL_PREFIX)) || (!child.effort && name.startsWith(EFFORT_PREFIX));
+	const inherited = parentLabels(source, issue.number, missing);
+	return inherited.length ? modelRequest([...issue.labels, ...inherited]) : child;
 }
 
 function commentsOf(rows: Map<number, Fields>, writer: string, pin?: number) {
@@ -251,7 +336,7 @@ export function ownerTask(source: Source, number: number, pin: number) {
 	const { item, rows } = completeRead(source, { number, pin, field: "comments" });
 	const author = text(part(item, "author"), "login");
 	const labels = assignedLabels(item, pin, source.markAuthor);
-	if (!mayWrite(permissionsLookedUpOnce(source.gh, source.repository)(author))) {
+	if (!readLabels(labels).place || !mayWrite(permissionsLookedUpOnce(source.gh, source.repository)(author))) {
 		throw refused();
 	}
 	return {

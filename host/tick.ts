@@ -1,3 +1,4 @@
+import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
 import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
@@ -97,12 +98,37 @@ export const tickStateOf = (host: Host, read: IssueRead, runsHere: readonly Loca
 
 type Repository = Pick<TickState, "host" | "runsHere" | "nearby"> & { readonly order: number };
 
+function builderState(tick: TickState, settings: Settings, hasParent: boolean): TickState | string {
+	const { host, read } = tick;
+	try {
+		const request = builderRequest(host, read.issue, hasParent);
+		if (typeof request === "string") {
+			return request;
+		}
+		const { alias, effort } = request;
+		if (!alias && !effort) {
+			return hasParent ? { ...tick, parentRequest: request } : tick;
+		}
+		const model = alias ? settings.models?.get(alias) : settings.model;
+		if (!model) {
+			return "unserved-model";
+		}
+		const engine = { ...host.engine, ...model, thinking: effort ?? model.thinking };
+		return { ...tick, host: { ...host, engine }, ...(hasParent ? { parentRequest: request } : {}) };
+	} catch (error) {
+		return messageOf(error);
+	}
+}
+
 export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, settings: Settings, say: Say): Decided {
 	const { host, order, runsHere } = repository;
 	const now = host.now();
 	const view = machineViewFor(host.repository, runsHere, settings.machine, branchMovedOf(host));
 	const machine = { ...view, pausedForAnOutage: host.outage.pausedAt(now), drains: drainsIn(host.runsRoot) };
 	const states = new Map<number, TickState>();
+	const children = new Set(
+		repository.nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number),
+	);
 	const starts: Start[] = [];
 	let appliedAnAction = false;
 	const actions = decide(
@@ -110,6 +136,23 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		machine,
 		settings.limits,
 		now,
+		(start) => {
+			if (start.review) {
+				return true;
+			}
+			const read = issues.get(start.issue);
+			if (!read) {
+				return false;
+			}
+			const tick = tickStateOf(host, read, runsHere);
+			const state = builderState(tick, settings, children.has(start.issue));
+			if (typeof state === "string") {
+				say(tick, { ...start, kind: "claim-and-start" }, `skipped builder: ${state}`);
+				return false;
+			}
+			states.set(start.issue, state);
+			return true;
+		},
 	);
 	for (const action of actions) {
 		const read = issues.get(action.issue);

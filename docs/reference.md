@@ -465,6 +465,29 @@ When the pull request has a conflict with the base branch, is behind the base, o
 
 ## Labels and stops
 
+### Choose a builder model
+
+Add `model:astra` or another configured alias to the issue before `run:mac`. Optionally add `effort:low`, `effort:medium` or `effort:high`. Reviewers always use `engine`.
+
+For a native GitHub sub-issue, the builder reads each missing label from its direct parent in the same repository. For example, a parent with `model:astra` and `effort:high` gives a child with `effort:low` Astra at low effort. An explicit child model also keeps the parent's effort unless the child overrides it. If neither issue sets a model, the builder uses `engine`. Without an effort label, the selected profile's `thinking` applies.
+
+The parent does not need `run:mac`. Only the child’s own workflow labels control dispatch. In pinned repositories the pinned owner must establish the link and apply inherited labels. The watch checks the selection again before starting. `doctor --admission` checks only the labels you supply, not GitHub relationships.
+
+Set `models` next to `engine` in the machine configuration. For example:
+
+```json
+{
+  "models": {
+    "astra": { "provider": "openai-codex", "model": "gpt-6.3-astra", "thinking": "medium" },
+    "sonnet": { "provider": "claude-bridge", "model": "claude-sonnet-5-6", "thinking": "medium" }
+  }
+}
+```
+
+For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `engine`. Restart the watch after editing the config. With aliases configured, the watch creates missing model and effort labels. Label changes apply to the next builder attempt, not a running process. Use at most one label of each kind. Conflicts, unsupported efforts and aliases unknown to this machine prevent a builder claim. Another machine serving the same place can take an alias it knows. Check locally with `limen doctor --admission run:mac model:astra effort:high`.
+
+### Issue labels
+
 | Label | Meaning |
 |---|---|
 | `run:<place>` | Starts a run on a machine that serves the place. One at most for each issue. |

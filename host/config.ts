@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, relative } from "node:path";
+import { relative } from "node:path";
+import { isRecord } from "../apps/api.ts";
 import { repeatedKeys } from "../extension/references.ts";
 import {
 	type CommandVariables,
@@ -14,93 +15,25 @@ import {
 	sandboxNamed,
 	sandboxOfThePlatform,
 } from "../extension/sandbox-settings.ts";
-import { sameName } from "../github/names.ts";
+import { EFFORTS } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
+import {
+	absolutePathAt,
+	absolutePathsAt,
+	type Fields,
+	listAt,
+	listedAt,
+	objectAt,
+	partOf,
+	textAt,
+	wholeNumberAbove0,
+	wrong,
+} from "./config-fields.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LimenPlaces } from "./limen-home.ts";
 import { checkReferenceBoundary, type Grants, grantsOf } from "./reference-grants.ts";
 import { hiddenFoldersOf, type MachineOfTheSandbox, type SandboxConfig, sandboxChoiceOf } from "./sandbox-choice.ts";
 import { type TraceProjects, traceProjectsOf } from "./trace-projects.ts";
-
-type Fields = Readonly<Record<string, unknown>>;
-
-const wrong = (field: string, rule: string) => new Error(`the field "${field}" ${rule}`);
-
-function objectAt(value: unknown, field: string | undefined, known: readonly string[]): Fields {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		throw field === undefined ? new Error("the file must hold one JSON object") : wrong(field, "must be an object");
-	}
-	const unknown = Object.keys(value).find((name) => !known.includes(name));
-	if (unknown !== undefined) {
-		const where = field === undefined ? "" : `${field}.`;
-		throw wrong(`${where}${unknown}`, `is not known; the known fields are ${known.join(", ")}`);
-	}
-	return { ...value };
-}
-
-function textAt(value: unknown, field: string, form: RegExp): string {
-	if (typeof value !== "string" || !form.test(value)) {
-		throw wrong(field, `must be text of the form ${form.source}`);
-	}
-	return value;
-}
-
-function listAt(value: unknown, field: string, form: RegExp): string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw wrong(field, "must be a list with at least one entry");
-	}
-	const texts = value.map((entry, index) => textAt(entry, `${field}[${index}]`, form));
-	if (new Set(texts.map((text) => text.toLowerCase())).size !== texts.length) {
-		throw wrong(field, "names one entry two times");
-	}
-	return texts;
-}
-
-function listedAt(named: readonly string[], field: string, listed: readonly string[]): readonly string[] {
-	const missing = named.find((name) => !listed.some((each) => sameName(each, name)));
-	if (missing !== undefined) {
-		throw wrong(field, `names ${missing}, which the field "repositories" does not list`);
-	}
-	return named;
-}
-
-const ABSOLUTE_PATH_WITH_ANY_SIGN = /^\//;
-const SIGNS_THAT_THE_SANDBOX_CANNOT_CARRY: readonly (readonly [string, string])[] = [
-	[delimiter, `the path delimiter "${delimiter}"`],
-	['"', 'a quote (")'],
-	["\\", "a backslash (\\)"],
-	["\n", "a line break"],
-	["\r", "a line break"],
-];
-
-function absolutePathsAt(value: unknown, field: string): string[] {
-	const paths = listAt(value, field, ABSOLUTE_PATH_WITH_ANY_SIGN);
-	paths.forEach((path, index) => {
-		const sign = SIGNS_THAT_THE_SANDBOX_CANNOT_CARRY.find(([text]) => path.includes(text));
-		if (sign !== undefined) {
-			throw wrong(`${field}[${index}]`, `holds ${sign[1]}, which the sandbox cannot carry`);
-		}
-	});
-	return paths;
-}
-
-function absolutePathAt(value: unknown, field: string): string {
-	if (typeof value !== "string" || !ABSOLUTE_PATH_WITH_ANY_SIGN.test(value)) {
-		throw wrong(field, 'must be an absolute path, which starts with "/"');
-	}
-	return value;
-}
-
-function partOf<K extends string, V>(fields: Fields, names: readonly K[], read: (value: unknown, name: K) => V) {
-	return Object.fromEntries(names.filter((name) => name in fields).map((name) => [name, read(fields[name], name)]));
-}
-
-function wholeNumberAbove0(value: unknown, field: string): number {
-	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-		throw wrong(field, "must be a whole number above 0");
-	}
-	return value;
-}
 
 export type EngineDefaults = {
 	readonly provider?: string;
@@ -126,6 +59,30 @@ function engineAt(value: unknown): EngineDefaults {
 	};
 }
 
+type Profile = Required<Pick<EngineDefaults, "provider" | "model" | "thinking">>;
+
+function modelsAt(value: unknown) {
+	if (!isRecord(value)) {
+		throw wrong("models", "must be an object");
+	}
+	const aliases = listAt(Object.keys(value), "models", NAME_IN_A_LABEL);
+	const models = new Map<string, Profile>();
+	for (const alias of aliases) {
+		const field = `models.${alias}`;
+		const entry = objectAt(value[alias], field, MODEL_FIELDS);
+		const thinking = EFFORTS.find((level) => level === entry.thinking);
+		if (!thinking) {
+			throw wrong(`${field}.thinking`, `must be one of ${EFFORTS.join(", ")}`);
+		}
+		models.set(alias.toLowerCase(), {
+			provider: textAt(entry.provider, `${field}.provider`, ONE_WORD),
+			model: textAt(entry.model, `${field}.model`, ONE_WORD),
+			thinking,
+		});
+	}
+	return models;
+}
+
 type ConfiguredLimits = Partial<Limits> & { readonly tickMs?: number; readonly mostRunsAtOneTime?: number };
 export type MachineConfig = SandboxConfig & {
 	readonly file: string;
@@ -139,6 +96,7 @@ export type MachineConfig = SandboxConfig & {
 	readonly places?: readonly string[];
 	readonly limits: ConfiguredLimits;
 	readonly engine: EngineDefaults;
+	readonly models?: ReadonlyMap<string, Profile>;
 };
 type ConfigPath = { readonly path: string };
 type FieldOfFolders = "readOnlyFolders" | "writableFolders";
@@ -175,6 +133,7 @@ const TOP_FIELDS = [
 	"places",
 	"limits",
 	"engine",
+	"models",
 	"references",
 	"knowledge",
 	"traceProjects",
@@ -353,6 +312,7 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		...("places" in top ? { places: listAt(top.places, "places", NAME_IN_A_LABEL) } : {}),
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
 		engine: engineAt(top.engine ?? {}),
+		...("models" in top ? { models: modelsAt(top.models) } : {}),
 		...sandbox,
 		...("references" in top ? { references: grantsOf(top.references, repositories) } : {}),
 		...("knowledge" in top ? { knowledge: grantsOf(top.knowledge, repositories, "knowledge") } : {}),
@@ -367,7 +327,9 @@ export const configPathOf = (flag: string | undefined, places: LimenPlaces): Con
 export function parseMachineConfig(text: string): unknown {
 	const content: unknown = JSON.parse(text);
 	if (typeof content === "object" && content) {
-		const field = ["knowledge", "traceProjects", "references", "taskOwnerIds"].find((name) => name in content);
+		const field = ["knowledge", "traceProjects", "references", "taskOwnerIds", "models"].find(
+			(name) => name in content,
+		);
 		if (field && repeatedKeys(text, content)) {
 			throw new Error(`a configuration with ${field} must have no duplicate JSON keys`);
 		}

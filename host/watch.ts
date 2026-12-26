@@ -82,7 +82,9 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 	const repositoriesNow = repositoriesOfEachTick(config, parts.print, parts, indexes.restrictTo);
 	const sayTheDrain = sayerOfTheDrain(runsRoot, settings.machine.machine, parts.print);
 	const sayUnservedRuns = sayerOfUnservedRuns(runsRoot, parts.print);
-	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(settings.machine.places, parts.print);
+	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(settings.machine.places, parts.print, [
+		...(settings.models?.keys() ?? []),
+	]);
 	while (!stop.aborted) {
 		indexes.beginTick(runsRoot);
 		let tick: ActivityOfATick = ACTIVITY_OF_A_TICK_THAT_FAILED;

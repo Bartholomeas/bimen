@@ -133,6 +133,7 @@ function polledPullRequestOf(
 }
 
 export type ListedIssue = {
+	readonly hasParent?: true;
 	readonly number: number;
 	readonly labels: readonly string[];
 	readonly change: string;
@@ -158,7 +159,6 @@ export type Poll = {
 type WhatChanges = { readonly updatedAt: string; readonly comments: number; readonly labels: readonly string[] };
 
 const WHAT = "the poll of the open issues and pull requests";
-
 const changeMarkOf = ({ updatedAt, comments, labels }: WhatChanges) =>
 	JSON.stringify([updatedAt, comments, [...labels].sort()]);
 
@@ -172,7 +172,8 @@ function listedIssueOf(value: unknown): ListedIssue {
 	const updatedAt = textIn(node, "updatedAt", WHAT);
 	const comments = numberIn(fieldsAt(node, "comments"), "totalCount", WHAT);
 	const change = changeMarkOf({ updatedAt, comments, labels });
-	return { number: numberIn(node, "number", WHAT), labels, change, updatedAt };
+	const number = numberIn(node, "number", WHAT);
+	return { number, labels, change, updatedAt, ...(node.parent ? { hasParent: true } : {}) };
 }
 
 function nextPageOf(connection: Fields): PageToRead {

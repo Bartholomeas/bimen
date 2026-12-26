@@ -63,8 +63,9 @@ function lineOfTheLabels(host: HostWithGh, needed: readonly string[]): string | 
 export function labelsOfEachRepositoryOnce(
 	places: readonly string[],
 	print: Print,
+	aliases?: readonly string[],
 ): (repositories: readonly string[], hosts: HostsOfThisTick) => void {
-	const needed = labelsOfAMachine(places);
+	const needed = labelsOfAMachine(places, aliases);
 	const checked = new Set<string>();
 	return (repositories, hosts) => {
 		for (const repository of repositories) {

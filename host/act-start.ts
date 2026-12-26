@@ -2,7 +2,8 @@ import { missingPin } from "../extension/knowledge.ts";
 import { TASK_FILE } from "../extension/record.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
 import { ensureLabels } from "../github/gh.ts";
-import { branchName, isKnowledgeMaintenance, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
+import { branchName, isKnowledgeMaintenance, modelRequest, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
+import { builderRequest } from "../github/owner-task.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
 import type { FixOfAPullRequest, ReviewOfAPullRequest, RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
@@ -162,7 +163,19 @@ function claimStillDue(tick: TickState, lock: Lock, attempt: number): boolean {
 	const { host, read } = tick;
 	let due = false;
 	try {
-		const { view } = readIssueForTick(host, lock.issue, true);
+		const { view, issue } = readIssueForTick(host, lock.issue, true);
+		if (lock.data.role === "builder") {
+			const before = tick.parentRequest ?? modelRequest(read.issue.labels);
+			const after = builderRequest(host, issue, tick.parentRequest !== undefined);
+			if (
+				typeof before === "string" ||
+				typeof after === "string" ||
+				before.alias !== after.alias ||
+				before.effort !== after.effort
+			) {
+				return false;
+			}
+		}
 		const available = view.open && !view.stop && !view.needsOwner;
 		const sameTask = view.place === read.view.place && view.role === read.view.role;
 		const nextAttempt = view.runs.length + 1 === attempt && !view.runs.some((run) => run.attempt === attempt);

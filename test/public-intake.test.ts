@@ -98,6 +98,35 @@ test("an unknown visibility stops even pinned tasks and a private pin excludes o
 	assert.deepEqual(localRunsHere(team.runsRoot), []);
 });
 
+test("pinned sub-issues trust only owner-applied parent labels and an owner-created link", async () => {
+	for (const [linkActor, labelActor] of [
+		[owner, owner],
+		[owner, outsider],
+		[outsider, owner],
+	] as const) {
+		const model = { name: "model:astra" };
+		const parent = {
+			id: "parent",
+			repository: repo,
+			labels: page([model]),
+			timelineItems: page([{ ...assigned, actor: labelActor, label: model }]),
+		};
+		const link = page([{ actor: linkActor, parent: { id: parent.id } }]);
+		const world = scene("PUBLIC", { ...task, parent, link });
+		const child = world.github.issues.get(ISSUE);
+		assert.ok(child);
+		child.parent = 6;
+		world.writeConfig({ ...pinned, models: { astra: { provider: "other", model: "astra", thinking: "medium" } } });
+		assert.equal(await world.run(), 0, world.lines.join("\\n"));
+		if (linkActor === owner && labelActor === owner) {
+			assert.equal(world.localRun("alpha-7-builder-1").model, "other/astra medium");
+		} else {
+			assert.deepEqual(localRunsHere(world.runsRoot), []);
+			assert.match(world.lines.join("\\n"), /pinned owner/);
+		}
+	}
+});
+
 test("pins name listed repositories and positive user IDs without duplicate keys", () => {
 	for (const value of [0, -1, 1.1, "71", Number.MAX_SAFE_INTEGER + 1, null]) {
 		assert.equal(typeof configOfContent("config", { ...config, taskOwnerIds: { [ALPHA]: value } }), "string");
@@ -131,6 +160,10 @@ test("no claim for a labelled report, edit, outside assignment or incomplete his
 		{ lastEditedAt: createdAt },
 		{ lastEditedAt: undefined },
 		{ timelineItems: page([{ ...assigned, actor: outsider }]) },
+		...["Model:astra", "Effort:high"].map((name) => ({
+			timelineItems: page([assigned, { ...assigned, actor: outsider, label: { name } }]),
+			labels: page([label, { name }]),
+		})),
 		{
 			timelineItems: page([assigned, { ...assigned, actor: outsider, label: { name: "review" } }]),
 			labels: page([label, { name: "review" }]),
