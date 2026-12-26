@@ -18,6 +18,7 @@ import {
 import { lastLinesOfTheEngineError } from "./engine.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { toolCallsIn } from "./outage.ts";
+import { recoverIntegration } from "./spec-recovery.ts";
 import { type ActionOf, localRunOf, loopOrigin, runInTheView, type TickState } from "./tick-state.ts";
 
 const NOT_KNOWN = "unknown";
@@ -90,6 +91,11 @@ const commentOnTheEnd: WhatTheIssueSays = (tick, action, mark) => {
 	if (action.outcome === OUTCOME_OF_A_DEAD_RUN) {
 		return commentOnADeadRun(tick, mark);
 	}
+	if (tick.read.view.open && tick.read.view.stop && !tick.read.stop) {
+		const reason = "The specification stopped or the ticket assignment changed.";
+		commentOnIssue(tick.host.gh, tick.host.repository, action.issue, `${reason}\n\n${endedMarkLine(lineOf(mark))}`);
+		return `: ${reason}`;
+	}
 	const stoppedByTheLabel = tick.read.view.open && tick.read.stop;
 	return stoppedByTheLabel ? commentOnAStoppedRun(tick, mark) : commentOnARunOfAClosedIssue(tick, mark);
 };
@@ -115,6 +121,12 @@ export function endRun(tick: TickState, action: ActionOf<"end-run">, say = comme
 	const { host } = tick;
 	const local = localRunOf(tick, action.run);
 	const died = action.outcome === OUTCOME_OF_A_DEAD_RUN;
+	if (died && !local) {
+		const recovered = recoverIntegration(tick, lock, current);
+		if (recovered) {
+			return recovered;
+		}
+	}
 	const beforeATool = died && local !== undefined && endedWithAnErrorBeforeATool(tick, action, local);
 	const salvaged = died && local ? endTheProcessesAndPushTheCommits(tick, local) : "";
 	const seen = { ...current, sawUpTo: lock.data.sawUpTo, ...(beforeATool ? DIED_BEFORE_A_TOOL : {}) };

@@ -3,10 +3,13 @@ import { type Exec, succeeded } from "../host/exec.ts";
 import { type Fields, fieldsOf, listOf, numberIn, parseJson, textIn } from "./api-json.ts";
 import { sameName } from "./names.ts";
 import { REPOSITORY_FIELDS, TITLE_FIELDS, titlesForRun } from "./nearby-titles.ts";
+import { graphErrorRows, incomplete, recordIssues } from "./poll-issues.ts";
 import type { ListedPullRequest } from "./pull-requests.ts";
+import { ISSUE_GRAPH_FIELDS, type IssueGraph } from "./spec-graph.ts";
+
+export { ISSUE_LABELS_IN_THE_POLL } from "./spec-graph.ts";
 
 export const ISSUES_ON_ONE_PAGE = 100;
-export const ISSUE_LABELS_IN_THE_POLL = 100;
 export const PULL_REQUESTS_ON_ONE_PAGE = 40;
 
 const OLDEST_FIRST = "orderBy: {field: CREATED_AT, direction: ASC}";
@@ -20,8 +23,8 @@ export const POLL_QUERY = `query($owner: String!, $name: String!, $issues: Boole
     issues(states: OPEN, first: ${ISSUES_ON_ONE_PAGE}, after: $issuesAfter, ${OLDEST_FIRST}) @include(if: $issues) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id parent { id }
-        number updatedAt comments { totalCount } labels(first: ${ISSUE_LABELS_IN_THE_POLL}) { nodes { name } }
+        id number updatedAt comments { totalCount }
+        ${ISSUE_GRAPH_FIELDS}
         ${TITLE_FIELDS}
       }
     }
@@ -138,6 +141,7 @@ export type ListedIssue = {
 	readonly labels: readonly string[];
 	readonly change: string;
 	readonly updatedAt: string;
+	readonly graph?: IssueGraph;
 };
 export type PollEvidence = {
 	readonly parents: ReadonlyMap<number, number>;
@@ -156,25 +160,8 @@ export type Poll = {
 	readonly cost: number;
 	readonly requests: number;
 };
-type WhatChanges = { readonly updatedAt: string; readonly comments: number; readonly labels: readonly string[] };
-
 const WHAT = "the poll of the open issues and pull requests";
-const changeMarkOf = ({ updatedAt, comments, labels }: WhatChanges) =>
-	JSON.stringify([updatedAt, comments, [...labels].sort()]);
-
 const fieldsAt = (fields: Fields, name: string) => fieldsOf(fields[name], `the field "${name}" of ${WHAT}`);
-const namesOfTheLabels = (node: Fields) =>
-	listOf(fieldsAt(node, "labels").nodes, WHAT).map((label) => textIn(fieldsOf(label, WHAT), "name", WHAT));
-
-function listedIssueOf(value: unknown): ListedIssue {
-	const node = fieldsOf(value, `an issue of ${WHAT}`);
-	const labels = namesOfTheLabels(node);
-	const updatedAt = textIn(node, "updatedAt", WHAT);
-	const comments = numberIn(fieldsAt(node, "comments"), "totalCount", WHAT);
-	const change = changeMarkOf({ updatedAt, comments, labels });
-	const number = numberIn(node, "number", WHAT);
-	return { number, labels, change, updatedAt, ...(node.parent ? { hasParent: true } : {}) };
-}
 
 function nextPageOf(connection: Fields): PageToRead {
 	const info = fieldsAt(connection, "pageInfo");
@@ -184,27 +171,38 @@ function nextPageOf(connection: Fields): PageToRead {
 	return { after: textIn(info, "endCursor", WHAT) };
 }
 
-type OnePage = { readonly repository: Fields; readonly cost: number; readonly partial: boolean };
+type OnePage = {
+	readonly repository: Fields;
+	readonly cost: number;
+	readonly partial: boolean;
+	readonly issueGraphErrors?: ReadonlySet<number>;
+};
 
 export type Observation = OnePage & { readonly issues: Fields | undefined; readonly pulls: Fields | undefined };
 
-function incomplete(connection: Fields | undefined) {
-	return (
-		connection &&
-		(!Array.isArray(connection.nodes) || typeof fieldsAt(connection, "pageInfo").hasNextPage !== "boolean")
-	);
-}
-
 function readOnePage(gh: Exec, repository: string, pages: PagesToRead): OnePage {
-	const answer = succeeded(gh({ argv: pollArgv(repository, pages) }), WHAT);
-	const response = fieldsOf(parseJson(answer, WHAT), WHAT);
-	const data = fieldsAt(response, "data");
-	const partial = response.errors !== undefined && !(Array.isArray(response.errors) && response.errors.length === 0);
-	return {
-		repository: fieldsAt(data, "repository"),
-		cost: numberIn(fieldsAt(data, "rateLimit"), "cost", WHAT),
-		partial,
-	};
+	const answer = gh({ argv: pollArgv(repository, pages) });
+	try {
+		const response = fieldsOf(parseJson(answer.stdout, WHAT), WHAT);
+		const data = fieldsAt(response, "data");
+		const scope = fieldsAt(data, "repository");
+		const errors: unknown = response.errors;
+		const partial = errors !== undefined && !(Array.isArray(errors) && errors.length === 0);
+		const issueGraphErrors =
+			pages.issues && Array.isArray(errors) && errors.length > 0 ? graphErrorRows(errors, scope) : undefined;
+		if (answer.status !== 1 || issueGraphErrors === undefined) {
+			succeeded(answer, WHAT);
+		}
+		return {
+			repository: scope,
+			cost: numberIn(fieldsAt(data, "rateLimit"), "cost", WHAT),
+			partial: partial && issueGraphErrors === undefined,
+			...(issueGraphErrors && { issueGraphErrors }),
+		};
+	} catch (error) {
+		succeeded(answer, WHAT);
+		throw error;
+	}
 }
 
 const defaultBranchOf = (repository: Fields) =>
@@ -246,8 +244,9 @@ function pullRequestsByNumber(listed: readonly ObservedPullRequest[]) {
 
 function scopeOf(pages: readonly Observation[], repository: string, base: string) {
 	const first = pages[0]?.repository;
-	const confirmsScope = ({ repository: page, partial, issues, pulls }: Observation) =>
+	const confirmsScope = ({ repository: page, partial, issueGraphErrors, issues, pulls }: Observation) =>
 		!partial &&
+		issueGraphErrors === undefined &&
 		!incomplete(issues) &&
 		!incomplete(pulls) &&
 		typeof page.nameWithOwner === "string" &&
@@ -347,7 +346,7 @@ function evidenceForRun(
 }
 
 export function pollRepository(gh: Exec, repository: string, check?: (page: Observation) => void): Poll {
-	const issues: ListedIssue[] = [];
+	const issues = new Map<number, ListedIssue>();
 	const pullRequests: ObservedPullRequest[] = [];
 	let repositoryId: number | undefined;
 	let cost = 0;
@@ -370,7 +369,7 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 		check?.(observation);
 		observations.push(observation);
 		const defaultBranch = defaultBranchOf(page.repository);
-		issues.push(...listOf(issuesOfThePage?.nodes ?? [], WHAT).map(listedIssueOf));
+		recordIssues(observation, repository, issues);
 		pullRequests.push(
 			...listOf(pullsOfThePage?.nodes ?? [], WHAT).map((node) => polledPullRequestOf(node, repository, defaultBranch)),
 		);
@@ -379,7 +378,6 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 			pullRequests: pullsOfThePage && nextPageOf(pullsOfThePage),
 		};
 	}
-	const uniqueIssues = [...new Map(issues.map((issue) => [issue.number, issue])).values()];
 	const evidence = (name: string, base: string, current?: number) => {
 		if (repositoryId === undefined || !sameName(name, repository)) {
 			return undefined;
@@ -390,7 +388,7 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 	};
 	return {
 		repositoryId,
-		issues: uniqueIssues,
+		issues: [...issues.values()],
 		pullRequests: pullRequestsByNumber(pullRequests),
 		cost,
 		requests,

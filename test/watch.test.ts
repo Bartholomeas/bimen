@@ -101,7 +101,7 @@ test(
 );
 
 test(
-	"three issues that name the same file in a line Touches:, one of them a sub-issue of another on GitHub, each start alone, side by side up to the most runs at one time: two start in the first tick, the third when there is room, no issue is told to wait, and the watch makes no separate request for a sub-issue, parent or tree slot",
+	"three independent issues naming the same file in Touches: start side by side up to the run limit, including an explicitly placed child of an unassigned parent",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const world = watchWorld([ALPHA], { realPauseMs: ENGINE_TIME_IN_EACH_TICK_MS });
@@ -112,7 +112,8 @@ test(
 			const body = `Add a row.\n\nTouches: ${FILE_THAT_EACH_ISSUE_NAMES}`;
 			github.addIssue({ number, labels: ["run:mac"], body, created_at: minutesAgo(4 - number) });
 		}
-		Object.assign(github.issues.get(2) ?? {}, { parent: 1 });
+		github.addIssue({ number: 4, title: "Unassigned parent" });
+		Object.assign(github.issues.get(2) ?? {}, { parent: 4 });
 		let linesOfTheFirstTick = 0;
 		world.afterEachTick.push((tick) => {
 			if (tick.number === 1) {

@@ -31,6 +31,8 @@ const outsider = actor(visitor);
 const writer = { __typename: "Bot", login: "builder" };
 const config = { repositories: [ALPHA], engine: FAKE_MODEL, limits: TIMES_LONGER_THAN_A_TEST };
 const pinned = { ...config, taskOwnerIds: { [ALPHA]: pin } };
+const astra = { provider: "other", model: "astra", thinking: "medium" };
+const astraLabel = { name: "model:astra" };
 const original = { lastEditedAt: null, editor: null };
 const page = (nodes: readonly unknown[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
 const label = { name: "run:mac" };
@@ -38,6 +40,7 @@ const createdAt = "2026-12-01T10:00:00Z";
 const assigned = { __typename: "LabeledEvent", actor: owner, label, createdAt };
 const task = {
 	...original,
+	userContentEdits: page([]),
 	number: ISSUE,
 	title: "Add the example",
 	body: "Only an example",
@@ -65,7 +68,7 @@ function scene(visibility: unknown, issue: object, configure = true) {
 	github.permissions.set(visitor.login, "write");
 	world.writeConfig(configure ? pinned : config);
 	const gh: Exec = (call) => {
-		if (apiPathOf(call.argv) !== "graphql") {
+		if (apiPathOf(call.argv) !== "graphql" || fieldOf(call.argv, "query", call.stdin)?.includes("query IssueGraph(")) {
 			return world.parts.gh(call);
 		}
 		if (fieldOf(call.argv, "number", call.stdin)) {
@@ -104,25 +107,25 @@ test("pinned sub-issues trust only owner-applied parent labels and an owner-crea
 		[owner, outsider],
 		[outsider, owner],
 	] as const) {
-		const model = { name: "model:astra" };
 		const parent = {
 			id: "parent",
 			repository: repo,
-			labels: page([model]),
-			timelineItems: page([{ ...assigned, actor: labelActor, label: model }]),
+			labels: page([astraLabel]),
+			timelineItems: page([{ ...assigned, actor: labelActor, label: astraLabel }]),
 		};
-		const link = page([{ actor: linkActor, parent: { id: parent.id } }]);
+		const link = page([{ __typename: "ParentIssueAddedEvent", actor: linkActor, parent: { id: parent.id } }]);
 		const world = scene("PUBLIC", { ...task, parent, link });
 		const child = world.github.issues.get(ISSUE);
 		assert.ok(child);
 		child.parent = 6;
-		world.writeConfig({ ...pinned, models: { astra: { provider: "other", model: "astra", thinking: "medium" } } });
-		assert.equal(await world.run(), 0, world.lines.join("\\n"));
+		world.github.addIssue({ number: 6, labels: [astraLabel.name] });
+		world.writeConfig({ ...pinned, models: { astra } });
+		assert.equal(await world.run(), 0, world.lines.join("\n"));
 		if (linkActor === owner && labelActor === owner) {
 			assert.equal(world.localRun("alpha-7-builder-1").model, "other/astra medium");
 		} else {
 			assert.deepEqual(localRunsHere(world.runsRoot), []);
-			assert.match(world.lines.join("\\n"), /pinned owner/);
+			assert.match(world.lines.join("\n"), /pinned owner/);
 		}
 	}
 });
@@ -150,7 +153,50 @@ test("a pin change or new pinned repository cannot fall back to team intake befo
 	assert.deepEqual(observed(), [ALPHA]);
 });
 
-test("no claim for a labelled report, edit, outside assignment or incomplete history", async () => {
+const editedAt = "2026-12-01T10:01:00Z";
+const firstVersion = { id: "original", editedAt: createdAt, editor: owner, deletedAt: null };
+const correction = { ...firstVersion, id: "correction", editedAt };
+const corrected = {
+	editor: owner,
+	lastEditedAt: editedAt,
+	userContentEdits: page([correction, firstVersion]),
+};
+const rename = { __typename: "RenamedTitleEvent", actor: owner, previousTitle: "Draft", currentTitle: task.title };
+
+test("a pinned task accepts a title-only rename and repeated owner corrections", () => {
+	const read = (change: object) =>
+		readIssue(
+			(call) =>
+				apiPathOf(call.argv) === "graphql" ? ok(response({ ...task, ...change })) : ok({ permission: "write" }),
+			ALPHA,
+			ISSUE,
+			"builder[bot]",
+			false,
+			pin,
+		);
+	assert.equal(read({ timelineItems: page([rename, assigned]) }).issue.title, task.title);
+	const middle = { ...correction, id: "middle", editedAt: "2026-12-01T10:00:30Z" };
+	const edits = [correction, middle, firstVersion];
+	const change = { ...corrected, userContentEdits: page(edits), body: "Revised acceptance criteria" };
+	assert.equal(read(change).issue.body, change.body);
+	for (const invalid of [
+		{ editor: outsider },
+		{ userContentEdits: page([correction, { ...middle, editor: outsider }, firstVersion]) },
+		{ userContentEdits: page([correction, { ...middle, editor: null }, firstVersion]) },
+		{ userContentEdits: page([correction, { ...middle, deletedAt: editedAt }, firstVersion]) },
+		{ userContentEdits: page([correction, middle]) },
+		{ userContentEdits: page([middle, firstVersion]) },
+		{ userContentEdits: page([correction, correction, firstVersion]) },
+		{ userContentEdits: { ...page(edits), totalCount: 4 } },
+		{ userContentEdits: { ...page(edits), pageInfo: { hasNextPage: true } } },
+		{ timelineItems: page([assigned, { ...rename, actor: outsider, currentTitle: "Draft" }, rename]) },
+		{ timelineItems: page([assigned, { ...rename, currentTitle: "Different" }]) },
+	]) {
+		assert.throws(() => read({ ...change, ...invalid }));
+	}
+});
+
+test("no claim for a labelled report, unverified edit, outside assignment or incomplete history", async () => {
 	for (const change of [
 		{ author: outsider, comments: page([{ ...reply, author: owner }]) },
 		{ author: null },
@@ -176,6 +222,7 @@ test("no claim for a labelled report, edit, outside assignment or incomplete his
 		},
 		{ timelineItems: page([]) },
 		{ labels: page([]) },
+		{ labels: page([]), timelineItems: page([]) },
 		{ timelineItems: page([assigned, { ...assigned, __typename: "UnlabeledEvent" }]) },
 		{ timelineItems: { ...page([assigned]), pageInfo: { hasNextPage: true } } },
 		{ labels: { ...page([label]), totalCount: 2 } },
@@ -295,9 +342,13 @@ test("a fork, wrong App, edited verdict or truncated review page cannot supply r
 
 type ReviewWorld = ReturnType<typeof reviewWorld>;
 
-function publicGitHub({ world, github, issue }: ReviewWorld, edit: () => object): Exec {
+const parent = { number: ISSUE, id: "I_spec", repository: repo };
+const attached = { __typename: "ParentIssueAddedEvent", actor: owner, parent };
+const ticket = { parent, links: page([attached]), labels: page([]), timelineItems: page([]) };
+
+function publicGitHub({ world, github }: ReviewWorld, edit: (number: number) => object): Exec {
 	return (call) => {
-		if (apiPathOf(call.argv) !== "graphql") {
+		if (apiPathOf(call.argv) !== "graphql" || fieldOf(call.argv, "query", call.stdin)?.includes("query IssueGraph(")) {
 			return world.parts.gh(call);
 		}
 		const number = Number(fieldOf(call.argv, "number", call.stdin));
@@ -317,16 +368,18 @@ function publicGitHub({ world, github, issue }: ReviewWorld, edit: () => object)
 					createdAt: comment.created_at,
 				})),
 		);
-		const current = issue();
-		if (number === ISSUE && current) {
+		const current = github.issues.get(number);
+		if (current && fieldOf(call.argv, "query", call.stdin)?.includes("issue(number:")) {
 			return ok(
 				response({
 					...task,
+					...(number === ISSUE ? {} : ticket),
+					number,
 					body: current.body,
 					title: current.title,
 					createdAt: current.created_at,
 					comments,
-					...edit(),
+					...edit(number),
 				}),
 			);
 		}
@@ -359,6 +412,171 @@ function watchUntil(review: ReviewWorld, gh: Exec, done: (tick: number) => boole
 	});
 	return watchCommand([], { ...world.parts, gh }, controller.signal);
 }
+
+test(
+	"one pinned assignment builds dependent tickets and requires App approval on each head",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const high = { name: "effort:high" };
+		const low = { name: "effort:low" };
+		const specLabels = [label, astraLabel, high];
+		const review = reviewWorld(api, "Fake reviewer: approve", {
+			labels: specLabels.map(({ name }) => name),
+			rule: '{"review":"never","merge":"ready"}',
+		});
+		const { github, world } = review;
+		world.writeConfig({ ...pinned, models: { astra } });
+		github.addIssue({ number: 9, parent: ISSUE, labels: [] });
+		github.addIssue({ number: 8, parent: ISSUE, labels: [low.name] }).blockers = [9];
+		github.addComment(9, "visitor text", { user: visitor });
+		const ready = () => github.comments.some((row) => row.issue === ISSUE && row.body.includes("<!-- limen-spec "));
+		try {
+			const revisedAt = new Date(github.now()).toISOString();
+			const gh = publicGitHub(review, (number) => {
+				const ticketLabels = number === 8 ? [low] : [];
+				const labels = number === ISSUE ? specLabels : ticketLabels;
+				return {
+					editor: owner,
+					title: `Revised #${number}`,
+					body: number === ISSUE ? "Fake reviewer: approve" : `Corrected task #${number}`,
+					lastEditedAt: revisedAt,
+					userContentEdits: page([
+						{ ...correction, editedAt: revisedAt },
+						{ ...firstVersion, editedAt: github.issues.get(number)?.created_at },
+					]),
+					labels: page(labels),
+					timelineItems: page([
+						...labels.map((label) => ({ ...assigned, label })),
+						{ ...rename, currentTitle: `Revised #${number}` },
+					]),
+				};
+			});
+			await watchUntil(review, gh, ready);
+			assert.ok(ready(), world.lines.join("\n"));
+			assert.equal(github.pullRequests.length, 1);
+			const draft = github.pullRequests[0];
+			assert.equal(draft?.head, "run/7");
+			assert.equal(draft?.draft, true);
+			assert.equal(draft?.state, "open");
+			assert.match(draft.body, /Closes #9/);
+			assert.match(draft.body, /Closes #8/);
+			assert.doesNotMatch(review.task("alpha-9-builder-1"), /visitor text/);
+			assert.match(review.task("alpha-8-builder-1"), /Specification #7: Revised #7/);
+			assert.match(review.task("alpha-8-builder-1"), /Corrected task #8/);
+			assert.equal(world.localRun("alpha-9-builder-1").model, "other/astra high");
+			assert.equal(world.localRun("alpha-8-builder-1").model, "other/astra low");
+			const approvals = review.reviewsByTheReviewer();
+			assert.deepEqual(
+				approvals.map((row) => row.state),
+				["APPROVED", "APPROVED"],
+			);
+			assert.notEqual(approvals[0]?.commit_id, approvals[1]?.commit_id);
+			assert.equal(approvals[1]?.commit_id, review.headOfTheBranch());
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
+
+test(
+	"a pinned specification rejects untrusted tickets and rechecks the latest attachment under lock",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });
+		const { github, world, bare } = review;
+		world.writeConfig(pinned);
+		const foreign = { ...attached, actor: outsider };
+		const invalid = [
+			{ author: outsider },
+			{ editor: outsider },
+			{ lastEditedAt: createdAt },
+			{ links: page([foreign]) },
+			{ links: page([{ ...attached, actor: null }]) },
+			{ links: page([{ __typename: "ParentIssueRemovedEvent" }]) },
+			{ links: page([]) },
+			{ links: { nodes: [attached], pageInfo: next } },
+			{ links: page([{ ...attached, parent: { id: "I_other" } }]) },
+			{ parent: { ...parent, number: 42 } },
+			{ parent: { ...parent, repository: { ...repo, databaseId: 99 } } },
+			{ labels: page([label]), timelineItems: page([{ ...assigned, actor: outsider }]) },
+		];
+		for (const [index] of invalid.entries()) {
+			github.addIssue({ number: 10 + index, parent: ISSUE, labels: [] });
+		}
+		github.addIssue({ number: 8, parent: ISSUE, labels: [] });
+		let reattached = false;
+		const gh = publicGitHub(review, (number) => {
+			if (number === ISSUE) {
+				return {};
+			}
+			if (number !== 8) {
+				return invalid[number - 10] ?? {};
+			}
+			reattached = lockIn(bare, number) !== undefined;
+			return reattached ? { links: page([foreign]) } : {};
+		});
+		try {
+			await watchUntil(review, gh, () => true);
+			assert.ok(reattached, world.lines.join("\n"));
+			assert.equal(lockIn(bare, 8), undefined);
+			assert.deepEqual(localRunsHere(world.runsRoot), []);
+			assert.deepEqual(github.pullRequests, []);
+			for (const [index] of invalid.entries()) {
+				assert.ok(
+					world.lines.some((line) => line.includes(`#${10 + index}: the read failed`)),
+					world.lines.join("\n"),
+				);
+			}
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
+
+test(
+	"an explicit ticket cannot enter the draft after an outsider replaces its link",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });
+		const { github, world, bare } = review;
+		world.writeConfig(pinned);
+		github.addIssue({ number: 8, parent: ISSUE, labels: [label.name] });
+		let replaced = false;
+		const gh = publicGitHub(review, (number) => {
+			if (number === ISSUE) {
+				return {};
+			}
+			replaced ||= lockIn(bare, ISSUE) !== undefined;
+			const actor = replaced ? outsider : owner;
+			return { labels: page([label]), timelineItems: page([assigned]), links: page([{ ...attached, actor }]) };
+		});
+		try {
+			await watchUntil(review, gh, () => replaced || github.pullRequests.length > 0);
+			assert.ok(replaced, world.lines.join("\n"));
+			assert.equal(review.headOfTheBranch(), undefined);
+			assert.deepEqual(github.pullRequests, []);
+			assert.equal(lockIn(bare, ISSUE), undefined);
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
+
+test("a verified owner rename during claim postpones dispatch rather than starting with the old title", async () => {
+	const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });
+	review.world.writeConfig(pinned);
+	const gh = publicGitHub(review, () =>
+		lockIn(review.bare, ISSUE) ? { title: task.title, timelineItems: page([assigned, rename]) } : {},
+	);
+	try {
+		await watchUntil(review, gh, () => true);
+		assert.deepEqual(localRunsHere(review.world.runsRoot), []);
+		assert.equal(lockIn(review.bare, ISSUE), undefined);
+		assert.doesNotMatch(review.world.lines.join("\n"), /the read failed|Cannot verify/);
+	} finally {
+		review.stopTheEngines();
+	}
+});
 
 test("the watch checks the owner again under the claim and releases a stale lock", async () => {
 	const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });

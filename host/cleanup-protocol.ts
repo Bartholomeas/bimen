@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { MachineConfig } from "./config.ts";
 import { WATCH_LOCK_FILE } from "./lock-file.ts";
 import { privateFolder } from "./private-inventory.ts";
-import { CANDIDATE, type CleanupCandidate, type CleanupReport } from "./retirement.ts";
+import { CANDIDATE, type CleanupCandidate, type CleanupReport } from "./retirement-record.ts";
 import type { Settings } from "./settings.ts";
 
 export const MAX_CANDIDATES = 64;

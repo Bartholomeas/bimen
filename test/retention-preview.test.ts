@@ -27,7 +27,7 @@ import { WATCH_LOCK_FILE } from "../extension/watch-lock.ts";
 import { lockReference } from "../github/claim.ts";
 import { readRunsFolder } from "../host/machine.ts";
 import { processAlive } from "../host/process.ts";
-import { cleanupStatus } from "../host/retirement.ts";
+import { cleanupStatus } from "../host/retirement-record.ts";
 import {
 	createRunFolder,
 	type LocalRunFacts,

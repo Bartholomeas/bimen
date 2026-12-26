@@ -15,7 +15,7 @@ import {
 	parseCleanupRequest,
 } from "../host/cleanup-protocol.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
-import { cleanupStatus } from "../host/retirement.ts";
+import { cleanupStatus } from "../host/retirement-record.ts";
 import { runFolderOf } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";

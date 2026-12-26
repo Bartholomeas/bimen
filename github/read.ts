@@ -20,6 +20,7 @@ import { readLabels } from "./names.ts";
 import { ownerTask } from "./owner-task.ts";
 import type { BlockingReview } from "./reviews.ts";
 import { type MarkOnGitHub, marksIn } from "./run-mark.ts";
+import type { IssueGraph } from "./spec-graph.ts";
 
 export type IssueText = {
 	readonly number: number;
@@ -87,6 +88,10 @@ export function commentInputs(gh: Exec, repository: string, comments: readonly C
 }
 
 export type IssueRead = {
+	readonly graph?: IssueGraph;
+	readonly draftScope?: readonly IssueText[];
+	readonly specification?: IssueText;
+	readonly reviewScope?: readonly string[];
 	readonly view: IssueView;
 	readonly questionBudget?: QuestionBudget;
 	readonly blockingReview?: BlockingReview & { readonly pullRequest: number };
@@ -108,7 +113,12 @@ export function issueAndCommentsUnchanged(
 ): boolean {
 	const { number } = read.issue;
 	const pinned = source?.taskOwnerId
-		? ownerTask({ gh, repository, markAuthor: source.markAuthor }, number, source.taskOwnerId)
+		? ownerTask(
+				{ gh, repository, markAuthor: source.markAuthor },
+				number,
+				source.taskOwnerId,
+				read.specification?.number,
+			)
 		: undefined;
 	const { issue, open } = pinned ?? issueFrom(gh, repository, number);
 	if (open !== read.view.open || !isDeepStrictEqual(issue, read.issue)) {
@@ -125,6 +135,12 @@ export function issueAndCommentsUnchanged(
 }
 
 export const ID_OF_THE_ISSUE_AS_INPUT = "issue";
+export const issueRequest = (issue: IssueText): Input => ({
+	id: ID_OF_THE_ISSUE_AS_INPUT,
+	kind: "request",
+	at: issue.at,
+});
+
 export function readIssue(
 	gh: Exec,
 	repository: string,
@@ -132,18 +148,19 @@ export function readIssue(
 	markAuthor: string,
 	aLockHoldsIt = false,
 	taskOwnerId?: number,
+	parent?: number,
 ): IssueRead {
-	const pinned = taskOwnerId ? ownerTask({ gh, repository, markAuthor }, number, taskOwnerId) : undefined;
+	const pinned = taskOwnerId ? ownerTask({ gh, repository, markAuthor }, number, taskOwnerId, parent) : undefined;
 	const { issue, open, author, authorIsABot } = pinned ?? issueFrom(gh, repository, number);
 	const comments = pinned?.comments ?? readComments(gh, repository, number);
 	const labels = readLabels(issue.labels);
 	const ofComments = commentInputs(gh, repository, comments, markAuthor);
 	const inputs: Input[] = [...ofComments.inputs];
 	const texts = new Map<string, InputText>(ofComments.texts.map((text) => [text.id, text]));
+	const byABot = authorIsABot ? { byABot: true } : {};
+	texts.set(ID_OF_THE_ISSUE_AS_INPUT, { id: ID_OF_THE_ISSUE_AS_INPUT, author, at: issue.at, body: "", ...byABot });
 	if (labels.place !== undefined) {
-		inputs.push({ id: ID_OF_THE_ISSUE_AS_INPUT, kind: "request", at: issue.at });
-		const byABot = authorIsABot ? { byABot: true } : {};
-		texts.set(ID_OF_THE_ISSUE_AS_INPUT, { id: ID_OF_THE_ISSUE_AS_INPUT, author, at: issue.at, body: "", ...byABot });
+		inputs.push(issueRequest(issue));
 	}
 	const marks = marksIn(comments, markAuthor);
 	const stop = labels.stop ? readStopLabel(gh, repository, number, comments, markAuthor) : undefined;

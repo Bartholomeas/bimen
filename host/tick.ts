@@ -2,7 +2,6 @@ import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
 import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
-import { startOrReview } from "../loop/review.ts";
 import type { Action, MachineView } from "../loop/world.ts";
 import { endRun, sayStop } from "./act-end.ts";
 import { closeLanded, merge } from "./act-merge.ts";
@@ -25,6 +24,7 @@ import { noteWhatIsNew } from "./notes.ts";
 import { whyTheBranchWaits } from "./pull-request-facts.ts";
 import { branchMovedOf, push } from "./push.ts";
 import type { Settings } from "./settings.ts";
+import { reportSpecStatus } from "./spec-status.ts";
 import type { Host, TickState } from "./tick-state.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
@@ -63,6 +63,8 @@ function apply(tick: TickState, action: Action): string {
 			return closeLanded(tick, action);
 		case "owner-answered":
 			return ownerAnswered(tick, action);
+		case "spec-status":
+			return reportSpecStatus(tick);
 		case "say-stop":
 			return sayStop(tick, action);
 	}
@@ -100,21 +102,22 @@ type Repository = Pick<TickState, "host" | "runsHere" | "nearby"> & { readonly o
 
 function builderState(tick: TickState, settings: Settings, hasParent: boolean): TickState | string {
 	const { host, read } = tick;
+	const parent = read.specification?.labels ?? hasParent;
 	try {
-		const request = builderRequest(host, read.issue, hasParent);
+		const request = builderRequest(host, read.issue, parent);
 		if (typeof request === "string") {
 			return request;
 		}
 		const { alias, effort } = request;
 		if (!alias && !effort) {
-			return hasParent ? { ...tick, parentRequest: request } : tick;
+			return parent ? { ...tick, parentRequest: request } : tick;
 		}
 		const model = alias ? settings.models?.get(alias) : settings.model;
 		if (!model) {
 			return "unserved-model";
 		}
 		const engine = { ...host.engine, ...model, thinking: effort ?? model.thinking };
-		return { ...tick, host: { ...host, engine }, ...(hasParent ? { parentRequest: request } : {}) };
+		return { ...tick, host: { ...host, engine }, ...(parent ? { parentRequest: request } : {}) };
 	} catch (error) {
 		return messageOf(error);
 	}
@@ -125,7 +128,7 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 	const now = host.now();
 	const view = machineViewFor(host.repository, runsHere, settings.machine, branchMovedOf(host));
 	const machine = { ...view, pausedForAnOutage: host.outage.pausedAt(now), drains: drainsIn(host.runsRoot) };
-	const states = new Map<number, TickState>();
+	const candidates = new Map<number, Pick<Start, "state" | "oldestUnseen">>();
 	const children = new Set(
 		repository.nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number),
 	);
@@ -137,20 +140,17 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		settings.limits,
 		now,
 		(start) => {
-			if (start.review) {
-				return true;
-			}
 			const read = issues.get(start.issue);
 			if (!read) {
 				return false;
 			}
 			const tick = tickStateOf(host, read, runsHere);
-			const state = builderState(tick, settings, children.has(start.issue));
+			const state = start.review ? tick : builderState(tick, settings, children.has(start.issue));
 			if (typeof state === "string") {
 				say(tick, { ...start, kind: "claim-and-start" }, `skipped builder: ${state}`);
 				return false;
 			}
-			states.set(start.issue, state);
+			candidates.set(start.issue, { state, oldestUnseen: start.oldestUnseen });
 			return true;
 		},
 	);
@@ -159,15 +159,16 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		if (!read) {
 			continue;
 		}
-		const state = states.get(action.issue) ?? tickStateOf(host, read, runsHere);
-		states.set(action.issue, state);
+		const candidate = candidates.get(action.issue);
 		if (action.kind === "claim-and-start") {
-			const wants = startOrReview(read.view, machine, settings.limits, now);
-			const oldestUnseen = wants.kind === "wants-a-start" ? wants.oldestUnseen : now;
-			const start = repository.nearby ? { ...state, nearby: repository.nearby } : state;
-			starts.push({ order, oldestUnseen, state: start, action });
+			if (candidate) {
+				const { state, oldestUnseen } = candidate;
+				const start = repository.nearby ? { ...state, nearby: repository.nearby } : state;
+				starts.push({ order, oldestUnseen, state: start, action });
+			}
 			continue;
 		}
+		const state = candidate?.state ?? tickStateOf(host, read, runsHere);
 		const line = applyOne(state, action);
 		appliedAnAction = true;
 		if (line) {

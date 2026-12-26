@@ -1,6 +1,3 @@
-import { statSync } from "node:fs";
-import { join } from "node:path";
-import { RESULT_FILE } from "../extension/record.ts";
 import { commentOfARun } from "../github/comments.ts";
 import { commentOnIssue } from "../github/gh.ts";
 import type { Handoff } from "../github/handoff.ts";
@@ -14,6 +11,7 @@ import {
 	planPublication,
 	runPublication,
 } from "../github/publication.ts";
+import { ensureSpecDraft, readSpecDraft } from "../github/spec-draft.ts";
 import { partsThatAskTheOwner } from "./act-owner.ts";
 import { recordCleanupClosure } from "./cleanup-closure.ts";
 import {
@@ -25,8 +23,11 @@ import {
 	lineOf,
 	lockMovedForTheEnd,
 	type Pushed,
+	requireLiveLock,
 } from "./end-of-a-run.ts";
 import { messageOf } from "./error-facts.ts";
+import { engineAfterItsHandoff } from "./handoff-engine.ts";
+import { readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
 import {
 	headBeforeFailureComment,
@@ -36,7 +37,6 @@ import {
 	requireRecoveredPullRequest,
 	WRONG_TIP,
 } from "./pr-create.ts";
-import { stopProcessTree } from "./process.ts";
 import {
 	type PublicationSource,
 	publicationSource,
@@ -45,6 +45,10 @@ import {
 } from "./publication-receipt.ts";
 import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
+import { integrateTicket } from "./spec-git.ts";
+import { integrationOf, recordIntegration } from "./spec-receipt.ts";
+import { freshAssignment } from "./spec-schedule.ts";
+import { currentScope, withSpecLock } from "./spec-status.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
 type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "previousBody" | "questionToTheOwner"> & {
@@ -80,7 +84,11 @@ function withoutWhatIsDone(tick: TickState, run: string, pullRequest: number | u
 	const previous =
 		pullRequest === undefined
 			? undefined
-			: commentOfARun(pullComments(host, read.issue.number, pullRequest), host.markAuthor, run);
+			: commentOfARun(
+					pullComments(host, read.specification?.number ?? read.issue.number, pullRequest),
+					host.markAuthor,
+					run,
+				);
 	const remaining = steps
 		.filter((step) => step.kind !== "open-pull-request")
 		.filter((step) => {
@@ -133,7 +141,7 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 		const check = (action: PublicationStep) => {
 			if (action.kind === "update-pull-request") {
 				requireRecoveredPullRequest(publication, closed, action.pullRequest, facts.previousBody);
-			} else if (recovering && number !== undefined) {
+			} else if (recovering && number !== undefined && !local.facts.specification) {
 				requireRecoveredPullRequest(publication, closed, number);
 			}
 		};
@@ -143,21 +151,19 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 				endCommentId = id;
 			}
 		});
-		const wroteCommit = steps.some((step) => step.kind === "comment-on-pull-request");
-		const wroteListedCommit = wroteCommit && !facts.conflict && facts.listedHead === end.code.head;
 		if (problem) {
 			return { problem };
 		}
-		const created = opened && number && wroteCommit ? { created: number } : {};
+		const wroteCommit = steps.some((step) => step.kind === "comment-on-pull-request");
 		return {
-			wroteListedCommit,
+			wroteListedCommit: wroteCommit && !facts.conflict && facts.listedHead === end.code.head,
 			complete:
 				!facts.conflict &&
 				!opened?.recovered &&
 				!local.facts.prCreateAttempted &&
 				(!opensAPullRequest(handoff) || number !== undefined) &&
 				steps.length === plan.length - Number(create !== undefined),
-			...created,
+			...(opened && number && wroteCommit ? { created: number } : {}),
 			...(number ? { pullRequest: number } : {}),
 			...(endCommentId === undefined ? {} : { endCommentId }),
 		};
@@ -169,7 +175,7 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 function prepareFailure(publication: Publication, problem: string) {
 	const { tick, end, lock } = publication;
 	const recovery =
-		!end.problem && end.handoff && opensAPullRequest(end.handoff)
+		!tick.read.specification && !end.problem && end.handoff && opensAPullRequest(end.handoff)
 			? { ...end.code, baseCommit: publication.local.facts.base }
 			: undefined;
 	const mark = { ...end.mark, publicationFailed: true } as const;
@@ -182,7 +188,7 @@ function prepareFailure(publication: Publication, problem: string) {
 	return { head, write };
 }
 
-function writeTheDocuments(publication: Publication): Documents {
+function writeTheDocuments(publication: Publication, integrated?: FactsOfThePlan): Documents {
 	const { end, local } = publication;
 	const { handoff } = end;
 	if (!handoff || end.problem !== undefined) {
@@ -190,7 +196,7 @@ function writeTheDocuments(publication: Publication): Documents {
 	}
 	let facts: FactsOfThePlan;
 	try {
-		facts = factsOfThePlan(publication, handoff);
+		facts = integrated ?? factsOfThePlan(publication, handoff);
 	} catch (error) {
 		return prepareFailure(publication, `the publication stopped: ${messageOf(error)}`).write();
 	}
@@ -202,25 +208,12 @@ function writeTheDocuments(publication: Publication): Documents {
 	}
 	const writes = documentsOf(publication, handoff, facts);
 	if ("problem" in writes) {
+		if (integrated) {
+			throw new Error(writes.problem);
+		}
 		return prepareFailure(publication, writes.problem).write();
 	}
 	return { ...writes, asks: endsWithAQuestionToTheOwner(handoff), mark: end.mark };
-}
-
-const ENGINE_ENDS_BY_ITSELF_AFTER_ITS_HANDOFF_WITHIN_MS = 5000;
-
-function engineAfterItsHandoff(local: LocalRunHere, run: string, now: number): string | undefined {
-	if (!local.processAlive) {
-		return undefined;
-	}
-	const writtenAt = statSync(join(local.folder.record, RESULT_FILE)).mtimeMs;
-	const age = Math.floor(writtenAt) === now ? 0 : now - writtenAt;
-	const stillEndingByItself = age >= 0 && age < ENGINE_ENDS_BY_ITSELF_AFTER_ITS_HANDOFF_WITHIN_MS;
-	if (stillEndingByItself) {
-		return `waits for the engine of ${run} to end by itself: its handoff is ${Math.round(age)} ms old`;
-	}
-	stopProcessTree(local.facts.pid, "SIGKILL");
-	return `stopped the engine of ${run}: its handoff is written, so it publishes once the process is gone`;
 }
 
 function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly source: PublicationSource | undefined } {
@@ -245,6 +238,84 @@ function listedAfterCreation(publication: Publication, number: number) {
 	} catch {
 		return false;
 	}
+}
+
+function integrate(publication: Publication, spec: number, fence: () => void) {
+	const { tick, local, end, lock } = publication;
+	const { host } = tick;
+	const draft = readSpecDraft(host.gh, host.repository, host.markAuthor, spec);
+	const parent = readIssueForTick(host, spec, true);
+	const prior = parent.comments
+		.map((row) => integrationOf(host, row, spec))
+		.findLast((entry) => entry?.run === lock.data.run);
+	let prepared = false;
+	const prepare = (previous: string, head: string) => {
+		prepared = true;
+		if (prior?.head === head && prior.commit === end.code.head && previous === head) {
+			fence();
+			return;
+		}
+		if (previous !== (draft?.recordedHead ?? "") || (draft && !draft.editable)) {
+			throw new Error(`The branch of specification #${spec} moved outside this publication.`);
+		}
+		fence();
+		recordIntegration(publication, spec, previous, head);
+		fence();
+	};
+	try {
+		return integrateTicket(host.git, local.folder.code, spec, end.code.head, local.facts.base, prepare);
+	} catch (error) {
+		if (prepared) {
+			throw error;
+		}
+		fence();
+		return prepareFailure(publication, messageOf(error)).write();
+	}
+}
+
+function publishDocuments(publication: Publication) {
+	const { tick, local, end, lock } = publication;
+	const { host, read } = tick;
+	const spec = local.facts.specification;
+	if (!spec || !end.handoff || !opensAPullRequest(end.handoff) || end.problem) {
+		return writeTheDocuments(publication);
+	}
+	if (read.specification?.number !== spec) {
+		return undefined;
+	}
+	return withSpecLock(host, spec, (parentLock) => {
+		const { head, base } = end.code;
+		const fresh = freshAssignment(host, read, head);
+		if (!fresh?.view.open || fresh.view.needsOwner || fresh.specification?.number !== spec) {
+			return undefined;
+		}
+		const fence = () => {
+			requireLiveLock(host, lock);
+			requireLiveLock(host, parentLock);
+		};
+		fence();
+		const merged = integrate(publication, spec, fence);
+		if (typeof merged !== "string") {
+			return merged;
+		}
+		const scope = currentScope(host, spec, read.draftScope ?? []);
+		if (!scope.some((ticket) => ticket.number === lock.issue)) {
+			return undefined;
+		}
+		fence();
+		const openPullRequest = ensureSpecDraft(
+			host.gh,
+			host.repository,
+			host.markAuthor,
+			fresh.specification,
+			base,
+			merged,
+			[lock.issue],
+			scope,
+		);
+		fence();
+		return writeTheDocuments(publication, { openPullRequest, listedHead: head });
+	});
 }
 
 export function publish(tick: TickState, action: ActionOf<"publish">): string {
@@ -281,7 +352,10 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 		source = source && recheckPublicationSource(local.folder, source, updated);
 	};
 	const publication = { tick, end, lock, local, observeCreation };
-	const documents = writeTheDocuments(publication);
+	const documents = publishDocuments(publication);
+	if (!documents) {
+		return `publication of ${action.run} waits for specification #${local.facts.specification}`;
+	}
 	const released = labelAndReleaseTheLock(tick, lock, {
 		...documents,
 		...("head" in push ? { candidate: push.head } : {}),
@@ -291,7 +365,7 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	if ("problem" in documents) {
 		return `ended ${action.run}: ${end.mark.outcome}, but ${documents.problem}; the label needs-owner is set`;
 	}
-	if (released && source && completedAt < lock.data.expiresAt) {
+	if (!local.facts.specification && released && source && completedAt < lock.data.expiresAt) {
 		recordCompletedPublication(publication, documents, source, completedAt);
 	}
 	return `published ${action.run}: ${end.mark.outcome}`;
@@ -299,8 +373,8 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 
 function recordCompletedPublication(
 	publication: Publication,
-	documents: Exclude<ReturnType<typeof writeTheDocuments>, { problem: string }>,
-	source: NonNullable<ReturnType<typeof pushed>["source"]>,
+	documents: Exclude<Documents, { problem: string }>,
+	source: PublicationSource,
 	completedAt: number,
 ) {
 	const { tick, local, end } = publication;

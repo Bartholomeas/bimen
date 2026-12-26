@@ -25,7 +25,7 @@ import { readMachineConfig } from "../host/config.ts";
 import type { Call } from "../host/exec.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
-import type { CleanupReport, CleanupRun } from "../host/retirement.ts";
+import type { CleanupReport, CleanupRun } from "../host/retirement-record.ts";
 import { localRunText, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 import { settingsOf } from "../host/settings.ts";
 import { watchCommand } from "../host/watch.ts";
@@ -223,8 +223,6 @@ test("raw duplicate end markers and the loss of the confirmed remote both block 
 });
 
 async function retryProcessRefusal<T>(observe: () => Promise<T>, refused: (value: T) => boolean): Promise<T> {
-	// The native census covers other same-UID applications, which can close descriptors
-	// during lsof. Retry the whole observation, never authorize from incomplete evidence.
 	let observation = await observe();
 	for (let remaining = 4; remaining > 0 && refused(observation); remaining -= 1) {
 		observation = await observe();

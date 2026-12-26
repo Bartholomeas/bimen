@@ -1,5 +1,5 @@
-import { type BadLock, type LockOfARun, readLocks, withTheRunOfTheLock } from "../github/claim.ts";
-import { faultOfTheLabels, placeLabel } from "../github/names.ts";
+import { type BadLock, deleteLock, type LockOfARun, readLocks, withTheRunOfTheLock } from "../github/claim.ts";
+import { faultOfTheLabels, hasLabel, placeLabel } from "../github/names.ts";
 import { type ListedIssue, pollRepository } from "../github/poll.ts";
 import type { IssueRead } from "../github/read.ts";
 import { checkWatchPage } from "../github/watch-page.ts";
@@ -8,11 +8,15 @@ import { readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { issuesWhoseRunGotNotes } from "./notes.ts";
 import type { Settings } from "./settings.ts";
+import { scheduleIssues, specCandidates } from "./spec-schedule.ts";
+import { SPEC_LOCK } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
+import { stopWithdrawnTickets } from "./ticket-cancellation.ts";
 import { emptyLandingMemory, type LandingMemory, observePullRequests, withLandings } from "./watch-landing.ts";
 
 type Matter = {
 	readonly issues: readonly number[];
+	readonly tickets: ReadonlyMap<number, number>;
 	readonly changeOf: ReadonlyMap<number, string>;
 	readonly labelsOf: ReadonlyMap<number, readonly string[]>;
 };
@@ -21,10 +25,11 @@ type ThisMachineHere = { readonly places: readonly string[]; readonly localIssue
 export function whatMatters(listed: readonly ListedIssue[], machine: ThisMachineHere): Matter {
 	const changeOf = new Map(listed.map((issue) => [issue.number, issue.change]));
 	const labels = machine.places.map(placeLabel);
-	const labelled = listed.filter((issue) => issue.labels.some((label) => labels.includes(label)));
+	const labelled = listed.filter((issue) => issue.labels.some((label) => hasLabel(labels, label)));
 	const all = new Set([...labelled.map((issue) => issue.number), ...machine.localIssues]);
+	const tickets = specCandidates(listed, all);
 	const labelsOf = new Map(listed.map((issue) => [issue.number, issue.labels]));
-	return { issues: [...all].sort((a, b) => a - b), changeOf, labelsOf };
+	return { issues: [...all].sort((a, b) => a - b), changeOf, labelsOf, tickets };
 }
 
 export type LocksOfThisTick = {
@@ -34,8 +39,13 @@ export type LocksOfThisTick = {
 
 export function locksOfThisTick(host: Host): LocksOfThisTick {
 	const { locks, bad } = readLocks(host.locks);
+	for (const lock of locks) {
+		if (lock.attempt === SPEC_LOCK.attempt && lock.data.role === SPEC_LOCK.role && lock.data.expiresAt <= host.now()) {
+			deleteLock(host.locks, lock.issue, lock.sha);
+		}
+	}
 	return {
-		ofARun: new Map(locks.map((lock) => [lock.issue, lock])),
+		ofARun: new Map(locks.filter((lock) => lock.attempt !== 0).map((lock) => [lock.issue, lock])),
 		bad: new Map(bad.map((lock) => [lock.issue, lock])),
 	};
 }
@@ -104,10 +114,11 @@ function sayOnce(host: Host, failed: SaidOfAnIssue, issue: number, line: string,
 	}
 }
 
-function readInFull(host: Host, memory: Memory, issue: number, change: string | undefined, print: Print) {
+function readInFull(host: Host, memory: Memory, issue: number, matter: Matter, print: Print) {
 	const { remembered, failed, locks } = memory;
+	const change = matter.changeOf.get(issue);
 	try {
-		const read = readIssueForTick(host, issue, locks.holds(issue));
+		const read = readIssueForTick(host, issue, locks.holds(issue), matter.tickets.get(issue));
 		failed.delete(issue);
 		if (change === undefined) {
 			remembered.delete(issue);
@@ -159,7 +170,7 @@ function readIssuesThatMatter(
 			continue;
 		}
 		anIssueChanged ||= !unchanged;
-		const read = readInFull(host, memory, issue, change, print);
+		const read = readInFull(host, memory, issue, matter, print);
 		if (read) {
 			issues.set(issue, read);
 		}
@@ -255,6 +266,8 @@ export function readsOfRepository(
 	const onTheReads = locksOnTheReads(host, locks);
 	const memoryOfTheReads = { remembered: remembered.issues, failed: remembered.failedReads, locks: onTheReads };
 	const { issues, anIssueChanged } = readIssuesThatMatter(host, memoryOfTheReads, poll.issues, machine, print);
+	stopWithdrawnTickets(host, runsHere, poll.issues, issues, locks.ofARun, print);
+	scheduleIssues(host, issues, poll.issues, runsHere, print);
 	const gotNotes = issuesWhoseRunGotNotes(host, runsHere);
 	return {
 		repositoryId: poll.repositoryId,

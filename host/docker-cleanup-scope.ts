@@ -5,9 +5,9 @@ import { SHARED_FOLDER_IN_THE_RUNS_FOLDER } from "../extension/sandbox-plan.ts";
 import { type ManagedE2eEnvironment, NO_SANDBOX, sandboxOfThePlatform } from "../extension/sandbox-settings.ts";
 import type { MachineConfig } from "./config.ts";
 import type { DockerPin } from "./docker-pin.ts";
-import type { E2eScope } from "./e2e-cleanup.ts";
+import type { E2eScope } from "./e2e-state.ts";
 import { privateFolder } from "./private-inventory.ts";
-import { type CleanupScope, cleanupRunRepository } from "./retirement.ts";
+import { type CleanupScope, cleanupRunRepository } from "./retirement-record.ts";
 
 const BEDE = "bartholomeas/bede-app";
 const ownerOf = (hostName: string, root: string) => `${hostName}:${hash("sha256", root)}`;
@@ -49,7 +49,6 @@ export function managedE2eEnvironment(pin: DockerPin | undefined, repository: st
 		return undefined;
 	}
 	return (run: string, sandbox: string, shared: string | undefined): ManagedE2eEnvironment | undefined => {
-		// The current bwrap policy isolates PIDs. Do not register a runner the host cannot observe.
 		if (sandbox !== "sandbox-exec" || shared !== join(root, SHARED_FOLDER_IN_THE_RUNS_FOLDER)) {
 			return undefined;
 		}

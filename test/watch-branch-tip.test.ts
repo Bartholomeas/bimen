@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readStoredApps, storeApp } from "../apps/config.ts";
@@ -59,7 +59,7 @@ for (const [change, fields] of Object.entries(DURING_REVIEW)) {
 			github.databaseId = null;
 		}
 		const originalId = github.databaseId;
-		const savedRuns = `${world.runsRoot}.saved`;
+		let runsMode = 0;
 		world.afterEachTick.push(({ number, calls }) => {
 			if (number === 5) {
 				const lock = lockOfAnotherMachine("alpha-7-reviewer-2", github.now() + 600_000);
@@ -73,8 +73,8 @@ for (const [change, fields] of Object.entries(DURING_REVIEW)) {
 						github.failWhen = (argv) => (argv.includes("graphql") ? "HTTP 502" : undefined);
 						break;
 					case "failed tick before the poll":
-						renameSync(world.runsRoot, savedRuns);
-						writeFileSync(world.runsRoot, "not a folder");
+						runsMode = statSync(world.runsRoot).mode & 0o777;
+						chmodSync(world.runsRoot, 0o300);
 						break;
 					case "different repository ID":
 						github.databaseId = 67890;
@@ -88,10 +88,9 @@ for (const [change, fields] of Object.entries(DURING_REVIEW)) {
 			}
 			if (number === 7) {
 				if (change === "failed tick before the poll") {
-					rmSync(world.runsRoot);
-					renameSync(savedRuns, world.runsRoot);
+					chmodSync(world.runsRoot, runsMode);
 					assert.deepEqual(calls, []);
-					assert.match(world.lines.join("\n"), /The tick failed: .*ENOTDIR/);
+					assert.match(world.lines.join("\n"), /The tick failed: .*EACCES/);
 				}
 				github.databaseId = originalId;
 				pull.number = 1;

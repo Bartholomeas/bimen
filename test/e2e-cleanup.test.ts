@@ -15,15 +15,11 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-	assessE2e,
-	CLEANUP_STATUS_FILE,
-	E2E_PROOF_MS,
-	type E2eRegistration,
-	type E2eScope,
-	e2eStatus,
-	e2eProjects as inventoryOf,
-} from "../host/e2e-cleanup.ts";
+import { assessE2e } from "../host/e2e-cleanup.ts";
+import type { E2eRegistration } from "../host/e2e-registration.ts";
+import { e2eProjects as inventoryOf } from "../host/e2e-snapshot.ts";
+import { CLEANUP_STATUS_FILE, E2E_PROOF_MS, type E2eScope } from "../host/e2e-state.ts";
+import { e2eStatus } from "../host/e2e-status.ts";
 import type { Answer, Call, Exec } from "../host/exec.ts";
 
 const UUID = "00000000-0000-4000-8000-000000000001";
@@ -675,9 +671,7 @@ test("live process group is active, unknown process state is unverified, survivi
 				leader.once("exit", () => exited.resolve());
 				try {
 					process.kill(-pid, "SIGKILL");
-				} catch {
-					// Already gone.
-				}
+				} catch {}
 				await exited.promise;
 			})();
 
@@ -703,9 +697,7 @@ test("live process group is active, unknown process state is unverified, survivi
 				assert.equal(rows[0]?.reason, "process-live");
 				try {
 					process.kill(-pid, "SIGKILL");
-				} catch {
-					// Already gone.
-				}
+				} catch {}
 			})();
 		},
 		{ reapE2E: true },

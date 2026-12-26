@@ -9,7 +9,7 @@ import { updateFactsOf } from "../bin/parts.ts";
 import { LOCAL_RUN_FILE, OVER_FILE, RESULT_FILE } from "../extension/record.ts";
 import { lockLineOf, WATCH_LOCK_FILE } from "../host/lock-file.ts";
 import { drainFileIn, runsToDrain } from "../host/machine.ts";
-import { cleanupStatus } from "../host/retirement.ts";
+import { cleanupStatus } from "../host/retirement-record.ts";
 import { localRunText, markOver, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 import { legacyDotRuns } from "../machine/update-legacy.ts";
 import { restoreCopy } from "../machine/update-rollback.ts";

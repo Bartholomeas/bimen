@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { commandEnvironment } from "../extension/sandbox-plan.ts";
 import { readRunsFolder } from "../host/machine.ts";
-import { cleanupStatus } from "../host/retirement.ts";
+import { cleanupStatus } from "../host/retirement-record.ts";
 import { commandVariablesLine, sandboxChoiceOf, sandboxLine } from "../host/sandbox-choice.ts";
 import { settingsThatTheExtensionReads } from "./sandbox-settings-of-a-run.ts";
 

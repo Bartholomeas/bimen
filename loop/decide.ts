@@ -1,12 +1,41 @@
-import { waitsAfterADeath } from "./budget.ts";
+import { countedRunsOfTheNewestRequest, died, waitsAfterADeath } from "./budget.ts";
 import { landingActions, withTheGraceOfANewHead } from "./landing.ts";
 import { startOrReview } from "./review.ts";
-import { anAnswerWaits, claimsWithinRoom, type StartDecision, type WantsAStart } from "./start.ts";
+import { anAnswerWaits, claimsWithinRoom, servesThePlace, type WantsAStart } from "./start.ts";
 import { forIssueThatMayHaveNoRun, forLocalRun, forRunWithNoLocalRunHere, sayTheStopOnce } from "./stop.ts";
 import { type Action, currentRunOf, type IssueView, type Limits, type MachineView } from "./world.ts";
 
-const actionOfTheDecision = (decision: StartDecision): Action[] =>
-	decision.kind === "wants-a-start" || decision.kind === "nothing" ? [] : [decision];
+function specificationDecision(
+	issue: IssueView,
+	machine: MachineView,
+	limits: Limits,
+	now: number,
+): Action | WantsAStart | undefined {
+	const step = issue.schedule;
+	if (!step || !servesThePlace(issue, machine)) {
+		return undefined;
+	}
+	if (anAnswerWaits(issue)) {
+		return { kind: "owner-answered", issue: issue.number };
+	}
+	if (step === "wait" || issue.needsOwner) {
+		return undefined;
+	}
+	if (step === "complete" || "ready" in step) {
+		return { kind: "spec-status", issue: issue.number };
+	}
+	const failures = countedRunsOfTheNewestRequest(issue).slice(-limits.mostRunsForOneIssue).filter(died);
+	if (failures.length >= limits.mostRunsForOneIssue) {
+		return { kind: "ask-owner", issue: issue.number, reason: "Repeated unsuccessful specification reviews" };
+	}
+	return {
+		kind: "wants-a-start",
+		issue: issue.number,
+		attempt: issue.runs.length + 1,
+		oldestUnseen: now,
+		review: { pullRequest: step.review },
+	};
+}
 
 export function decide(
 	issues: readonly IssueView[],
@@ -40,19 +69,36 @@ export function decide(
 			actions.push(...forRunWithNoLocalRunHere(issue, limits, now));
 			continue;
 		}
-		const answered: Action[] = anAnswerWaits(issue) ? [{ kind: "owner-answered", issue: issue.number }] : [];
-		actions.push(...landingActions(issue), ...answered);
-		const decision = startOrReview(issue, machine, limits, now);
-		actions.push(...actionOfTheDecision(decision));
-		if (
-			decision.kind === "wants-a-start" &&
-			!waitsAfterADeath(issue, limits, now) &&
-			(!canStart || canStart(decision))
-		) {
-			wantStarts.push(decision);
-		}
+		considerStart(issue, machine, limits, now, actions, wantStarts, canStart);
 	}
 	const alive = machine.localRuns.filter((run) => run.processAlive).length;
 	const room = machine.pausedForAnOutage || machine.drains ? 0 : Math.max(0, machine.mostRunsAtOneTime - alive);
 	return [...actions, ...claimsWithinRoom(wantStarts, room)];
+}
+
+function considerStart(
+	issue: IssueView,
+	machine: MachineView,
+	limits: Limits,
+	now: number,
+	actions: Action[],
+	wantStarts: WantsAStart[],
+	canStart?: (start: WantsAStart) => boolean,
+) {
+	if (!issue.schedule) {
+		actions.push(...landingActions(issue));
+		if (anAnswerWaits(issue)) {
+			actions.push({ kind: "owner-answered", issue: issue.number });
+		}
+	}
+	const decision = issue.schedule
+		? specificationDecision(issue, machine, limits, now)
+		: startOrReview(issue, machine, limits, now);
+	if (decision?.kind === "wants-a-start") {
+		if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(decision))) {
+			wantStarts.push(decision);
+		}
+	} else if (decision && decision.kind !== "nothing") {
+		actions.push(decision);
+	}
 }

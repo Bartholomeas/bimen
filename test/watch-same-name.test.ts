@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { localRunsHere, readRunsFolder } from "../host/machine.ts";
-import { cleanupStatus } from "../host/retirement.ts";
+import { cleanupStatus } from "../host/retirement-record.ts";
 import { isOver, markOver } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
 import { runMarksOf } from "./fake-gh.ts";

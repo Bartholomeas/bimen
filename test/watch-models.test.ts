@@ -86,7 +86,7 @@ test(
 		const models = { ...config.models, sol: { provider: "other", model: "sol", thinking: "medium" } };
 		world.writeConfig({ ...config, models, limits: { ...config.limits, mostRunsAtOneTime: 5 } });
 		const github = world.githubOf(ALPHA);
-		github.addIssue({ number: 10, labels: ["Model:ASTRA", "Effort:HIGH", "stop", "run:away"] });
+		github.addIssue({ number: 10, labels: ["Model:ASTRA", "Effort:HIGH", "needs-owner", "review"] });
 		github.addIssue({ number: 11, labels: [], parent: 10 });
 		github.addIssue({ number: 12, labels: ["model:unknown"] });
 		github.addIssue({ number: 13, labels: ["model:sol", "model:astra", "effort:high"] });

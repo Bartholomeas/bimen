@@ -11,15 +11,17 @@ import {
 	REQUEST_MS,
 } from "./cleanup-protocol.ts";
 import { previewDockerCache } from "./docker-cache.ts";
-import { assessE2e, type E2eProject, e2eProjects } from "./e2e-cleanup.ts";
+import { assessE2e } from "./e2e-cleanup.ts";
+import { e2eProjects } from "./e2e-snapshot.ts";
+import type { E2eProject } from "./e2e-state.ts";
+import { assessWork } from "./retirement.ts";
 import {
-	assessWork,
 	type CleanupReport,
 	type CleanupRun,
 	type CleanupScope,
 	cleanupIds,
 	cleanupReport,
-} from "./retirement.ts";
+} from "./retirement-record.ts";
 
 type Job = {
 	readonly request: CleanupRequest;

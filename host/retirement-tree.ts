@@ -147,7 +147,7 @@ function walk(root: string, device: bigint, mount: string): Inventory {
 	const base = lstatSync(root, EXACT);
 	directory(root, base, "", 0);
 	bytes += base.blocks * 512n;
-	// Rename changes the root ctime, but not any descendant's metadata.
+
 	const digest = createHash("sha256").update(`${content(base)}:${base.nlink}`);
 	for (const [key, entry] of [...entries].sort(([a], [b]) => (a < b ? -1 : Number(a > b)))) {
 		digest.update("\n").update(JSON.stringify([key, version(entry.info)]));

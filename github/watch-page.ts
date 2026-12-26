@@ -5,7 +5,7 @@ import type { Observation } from "./poll.ts";
 type Watch = { readonly repository: string; readonly taskOwnerId?: number | undefined };
 const WHAT = "the watch poll";
 
-function checkConnection(connection: Fields | undefined, seen: Set<number>) {
+function checkConnection(connection: Fields | undefined, seen: Set<number>, issueGraphErrors?: ReadonlySet<number>) {
 	if (!connection) {
 		return;
 	}
@@ -14,7 +14,10 @@ function checkConnection(connection: Fields | undefined, seen: Set<number>) {
 	if (typeof info.hasNextPage !== "boolean" || (info.hasNextPage && (!rows.length || !info.endCursor))) {
 		throw new Error(`Incomplete page in ${WHAT}`);
 	}
-	for (const row of rows) {
+	for (const [index, row] of rows.entries()) {
+		if (row === null && issueGraphErrors?.has(index)) {
+			continue;
+		}
 		const { number } = fieldsOf(row, WHAT);
 		if (typeof number !== "number" || !Number.isSafeInteger(number) || number <= 0 || seen.has(number)) {
 			throw new Error(`Unknown or repeated issue or pull request in ${WHAT}`);
@@ -26,7 +29,7 @@ function checkConnection(connection: Fields | undefined, seen: Set<number>) {
 export function checkWatchPage({ repository, taskOwnerId }: Watch) {
 	let first: Fields | undefined;
 	const seen = new Set<number>();
-	return ({ repository: page, partial, issues, pulls }: Observation) => {
+	return ({ repository: page, partial, issueGraphErrors, issues, pulls }: Observation) => {
 		first ??= page;
 		const { visibility, databaseId } = page;
 		if (
@@ -52,7 +55,7 @@ export function checkWatchPage({ repository, taskOwnerId }: Watch) {
 		) {
 			throw new Error(`Missing or inconsistent repository ID in ${WHAT}`);
 		}
-		checkConnection(issues, seen);
+		checkConnection(issues, seen, issueGraphErrors);
 		checkConnection(pulls, seen);
 	};
 }

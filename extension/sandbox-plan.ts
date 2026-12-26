@@ -3,12 +3,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { localChatFileIn } from "./local-chat-grant.ts";
 import { realPathOf } from "./path-guard.ts";
 import { referenceFolderOf } from "./references.ts";
-import type {
-	CommandVariables,
-	SandboxOfACommand,
-	SandboxSettings,
-	VariableThatTheCommandEnvironmentSets,
-} from "./sandbox-settings.ts";
+import type * as Settings from "./sandbox-settings.ts";
 import { workFolderOf } from "./work-folder.ts";
 
 type DeveloperTools = { readonly folder: string; readonly sdk?: string };
@@ -339,7 +334,7 @@ export function sandboxPlanOf(input: SandboxInput): SandboxPlan {
 	};
 }
 
-export function variablesOfTheSharedFolder(shared: string | undefined): CommandVariables {
+export function variablesOfTheSharedFolder(shared: string | undefined): Settings.CommandVariables {
 	if (shared === undefined) {
 		return {};
 	}
@@ -350,7 +345,7 @@ export function variablesOfTheSharedFolder(shared: string | undefined): CommandV
 	};
 }
 
-function variablesOfARunWithASharedFolder(shared: string | undefined, home: string): CommandVariables {
+function variablesOfARunWithASharedFolder(shared: string | undefined, home: string): Settings.CommandVariables {
 	if (shared === undefined) {
 		return {};
 	}
@@ -365,7 +360,7 @@ const keptFromTheHost = (host: Readonly<Record<string, string | undefined>>, nam
 function valuesOfTheFixedNames(
 	plan: Pick<SandboxPlan, "path" | "home" | "temp" | "developer">,
 	host: Readonly<Record<string, string | undefined>>,
-): Record<VariableThatTheCommandEnvironmentSets, string | undefined> {
+): Record<Settings.VariableThatTheCommandEnvironmentSets, string | undefined> {
 	return {
 		PATH: plan.path,
 		HOME: plan.home,
@@ -385,9 +380,9 @@ function valuesOfTheFixedNames(
 export function commandEnvironment(
 	plan: Pick<SandboxPlan, "path" | "home" | "temp" | "developer" | "shared">,
 	host: Readonly<Record<string, string | undefined>>,
-	sandbox: SandboxOfACommand,
-	ofTheMachine: CommandVariables,
-	managedE2e: SandboxSettings["managedE2e"] = undefined,
+	sandbox: Settings.SandboxOfACommand,
+	ofTheMachine: Settings.CommandVariables,
+	managedE2e?: Settings.ManagedE2eEnvironment,
 ): Record<string, string> {
 	const fixed = Object.entries(valuesOfTheFixedNames(plan, host)).flatMap(([name, value]) =>
 		value === undefined ? [] : [[name, value]],

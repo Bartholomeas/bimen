@@ -1,7 +1,7 @@
 import { pollRepository } from "../github/poll.ts";
 import { nearbyWorkBlock } from "../host/nearby-work.ts";
 import { type PictureSource, projectPicture } from "../host/project-picture.ts";
-import { AT, gitHubWith, HEAD, issue, pullRequest, R } from "./poll-world.ts";
+import { AT, gitHubWith, HEAD, issue, labelsOf, pullRequest, R } from "./poll-world.ts";
 
 export const now = Date.parse(AT);
 export const base = "b".repeat(40);
@@ -13,7 +13,7 @@ export const title = (number: number, text: string) => ({
 	lastEditedAt: null,
 	timelineItems: { totalCount: 0 },
 });
-export const decision = { ...title(2, "Choose a policy"), labels: { nodes: [{ name: "needs-owner" }] } };
+export const decision = { ...title(2, "Choose a policy"), labels: labelsOf("needs-owner") };
 export const branch = title(3, "Save drafts");
 export const issues = [issue(7), decision, branch];
 export const pulls = [

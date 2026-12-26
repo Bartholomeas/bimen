@@ -14,18 +14,44 @@ import { headOf } from "./fake-gh-pulls.ts";
 
 const SUFFIX_THAT_GRAPHQL_LEAVES_OUT = /\[bot\]$/;
 
-function issueNodeOf(github: FakeGitHub, issue: FakeIssue) {
+const stateOf = (issue: FakeIssue) => issue.state.toUpperCase();
+
+function issueNodeOf(github: FakeGitHub, issue: FakeIssue, children: readonly FakeIssue[]) {
+	const repository = { nameWithOwner: github.repository };
+	const blockers = issue.blockers ?? [];
+	const blockersFound = blockers.flatMap((number) => {
+		const blocker = github.issues.get(number);
+		return blocker ? [{ number, repository, state: stateOf(blocker) }] : [];
+	});
 	return {
 		number: issue.number,
 		id: `issue-${issue.number}`,
-		parent: issue.parent === undefined ? null : { id: `issue-${issue.parent}` },
+		state: stateOf(issue),
+		parent: issue.parent === undefined ? null : { id: `issue-${issue.parent}`, number: issue.parent, repository },
+		subIssuesSummary: {
+			total: children.length,
+			completed: children.filter((child) => child.state === "closed").length,
+		},
+		subIssues: { totalCount: children.length },
+		issueDependenciesSummary: {
+			blockedBy: blockersFound.filter((blocker) => blocker.state === "OPEN").length,
+			totalBlockedBy: blockers.length,
+		},
+		blockedBy: { ...pageOf(blockersFound, undefined, 100), totalCount: blockersFound.length },
 		title: issue.title,
 		lastEditedAt: null,
 		timelineItems: { totalCount: 0 },
 		author: { __typename: issue.user.type, id: issue.user.login },
 		updatedAt: issue.updated_at,
 		comments: { totalCount: github.comments.filter((comment) => comment.issue === issue.number).length },
-		labels: { nodes: issue.labels.map((name) => ({ name })) },
+		labels: {
+			...pageOf(
+				issue.labels.map((name) => ({ name })),
+				undefined,
+				100,
+			),
+			totalCount: issue.labels.length,
+		},
 	};
 }
 
@@ -62,7 +88,8 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 	if (named !== github.repository) {
 		return failed(`GraphQL: Could not resolve to a Repository with the name '${named}'.`);
 	}
-	if (field("query")?.includes("query ParentModel(")) {
+	const query = field("query");
+	if (query?.includes("query ParentModel(")) {
 		const number = Number(field("number"));
 		const parentNumber = github.issues.get(number)?.parent;
 		const issue = parentNumber === undefined ? undefined : github.issues.get(parentNumber);
@@ -77,10 +104,16 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 			: null;
 		return ok({ data: { repository: { ...repository, issue: { number, parent } } } });
 	}
+	const childrenByParent = Map.groupBy(github.issues.values(), (issue) => issue.parent);
+	if (query?.includes("query IssueGraph(")) {
+		const issue = github.issues.get(Number(field("number")));
+		const node = issue ? issueNodeOf(github, issue, childrenByParent.get(issue.number) ?? []) : null;
+		return ok({ data: { repository: { nameWithOwner: github.repository, issue: node } } });
+	}
 	const issues = [...github.issues.values()]
 		.filter((issue) => issue.state === "open")
 		.sort((a, b) => a.number - b.number)
-		.map((issue) => issueNodeOf(github, issue));
+		.map((issue) => issueNodeOf(github, issue, childrenByParent.get(issue.number) ?? []));
 	const pullRequests = github.pullRequests
 		.filter((pull) => pull.state === "open")
 		.sort((a, b) => a.number - b.number)
@@ -93,7 +126,7 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 			: { __typename: "User", id: field("owner") },
 		visibility: "PRIVATE",
 	};
-	if (field("query")?.includes("collaborators(")) {
+	if (query?.includes("collaborators(")) {
 		const edges = [...github.permissions].map(([id, permission]) => ({
 			node: { __typename: "User", id },
 			permission: permission.toUpperCase(),

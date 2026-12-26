@@ -133,7 +133,5 @@ export function recordCleanupClosure(
 				platform: process.platform,
 			});
 		}
-	} catch {
-		// Publication succeeded; without durable evidence cleanup must leave the work alone.
-	}
+	} catch {}
 }

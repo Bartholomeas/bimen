@@ -6,7 +6,8 @@ import { configPathOf, type MachineConfig, readMachineConfig } from "./config.ts
 import { diskAdmission } from "./disk-reserve.ts";
 import { hourlyDockerCache } from "./docker-cache.ts";
 import { e2eScope } from "./docker-cleanup-scope.ts";
-import { assessE2e, e2eProjects } from "./e2e-cleanup.ts";
+import { assessE2e } from "./e2e-cleanup.ts";
+import { e2eProjects } from "./e2e-snapshot.ts";
 import { messageOf } from "./error-facts.ts";
 import { langfuseOf, type SendTrace } from "./langfuse.ts";
 import { limenPlacesOf } from "./limen-home.ts";
@@ -20,7 +21,8 @@ import {
 	sayerOfUnservedRuns,
 } from "./machine.ts";
 import { outageMemoryOf } from "./outage.ts";
-import { assessWork, type CleanupScope, cleanupIds, optedInRunIsOver } from "./retirement.ts";
+import { assessWork } from "./retirement.ts";
+import { type CleanupScope, cleanupIds, optedInRunIsOver } from "./retirement-record.ts";
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
 import { watchTick } from "./tick.ts";
 import { setWatchBuild } from "./watch-build.ts";

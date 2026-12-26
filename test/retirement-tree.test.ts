@@ -20,9 +20,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { workProcessPresence } from "../host/process.ts";
 import { retirementTree } from "../host/retirement-tree.ts";
 import { runFolderOf } from "../host/run-folder.ts";
+import { workProcessPresence } from "../host/work-process.ts";
 
 function fixture(t: TestContext) {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "limen-retirement-tree-")));
@@ -184,7 +184,7 @@ test("an open file in work counts as live even if the owner's cwd is outside wor
 		const unusedPid = 2 ** 31 - 1;
 		const observe = () => workProcessPresence(folder.work, unusedPid, process.platform);
 		let presence = observe();
-		// Incomplete native output must not count as a successful detection.
+
 		for (let remaining = 4; remaining > 0 && presence === "unknown"; remaining -= 1) {
 			presence = observe();
 		}

@@ -19,11 +19,12 @@ import { WATCH_LOCK_FILE, watchGeneration } from "../extension/watch-lock.ts";
 import { performCleanup } from "../host/cleanup-control.ts";
 import { cleanupRequest } from "../host/cleanup-protocol.ts";
 import { readMachineConfig } from "../host/config.ts";
-import { type DockerCacheRow, dockerCacheStatus, hourlyDockerCache, previewDockerCache } from "../host/docker-cache.ts";
+import { hourlyDockerCache, previewDockerCache } from "../host/docker-cache.ts";
+import { type DockerCacheRow, dockerCacheStatus } from "../host/docker-cache-state.ts";
 import type { DockerPin } from "../host/docker-pin.ts";
-import type { E2eScope } from "../host/e2e-cleanup.ts";
+import type { E2eScope } from "../host/e2e-state.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
-import type { CleanupScope } from "../host/retirement.ts";
+import type { CleanupScope } from "../host/retirement-record.ts";
 
 const NOW = Date.parse("2026-12-25T18:00:00Z");
 const HOUR = 60 * 60_000;

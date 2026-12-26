@@ -22,7 +22,6 @@ import {
 	inputComments,
 	reviewBlock,
 } from "./first-message.ts";
-import { readIssueForTick } from "./issue-read.ts";
 import { nearbyWorkBlock } from "./nearby-work.ts";
 import { writeTheIssueTextOfTheRun } from "./notes.ts";
 import { stillRequested } from "./reconsider.ts";
@@ -35,9 +34,10 @@ import {
 	writeLocalRun,
 } from "./run-folder.ts";
 import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSettings } from "./sandbox-choice.ts";
+import { freshAssignment } from "./spec-schedule.ts";
 import { type ActionOf, type Host, modelLabel, repositoryName, type TickState } from "./tick-state.ts";
 import { indexScopeAtStart } from "./work-index.ts";
-import { prepareWorkspace, type Workspace } from "./workspace.ts";
+import { prepareWorkspace, type Workspace, type WorkspaceWithRefs } from "./workspace.ts";
 
 type Started = { readonly pid: number } | { readonly fault: string };
 type Claimed = {
@@ -52,6 +52,12 @@ function blockAfterTheTask({ host, read }: TickState, claimed: Claimed, workspac
 	if (claimed.review) {
 		const { pullRequest, reconsider } = claimed.review;
 		const block = reviewBlock(host, read, claimed.mark.attempt, pullRequest, workspace.head);
+		if (read.reviewScope) {
+			block.push(
+				"Review the combined revision against these integrated tickets. Verify the specification end to end when all tickets are included.",
+				...read.reviewScope,
+			);
+		}
 		if (reconsider) {
 			if (workspace.head !== reconsider.head) {
 				throw Error("The requested review revision changed");
@@ -80,11 +86,52 @@ function cleanupAtStart(host: Host, record: string, prompt: string) {
 	return { cleanupWork: true, cleanupPlatform: process.platform } as const;
 }
 
+function taskForRun(
+	tick: TickState,
+	claimed: Claimed,
+	workspace: WorkspaceWithRefs,
+	details: ReturnType<typeof blockAfterTheTask>,
+	sandbox: SandboxChoice,
+	code: string,
+) {
+	const { host, read } = tick;
+	const { mark, now } = claimed;
+	const { issue, specification } = read;
+	const body = specification
+		? `${issue.body}\n\nWork only on this ticket. Test it on the combined branch. The host integrates it into the shared draft.\n\nSpecification #${specification.number}: ${specification.title}\n${specification.body}`
+		: issue.body;
+	return firstMessage({
+		run: mark.run,
+		role: mark.role,
+		machine: host.machine,
+		sandboxLine: sandboxLine(sandbox, code),
+		...variablesLineOf(sandbox),
+		folders: [code],
+		...workspace,
+		startedAt: now,
+		timeLimits: host.limits,
+		attemptHistory: attemptHistoryBlock(read.view, mark, host, claimed.fix),
+		...(host.taskOwnerId || specification
+			? {}
+			: { nearbyWork: nearbyWorkBlock(tick.nearby, host, workspace, issue.number, now) }),
+		issue: { ...issue, body },
+		comments: inputComments(read, claimed.review === undefined),
+		...details,
+	});
+}
+
+function verifyReviewHead(step: TickState["read"]["view"]["schedule"], head: string) {
+	if (typeof step === "object" && step.head !== head) {
+		throw new Error("The specification head changed before review.");
+	}
+}
+
 function startLocally(tick: TickState, claimed: Claimed): Started {
 	const { host, read } = tick;
 	const { mark, branch, now } = claimed;
 	const { folder, record } = createRunFolder(host.runsRoot, runFolderName(host.repository, mark.run));
-	const workspace = prepareWorkspace(host, folder.code, branch, host.commitIdentity);
+	const workspace = prepareWorkspace(host, folder.code, branch, host.commitIdentity, read.specification?.number);
+	verifyReviewHead(read.view.schedule, workspace.head);
 	const base = { repository: host.repository, defaultBranch: workspace.defaultBranch, commit: workspace.base };
 	const fixedPrompt = fixedPromptOfTheRun(host.git, folder.code, mark.role, base);
 	if ("fault" in fixedPrompt) {
@@ -107,23 +154,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		...(knowledge ? { knowledge } : {}),
 		...(managedE2e ? { managedE2e } : {}),
 	};
-	const message = firstMessage({
-		run: mark.run,
-		role: mark.role,
-		machine: host.machine,
-		sandboxLine: sandboxLine(sandbox, folder.code),
-		...variablesLineOf(sandbox),
-		folders: [folder.code],
-		...workspace,
-		startedAt: now,
-		timeLimits: host.limits,
-		attemptHistory: attemptHistoryBlock(read.view, mark, host, claimed.fix),
-		...(host.taskOwnerId ? {} : { nearbyWork: nearbyWorkBlock(tick.nearby, host, workspace, read.issue.number, now) }),
-		issue: read.issue,
-		comments: inputComments(read, review === undefined),
-		...details,
-	});
-	record.replaceWhole(TASK_FILE, message);
+	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, sandbox, folder.code));
 	if (review === undefined) {
 		writeTheIssueTextOfTheRun(record, read.issue);
 	}
@@ -147,7 +178,8 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		branch,
 		defaultBranch: workspace.defaultBranch,
 		base: workspace.base,
-		pushed: workspace.head,
+		pushed: workspace.remoteHeads.get(branch) ?? workspace.head,
+		...(read.specification ? { specification: read.specification.number } : {}),
 		branchOnRemote: workspace.branchExisted,
 		started: now,
 		model: modelLabel(host.engine),
@@ -176,33 +208,49 @@ function lockOfTheClaim(host: Host, issue: number, mark: RunMark): Lock | undefi
 	return created.lock === "written" ? { issue, sha: created.sha, data } : undefined;
 }
 
+function sameBuilderRequest(tick: TickState, fresh: TickState["read"]) {
+	const { host, read } = tick;
+	const before = tick.parentRequest ?? modelRequest(read.issue.labels);
+	const parent = fresh.specification?.labels ?? tick.parentRequest !== undefined;
+	const after = builderRequest(host, fresh.issue, parent);
+	if (
+		typeof before === "string" ||
+		typeof after === "string" ||
+		before.alias !== after.alias ||
+		before.effort !== after.effort
+	) {
+		return false;
+	}
+	return true;
+}
+
 function claimStillDue(tick: TickState, lock: Lock, attempt: number): boolean {
 	const { host, read } = tick;
 	let due = false;
 	try {
-		const { view, issue } = readIssueForTick(host, lock.issue, true);
-		if (lock.data.role === "builder") {
-			const before = tick.parentRequest ?? modelRequest(read.issue.labels);
-			const after = builderRequest(host, issue, tick.parentRequest !== undefined);
-			if (
-				typeof before === "string" ||
-				typeof after === "string" ||
-				before.alias !== after.alias ||
-				before.effort !== after.effort
-			) {
-				return false;
-			}
+		const fresh = freshAssignment(host, read);
+		if (
+			!fresh ||
+			(host.taskOwnerId && (fresh.issue.title !== read.issue.title || fresh.issue.body !== read.issue.body))
+		) {
+			return false;
 		}
+		const { view } = fresh;
 		const available = view.open && !view.stop && !view.needsOwner;
 		const sameTask = view.place === read.view.place && view.role === read.view.role;
 		const nextAttempt = view.runs.length + 1 === attempt && !view.runs.some((run) => run.attempt === attempt);
-		const inBudget = !runsAtTheLimit(view, host.limits);
-		const stillNext = available && sameTask && nextAttempt && inBudget;
+		const inBudget = read.reviewScope !== undefined || !runsAtTheLimit(view, host.limits);
+		if (!available || !sameTask || !nextAttempt || !inBudget) {
+			return false;
+		}
+		if (lock.data.role === "builder" && !sameBuilderRequest(tick, fresh)) {
+			return false;
+		}
 		const request = read.view.landing?.pullRequest?.reconsider;
 		if (request && !stillRequested(tick, request)) {
 			return false;
 		}
-		due = stillNext && shaOfLock(host.locks, lock.issue) === lock.sha && host.now() < lock.data.expiresAt;
+		due = shaOfLock(host.locks, lock.issue) === lock.sha && host.now() < lock.data.expiresAt;
 		return due;
 	} finally {
 		if (!due) {

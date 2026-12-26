@@ -20,5 +20,5 @@ Proposed. Only the owner changes a budget. `test/structure.test.ts` holds the co
 | One source file of `extension/`, `github/`, `host/`, `loop/`, `apps/`, `bin/`, `cli/` or `machine/` | 400 lines |
 | The fixed prompt of a run: the text that Limen writes | 15 KB |
 | The fixed prompt of a run: the text of the project, its `AGENTS.md` and the files that its rule file lists | 128 KB (set by the owner on 2026-12-05) |
-| Commands | 5 |
+| Commands | 7 |
 | Roles | 2 |
