@@ -518,8 +518,10 @@ function inspectArtifact(
 	}
 }
 
-export function artifactPreview(root: string, manual: boolean) {
-	const ids = cleanupIds(root);
+export function artifactPreview(root: string, manual: boolean, previewRuns?: readonly string[]) {
+	const listed = cleanupIds(root);
+	// A client may only narrow the server's own inventory, never supply paths to runAt.
+	const ids = previewRuns ? previewRuns.filter((id) => listed.includes(id)) : listed;
 	let index = 0;
 	const observations = new Map<string, MergeEvidence | Error | undefined>();
 	const observe: ObserveMerge = (host, issue) => {

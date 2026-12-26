@@ -94,7 +94,7 @@ export function performCleanup(scope: CleanupScope, request: CleanupRequest, act
 			return resultReport(scope, rows, [], request.mode);
 		}
 		const rows: CleanupRun[] = [];
-		const next = artifactPreview(scope.root, manual);
+		const next = artifactPreview(scope.root, manual, request.previewRuns);
 		while (!next(scope, rows, active)) {
 			// Standalone commands have no watch loop to yield to.
 		}
@@ -156,7 +156,7 @@ function stepApply(scope: CleanupScope, { request, results, projects }: Pending,
 function stepRequest(scope: CleanupScope, pending: Pending, active: () => boolean) {
 	const { request, results } = pending;
 	if (request.mode === "manual-preview") {
-		pending.preview ??= artifactPreview(scope.root, true);
+		pending.preview ??= artifactPreview(scope.root, true, request.previewRuns);
 		return pending.preview(scope, results, active) ? resultReport(scope, results, [], request.mode) : undefined;
 	}
 	return cleanupApplies(request.mode) ? stepApply(scope, pending, active) : performCleanup(scope, request, active);

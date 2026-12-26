@@ -9,6 +9,7 @@ import {
 	cleanupHandshake,
 	cleanupRequest,
 	cleanupScopeKey,
+	MAX_REPLY_BYTES,
 } from "../host/cleanup-protocol.ts";
 import { configPathOf, type MachineConfig, readMachineConfig } from "../host/config.ts";
 import { dockerCacheStatus } from "../host/docker-cache-state.ts";
@@ -17,7 +18,14 @@ import { e2eStatus } from "../host/e2e-status.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { liveWatchOf, takeWatchLock } from "../host/lock-file.ts";
 import { privateFolder } from "../host/private-inventory.ts";
-import { type CleanupReport, type CleanupScope, cleanupReport, cleanupStatus } from "../host/retirement-record.ts";
+import {
+	type CleanupReport,
+	type CleanupRun,
+	type CleanupScope,
+	cleanupIds,
+	cleanupReport,
+	cleanupStatus,
+} from "../host/retirement-record.ts";
 import { type Settings, settingsOf } from "../host/settings.ts";
 import { hostsOfThisTick } from "../host/watch-hosts.ts";
 import type { LimenParts } from "./parts.ts";
@@ -26,6 +34,7 @@ const OPTIONS = {
 	json: { type: "boolean" },
 	expanded: { type: "boolean" },
 	"inventory-only": { type: "boolean" },
+	"last-run": { type: "string" },
 	legacy: { type: "boolean" },
 	candidate: { type: "string", multiple: true },
 	"e2e-candidate": { type: "string", multiple: true },
@@ -40,11 +49,40 @@ const cleanupHosts = (parts: LimenParts["watch"], config: MachineConfig, setting
 		[],
 	);
 
+async function manualPages(handshake: ReturnType<typeof cleanupHandshake>, request: CleanupRequest, lastRun?: string) {
+	const ids = cleanupIds(handshake.root);
+	const focused = ids.indexOf(lastRun ?? "");
+	if (focused >= 0) {
+		ids.push(...ids.splice(focused, 1));
+	}
+	const runs: CleanupRun[] = [];
+	// Keep one generation and scope for every page. Never retry a failed page.
+	const pageSize = 12;
+	if (!ids.length) {
+		return requestWatchCleanup(handshake, request);
+	}
+	let bytes = 0;
+	for (let start = 0; start < ids.length; start += pageSize) {
+		const page = ids.slice(start, start + pageSize);
+		const report = await requestWatchCleanup(handshake, { ...request, previewRuns: page });
+		bytes += Buffer.byteLength(JSON.stringify(report));
+		if (bytes > MAX_REPLY_BYTES) {
+			throw Error("inventory-limit");
+		}
+		if (report.runs.some((row) => !row.run || !page.includes(row.run))) {
+			throw Error("incompatible-watch-preview");
+		}
+		runs.push(...report.runs);
+	}
+	return { ...cleanupReport(handshake.root, runs), kind: "manual" as const };
+}
+
 async function previewOrApply(
 	root: string,
 	parts: LimenParts["watch"],
 	config: MachineConfig | string,
 	request: CleanupRequest,
+	lastRun?: string,
 ): Promise<CleanupReport> {
 	if (typeof config === "string") {
 		throw Error("cleanup-configuration-unavailable");
@@ -61,7 +99,10 @@ async function previewOrApply(
 		if (pid === undefined) {
 			throw Error("watch-lock-unavailable");
 		}
-		return requestWatchCleanup(cleanupHandshake(root, key, pid), request);
+		const handshake = cleanupHandshake(root, key, pid);
+		return request.mode === "manual-preview"
+			? manualPages(handshake, request, lastRun)
+			: requestWatchCleanup(handshake, request);
 	}
 	try {
 		const hosts =
@@ -112,6 +153,7 @@ function cleanupOptions(mode: "status" | CleanupRequest["mode"], args: readonly 
 	const { values } = parseArgs({ args: [...args], options: OPTIONS });
 	if (
 		!values.json ||
+		(values["last-run"] !== undefined && mode !== "manual-preview") ||
 		(values.expanded !== undefined && mode !== "artifact-preview") ||
 		(values["inventory-only"] && !values.expanded) ||
 		((mode === "status" || artifactMode(mode)) && values.legacy !== undefined) ||
@@ -160,6 +202,7 @@ export async function cleanupCommand(
 						here,
 						config,
 						cleanupRequest(mode, values.legacy === true, values.candidate ?? [], values["e2e-candidate"] ?? []),
+						values["last-run"],
 					);
 		write(terminal, JSON.stringify(inventory ? { ...result, inventory } : result));
 		const failed = ({ state }: { state: string }) => state !== "removed" && state !== "absent";

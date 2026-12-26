@@ -284,6 +284,8 @@ Add `--expanded` to artifact preview for a read-only breakdown of Cargo targets,
 
 `bimen cleanup manual-preview --json` checks whole `work/code/target`, `work/code/src-tauri/target`, `work/code/node_modules` and the run-local pnpm stores and caches listed in the inventory. It requires a finished run, a confirmed merge, no processes using the work directory, a safe tree and no tracked files in the target. It does **not** prove reproducibility. Inspect the exact run and path and back up any custom files first.
 
+On a live Watch, manual preview checks runs in batches. `--last-run ID` moves a run into the last batch so its proof stays fresh during a long scan. Each proof still expires after 15 minutes. A failed batch or Watch restart invalidates the entire preview.
+
 `bimen cleanup manual-apply --json --candidate '<id>:<proof>'` permanently removes the selected directories including untracked custom files. Use only `manual-` IDs and fresh proofs from that manual preview, up to 64 per request. It rechecks each target before removal. Never retry an unknown result without inspecting the directory. Neither automatic cleanup nor `artifact-apply` accepts a manual selection.
 
 `--expanded --inventory-only` returns only `kind: "artifact-inventory"` without acquiring the watch lock or contacting watch. It uses the configured builder App for merge evidence and reports that evidence as unavailable for repositories it cannot read.

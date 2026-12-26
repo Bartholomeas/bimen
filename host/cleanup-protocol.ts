@@ -16,6 +16,7 @@ export const REQUEST_MS = 15 * 60_000;
 export type CleanupRequest = {
 	readonly mode: "preview" | "apply" | "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply";
 	readonly legacy: boolean;
+	readonly previewRuns?: readonly string[];
 	readonly candidates: readonly CleanupCandidate[];
 	readonly e2eCandidates?: readonly CleanupCandidate[];
 };
@@ -134,7 +135,7 @@ export function cleanupRequest(
 }
 
 export function parseCleanupRequest(text: string, expected: Handshake): CleanupRequest {
-	const { handshake, mode, legacy, candidates, e2eCandidates = [] } = JSON.parse(text);
+	const { handshake, mode, legacy, candidates, e2eCandidates = [], previewRuns } = JSON.parse(text);
 	if (
 		handshake?.version !== expected.version ||
 		handshake.root !== expected.root ||
@@ -154,5 +155,19 @@ export function parseCleanupRequest(text: string, expected: Handshake): CleanupR
 	) {
 		throw Error("invalid-cleanup-request");
 	}
-	return cleanupRequest(mode, legacy, candidates, e2eCandidates);
+	const request = cleanupRequest(mode, legacy, candidates, e2eCandidates);
+	if (previewRuns === undefined) {
+		return request;
+	}
+	if (
+		mode !== "manual-preview" ||
+		!Array.isArray(previewRuns) ||
+		!previewRuns.length ||
+		previewRuns.length > MAX_CANDIDATES ||
+		previewRuns.some((id) => typeof id !== "string") ||
+		new Set(previewRuns).size !== previewRuns.length
+	) {
+		throw Error("invalid-cleanup-request");
+	}
+	return { ...request, previewRuns };
 }

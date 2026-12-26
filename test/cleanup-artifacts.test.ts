@@ -571,6 +571,97 @@ test("manual cleanup revalidates the tree, merge, checkout and ended run before 
 	assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
 });
 
+test("manual pages narrow the server inventory and cannot authorize apply", () => {
+	const { scope, id, cargoId } = manualWorld();
+	const handshake = { version: 1 as const, root: scope.root, scope: "scope", pid: 7, generation: "fixture" };
+	const page = (previewRuns: string[], mode = "manual-preview", candidates: string[] = []) =>
+		parseCleanupRequest(JSON.stringify({ handshake, mode, legacy: false, candidates, previewRuns }), handshake);
+	assert.deepEqual(performCleanup(scope, page(["../other"])).runs, []);
+	assert.ok(performCleanup(scope, page([id])).runs.some((row) => row.id === cargoId));
+	assert.throws(() => page([id, id]), /invalid-cleanup-request/);
+	assert.throws(() => page([]), /invalid-cleanup-request/);
+	assert.throws(() => page(Array.from({ length: 65 }, (_, i) => String(i))), /invalid-cleanup-request/);
+	const candidate = `${cargoId}:${now + 60_000}.${"a".repeat(64)}`;
+	assert.throws(() => page([id], "manual-apply", [candidate]), /invalid-cleanup-request/);
+	assert.throws(() => page([id], "artifact-preview"), /invalid-cleanup-request/);
+});
+
+test("manual CLI checks the focused run last and discards earlier pages on generation loss", BUDGET, async () => {
+	const root = realpathSync(tempFolderOfATest("lac-", undefined, "/tmp"));
+	const ids = Array.from({ length: 13 }, (_, i) => putRun(root, { repository: REPO, issue: i + 1, started: now }));
+	const home = tempFolderOfATest("manual-pages-");
+	const config = join(home, "cleanup.json");
+	writeFileSync(
+		config,
+		JSON.stringify({
+			repositories: [REPO],
+			models: { workhorse: { provider: "fake", model: "fake-model", thinking: "medium" } },
+		}),
+	);
+	const watch = {
+		...theBuilderAppIn(home),
+		home,
+		git,
+		platform: process.platform,
+		hostName: "fixture.local",
+		build: "b0b0b0b",
+		environment: { LIMEN_CONFIG: config, LIMEN_RUNS_DIR: root },
+		now: Date.now,
+		gh: () => assert.fail("unexpected standalone preview"),
+		print: () => undefined,
+		sleep: async () => undefined,
+	};
+	const lock = takeWatchLock(root);
+	assert.ok(typeof lock !== "string");
+	const { dir, path } = cleanupSocketPath(root);
+	mkdirSync(dir, { mode: 0o700 });
+	const pages: string[][] = [];
+	const server = createServer((socket) => {
+		let buffer = "";
+		socket.setEncoding("utf8").on("data", (chunk) => {
+			buffer += chunk;
+			if (!buffer.endsWith("\n")) {
+				return;
+			}
+			const { previewRuns } = JSON.parse(buffer);
+			pages.push(previewRuns);
+			const runs = previewRuns.map((run: string) => ({ run, id: `manual-cargo-target+${run}` }));
+			const reply =
+				pages.length === 4
+					? { error: "incompatible-watch-scope-or-generation" }
+					: { result: { version: 1, kind: "manual", runs } };
+			socket.end(`${JSON.stringify(reply)}\n`);
+		});
+	});
+	await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+	try {
+		const focus = ids.toSorted()[0] as string;
+		for (const expected of [0, 1]) {
+			const output = scriptedTerminal();
+			const exit = await cleanupCommand("manual-preview", ["--json", "--last-run", focus], {
+				terminal: output.terminal,
+				watch,
+			});
+			assert.equal(exit, expected, output.raw());
+			const report = JSON.parse(output.raw());
+			assert.deepEqual(
+				report.runs.map((row: { run: string }) => row.run),
+				expected ? [] : [...ids.toSorted().slice(1), focus],
+			);
+			if (expected) {
+				assert.equal(report.error, "incompatible-watch-scope-or-generation");
+			}
+		}
+		assert.deepEqual(
+			pages.map((page) => page.length),
+			[12, 1, 12, 1],
+		);
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+		lock.release();
+	}
+});
+
 test("artifact request rejects mixed targets, duplicates and over-limit selection", () => {
 	const handshake = { version: 1 as const, root: "/fixture", scope: "scope", pid: 7, generation: "fixture" };
 	const proof = `${now + 60_000}.${"a".repeat(64)}`;
