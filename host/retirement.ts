@@ -487,7 +487,7 @@ function inspectArtifact(
 				if ((strict && !inventory.tree.unchanged()) || !sameRecords() || !held() || !requireCurrent(current)) {
 					refuse("changed");
 				}
-				return { ...result("eligible", verified), proof: fingerprint };
+				return { ...result("eligible", verified), proof: fingerprint, ...inventory.warnings };
 			}
 			if (inspection.proof !== fingerprint) {
 				refuse("proof-changed");

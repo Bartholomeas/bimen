@@ -9,6 +9,7 @@ import {
 	cleanupHandshake,
 	cleanupRequest,
 	cleanupScopeKey,
+	MAX_CANDIDATES,
 	MAX_REPLY_BYTES,
 } from "../host/cleanup-protocol.ts";
 import { configPathOf, type MachineConfig, readMachineConfig } from "../host/config.ts";
@@ -35,6 +36,7 @@ const OPTIONS = {
 	expanded: { type: "boolean" },
 	"inventory-only": { type: "boolean" },
 	"last-run": { type: "string" },
+	run: { type: "string", multiple: true },
 	legacy: { type: "boolean" },
 	candidate: { type: "string", multiple: true },
 	"e2e-candidate": { type: "string", multiple: true },
@@ -100,6 +102,13 @@ async function previewOrApply(
 			throw Error("watch-lock-unavailable");
 		}
 		const handshake = cleanupHandshake(root, key, pid);
+		if (request.previewRuns) {
+			const report = await requestWatchCleanup(handshake, request);
+			if (report.runs.some((row) => !row.run || !request.previewRuns?.includes(row.run))) {
+				throw Error("incompatible-watch-preview");
+			}
+			return report;
+		}
 		return request.mode === "manual-preview"
 			? manualPages(handshake, request, lastRun)
 			: requestWatchCleanup(handshake, request);
@@ -153,6 +162,12 @@ function cleanupOptions(mode: "status" | CleanupRequest["mode"], args: readonly 
 	const { values } = parseArgs({ args: [...args], options: OPTIONS });
 	if (
 		!values.json ||
+		(values.run &&
+			(mode !== "manual-preview" ||
+				values["last-run"] !== undefined ||
+				values.run.length > MAX_CANDIDATES ||
+				new Set(values.run).size !== values.run.length ||
+				values.run.includes(""))) ||
 		(values["last-run"] !== undefined && mode !== "manual-preview") ||
 		(values.expanded !== undefined && mode !== "artifact-preview") ||
 		(values["inventory-only"] && !values.expanded) ||
@@ -201,7 +216,10 @@ export async function cleanupCommand(
 						root,
 						here,
 						config,
-						cleanupRequest(mode, values.legacy === true, values.candidate ?? [], values["e2e-candidate"] ?? []),
+						{
+							...cleanupRequest(mode, values.legacy === true, values.candidate ?? [], values["e2e-candidate"] ?? []),
+							...(values.run ? { previewRuns: values.run } : {}),
+						},
 						values["last-run"],
 					);
 		write(terminal, JSON.stringify(inventory ? { ...result, inventory } : result));

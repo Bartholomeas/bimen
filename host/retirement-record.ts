@@ -62,6 +62,7 @@ export type CleanupRun = {
 	readonly run?: string;
 	readonly artifactPath?: string;
 	readonly mergedPR?: number;
+	readonly nestedGit?: boolean;
 };
 
 export type CleanupReport = {

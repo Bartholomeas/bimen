@@ -491,18 +491,30 @@ test(
 	},
 );
 
-test("manual cleanup refuses nested repositories, quarantine, expired and oversized selections", BUDGET, () => {
-	const { cargo, modules, preview, apply, cargoId, moduleId } = manualWorld();
+test("manual cleanup flags nested Git but refuses quarantine, expired and oversized selections", BUDGET, () => {
+	const { code, cargo, modules, preview, apply, cargoId, moduleId, files, before } = manualWorld();
 	const proof = preview().runs.find((row) => row.id === cargoId)?.proof;
 	assert.ok(proof);
 	assert.throws(() => apply(), /candidate-count/);
 	assert.throws(() => apply(...Array(65).fill(`${cargoId}:${proof}`)), /candidate-count/);
 	assert.equal(apply(`${cargoId}:1.${proof.split(".")[1]}`).runs[0]?.state, "blocked");
-	mkdirSync(join(cargo, "debug", ".git"));
+	const nested = join(cargo, "debug", ".git");
+	mkdirSync(nested);
+	writeFileSync(join(nested, "HEAD"), "ref: refs/heads/main\n");
+	symlinkSync(join(code, ".git"), join(nested, "outside"));
+	assert.equal(apply(`${cargoId}:${proof}`).runs[0]?.state, "blocked");
 	mkdirSync(join(modules, ".retiring-saved"));
 	const rows = preview().runs;
-	for (const id of [cargoId, moduleId]) {
-		assert.equal(rows.find((row) => row.id === id)?.state, "blocked");
+	assert.equal(rows.find((row) => row.id === moduleId)?.state, "blocked");
+	const row = rows.find((candidate) => candidate.id === cargoId);
+	assert.ok(row?.proof, row?.reason);
+	assert.equal(row.nestedGit, true);
+	assert.equal(apply(`${cargoId}:${row.proof}`).runs[0]?.state, "removed");
+	assert.equal(existsSync(cargo), false);
+	for (const [i, file] of files.entries()) {
+		if (!file.startsWith(`${cargo}/`)) {
+			assert.deepEqual(readFileSync(file), before[i], file);
+		}
 	}
 });
 
@@ -586,9 +598,7 @@ test("manual pages narrow the server inventory and cannot authorize apply", () =
 	assert.throws(() => page([id], "artifact-preview"), /invalid-cleanup-request/);
 });
 
-test("manual CLI checks the focused run last and discards earlier pages on generation loss", BUDGET, async () => {
-	const root = realpathSync(tempFolderOfATest("lac-", undefined, "/tmp"));
-	const ids = Array.from({ length: 13 }, (_, i) => putRun(root, { repository: REPO, issue: i + 1, started: now }));
+function previewClient(root: string) {
 	const home = tempFolderOfATest("manual-pages-");
 	const config = join(home, "cleanup.json");
 	writeFileSync(
@@ -611,6 +621,13 @@ test("manual CLI checks the focused run last and discards earlier pages on gener
 		print: () => undefined,
 		sleep: async () => undefined,
 	};
+	return watch;
+}
+
+test("manual CLI checks the focused run last and discards earlier pages on generation loss", BUDGET, async () => {
+	const root = realpathSync(tempFolderOfATest("lac-", undefined, "/tmp"));
+	const ids = Array.from({ length: 13 }, (_, i) => putRun(root, { repository: REPO, issue: i + 1, started: now }));
+	const watch = previewClient(root);
 	const lock = takeWatchLock(root);
 	assert.ok(typeof lock !== "string");
 	const { dir, path } = cleanupSocketPath(root);
@@ -656,6 +673,16 @@ test("manual CLI checks the focused run last and discards earlier pages on gener
 			pages.map((page) => page.length),
 			[12, 1, 12, 1],
 		);
+		const output = scriptedTerminal();
+		assert.equal(
+			await cleanupCommand("manual-preview", ["--json", "--run", focus], { terminal: output.terminal, watch }),
+			0,
+		);
+		assert.deepEqual(
+			JSON.parse(output.raw()).runs.map((row: { run: string }) => row.run),
+			[focus],
+		);
+		assert.deepEqual(pages.slice(4), [[focus]]);
 	} finally {
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 		lock.release();

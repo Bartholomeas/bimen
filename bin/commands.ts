@@ -82,7 +82,7 @@ export const COMMANDS: readonly Command[] = [
 	{
 		name: "cleanup",
 		subcommand: "manual-preview",
-		arguments: "--json [--last-run ID]",
+		arguments: "--json [--last-run ID | --run ID ...]",
 		summary: "Review whole build and dependency directories without proving their contents reproducible.",
 		run: (args, parts) => cleanupCommand("manual-preview", args, parts),
 	},

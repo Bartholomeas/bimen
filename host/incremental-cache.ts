@@ -372,11 +372,6 @@ function proveLayout({ entries }: RetirementTree) {
 	}
 }
 
-function manualEntry(path: string) {
-	const leaf = basename(path).normalize("NFC").toLowerCase();
-	return leaf !== ".git" && !leaf.startsWith(".retiring-");
-}
-
 export function inspectArtifactTree(folder: RunFolder, kind: ArtifactKind, dependency?: (source: string) => string) {
 	const name = basename(artifactPath(kind));
 	const manual = kind.startsWith("manual-");
@@ -401,6 +396,14 @@ export function inspectArtifactTree(folder: RunFolder, kind: ArtifactKind, depen
 			}
 			const parent = parentStamp(profile);
 			const content = dependency?.(canonical);
+			let nestedGit = false;
+			const manualEntry = (path: string) => {
+				const leaf = basename(path).normalize("NFC").toLowerCase();
+				if (leaf === ".git") {
+					nestedGit = true;
+				}
+				return !leaf.startsWith(".retiring-");
+			};
 			const otherEntry = manual ? manualEntry : undefined;
 			const tree = retirementSubtree(
 				profile.canonical,
@@ -413,6 +416,7 @@ export function inspectArtifactTree(folder: RunFolder, kind: ArtifactKind, depen
 			}
 			return {
 				tree,
+				warnings: nestedGit ? { nestedGit: true } : {},
 				parent,
 				stamp: JSON.stringify([parent, content]),
 				recheck: () => dependency?.(canonical) === content,
