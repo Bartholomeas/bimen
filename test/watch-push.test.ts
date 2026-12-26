@@ -58,7 +58,7 @@ test(
 		});
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		const said = world.lines.join("\n");
-		assert.match(world.lines.find((line) => line.startsWith("limen watch on")) ?? "", / for octo\/alpha\.$/, said);
+		assert.match(world.lines.find((line) => line.startsWith("bimen watch on")) ?? "", / for octo\/alpha\.$/, said);
 		assert.ok(world.lines.includes(`${ALPHA}#1: published alpha-1-builder-1: ready`), said);
 		assert.ok(world.lines.includes(`${BETA}#2: published beta-2-builder-1: ready`), said);
 		assert.ok(!world.lines.some((line) => /^octo\/alpha#1: renewed .+ and pushed/.test(line)), said);

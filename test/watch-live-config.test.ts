@@ -215,7 +215,7 @@ test(
 		try {
 			const parts = { ...world.parts, fullBuild, sleep };
 			assert.equal(await watchCommand(["--places", "mac"], parts, world.controller.signal), 0);
-			assert.match(world.lines[0] ?? "", /^limen watch on studio: octo\/alpha; places mac; at most 1 runs/);
+			assert.match(world.lines[0] ?? "", /^bimen watch on studio: octo\/alpha; places mac; at most 1 runs/);
 			assert.deepEqual(configLines(world.lines), [
 				`config: now watching ${BETA}.`,
 				"config: not applied until a restart of the watch: a change of limits.",
@@ -749,7 +749,7 @@ test("a configuration file that no longer parses keeps the old configuration: no
 	assert.deepEqual(ticksThatList(world, ALPHA), [1, 2, 3, 4, 5, 6, 7, 8]);
 	assert.equal(
 		world.lines.at(-1),
-		"limen watch stopped after its tick. 0 live run(s) go on. The next watch serves only configured repositories.",
+		"bimen watch stopped after its tick. 0 live run(s) go on. The next watch serves only configured repositories.",
 	);
 });
 

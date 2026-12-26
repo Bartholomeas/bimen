@@ -36,13 +36,13 @@ test("the engine gets no token variable, also when the command has each of them"
 });
 
 test(
-	"with no builder App stored, a run of one issue and limen watch print one line with the fix, and call nothing and write nothing",
+	"with no builder App stored, a run of one issue and bimen watch print one line with the fix, and call nothing and write nothing",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const fixOf = (parts: WriterParts) => {
 			const { appsFile, keys } = limenPlacesOf(parts);
 			rmSync(appsFile);
-			return `limen: ${appsFile} names no builder App, and Limen writes to GitHub only as its Apps. Run limen apps create --owner <login>, or copy ${appsFile} and the folder ${keys} from a machine that has the Apps.`;
+			return `bimen: ${appsFile} names no builder App, and Limen writes to GitHub only as its Apps. Run bimen apps create --owner <login>, or copy ${appsFile} and the folder ${keys} from a machine that has the Apps.`;
 		};
 		const { world, lines, run, parts } = commandWorld();
 		const runRefusal = fixOf(parts);

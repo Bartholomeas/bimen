@@ -60,11 +60,11 @@ test("a fresh home gets the same offline first-run plan twice and stays empty", 
 	assert.match(plan, /Unknown: .*network.*App installations.*sandbox.*repository policy.*model/);
 	assert.match(plan, /1\. .*Node 24.*Git.*gh.*Pi.*sandbox-exec.*docs\/getting-started.md/);
 	assert.match(plan, /2\. .*docs\/github-apps.md.*builder.*reviewer.*private test repo/);
-	assert.match(plan, /3\. .*limen repo add OWNER\/REPO --review always --merge owner.*--yes/);
-	assert.match(plan, /4\. .*one slot.*one place.*desk.*run:desk.*limen repo add OWNER\/REPO --no-prepare /);
+	assert.match(plan, /3\. .*bimen repo add OWNER\/REPO --review always --merge owner.*--yes/);
+	assert.match(plan, /4\. .*one slot.*one place.*desk.*run:desk.*bimen repo add OWNER\/REPO --no-prepare /);
 	assert.match(plan, /--no-prepare skips another setup PR.*Inspect the plan.*--yes only .*missing labels.*5\./);
-	assert.match(plan, /5\. Run limen doctor\. .*cost money.*limen doctor --engine/);
-	assert.match(plan, /6\. .*limen watch.*foreground.*review.*run:desk.*service/);
+	assert.match(plan, /5\. Run bimen doctor\. .*cost money.*bimen doctor --engine/);
+	assert.match(plan, /6\. .*bimen watch.*foreground.*review.*run:desk.*service/);
 });
 
 test("partial setup distinguishes a missing App, a pending repository and an existing machine", async (t) => {
@@ -95,7 +95,7 @@ test("a configured machine gets no install plan and opens only the two metadata 
 	syncBuiltinESMExports();
 	try {
 		const plan = await preview();
-		assert.match(plan, /Machine configuration: present.*App entries: present.*Next: .*limen doctor/);
+		assert.match(plan, /Machine configuration: present.*App entries: present.*Next: .*bimen doctor/);
 		assert.doesNotMatch(plan, /apps create|repo add|--yes|\bverified\b/i);
 		assert.equal(whole.mock.callCount(), 0);
 		const files = opens.mock.calls
@@ -119,7 +119,7 @@ test("invalid data and unsafe files stop the plan instead of suggesting a fresh 
 		put(appsFile, apps);
 		const plan = await preview(1);
 		assert.match(plan, /App entries: invalid.*Next: .*docs\/github-apps.md/);
-		assert.doesNotMatch(plan, /apps create|repo add|--yes|--engine|limen watch/);
+		assert.doesNotMatch(plan, /apps create|repo add|--yes|--engine|bimen watch/);
 	}
 	put(appsFile, { builder, reviewer });
 	const key = join(keys, "sensitive.key");

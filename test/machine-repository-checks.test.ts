@@ -61,12 +61,12 @@ test("the labels check warns only for a missing place label, ignores the case of
 	const { byId } = await findingsOf({ labels: ["RUN:studio", "needs-owner"] });
 	assert.equal(
 		shownOf(byId.get("labels")),
-		"warning | run:mac is missing, so an issue cannot ask this machine for a run with it. | limen repo add octo/alpha creates it.",
+		"warning | run:mac is missing, so an issue cannot ask this machine for a run with it. | bimen repo add octo/alpha creates it.",
 	);
 	const none = await findingsOf({ labels: [] });
 	assert.equal(
 		shownOf(none.byId.get("labels")),
-		"warning | run:studio, run:mac are missing, so an issue cannot ask this machine for a run with them. | limen repo add octo/alpha creates them.",
+		"warning | run:studio, run:mac are missing, so an issue cannot ask this machine for a run with them. | bimen repo add octo/alpha creates them.",
 	);
 	const placesOnly = await findingsOf({ labels: ["run:studio", "Run:Mac"] });
 	assert.equal(

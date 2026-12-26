@@ -9,7 +9,7 @@ var l=[+m[1],+(m[2]||0),+(m[3]||0)];
 for(var i=0;i<3;i++){if(h[i]!==l[i]){process.exit(h[i]<l[i]?1:0)}}'
 
 missing() {
-	echo "Limen needs Node $needs. $1" >&2
+	echo "Bimen needs Node $needs. $1" >&2
 	echo "Get it in one of two ways:" >&2
 	echo "  - the installer from https://nodejs.org" >&2
 	echo "  - a version manager, for example nvm: https://github.com/nvm-sh/nvm" >&2

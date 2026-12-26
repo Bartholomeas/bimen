@@ -93,6 +93,7 @@ export function sandboxSettingsOf(choice: SandboxChoice): SandboxSettings {
 		machServices: choice.machServices,
 		localSockets: choice.localSockets,
 		commandVariables: choice.commandVariables,
+		...(choice.managedE2e ? { managedE2e: choice.managedE2e } : {}),
 		...(choice.references ? { references: choice.references } : {}),
 		...(choice.knowledge ? { knowledge: choice.knowledge } : {}),
 		...(choice.builderRepository ? { builderRepository: choice.builderRepository } : {}),

@@ -29,7 +29,7 @@ function appsParts(timeLimitMs: number) {
 	return { lines, errors, store, apps };
 }
 
-test("limen apps create runs the flow of the Apps, prints a refused step, and ends with 0 when both Apps are stored", async () => {
+test("bimen apps create runs the flow of the Apps, prints a refused step, and ends with 0 when both Apps are stored", async () => {
 	const { lines, errors, store, apps } = appsParts(10_000);
 	const done = dispatch(["apps", "create", "--owner", "octo"], { ...limenWorld().parts, apps });
 	await until(() => lines.some((line) => line.includes("/start/reviewer")), "the start links are printed");
@@ -49,17 +49,17 @@ test("limen apps create runs the flow of the Apps, prints a refused step, and en
 	assert.deepEqual(errors, []);
 });
 
-test("limen apps create ends with 1 and prints the reason when the time limit ends the flow", async () => {
+test("bimen apps create ends with 1 and prints the reason when the time limit ends the flow", async () => {
 	const { lines, errors, apps } = appsParts(150);
 	assert.equal(await dispatch(["apps", "create", "--owner", "octo"], { ...limenWorld().parts, apps }), 1);
 	assert.ok(lines.some((line) => line.includes("/start/builder")));
 	assert.deepEqual(errors, [
-		"limen: The time limit of 0.15 s ended before the builder and the reviewer App was stored. The server is closed.",
+		"bimen: The time limit of 0.15 s ended before the builder and the reviewer App was stored. The server is closed.",
 	]);
 });
 
-test("limen watch still reaches its command, which prints its usage on a wrong argument", async () => {
-	assert.equal(USAGE, "Usage: limen watch [--config <file>] [--machine <name>] [--places <a,b>]");
+test("bimen watch still reaches its command, which prints its usage on a wrong argument", async () => {
+	assert.equal(USAGE, "Usage: bimen watch [--config <file>] [--machine <name>] [--places <a,b>]");
 	for (const [argv, error] of [
 		[["watch", "--fast"], "Unknown option '--fast'"],
 		[["watch", "--machine"], "Option '--machine <value>' argument missing"],
@@ -67,7 +67,7 @@ test("limen watch still reaches its command, which prints its usage on a wrong a
 	] as const) {
 		const { printed, script, parts } = limenWorld();
 		assert.equal(await dispatch(argv, parts), 2, argv.join(" "));
-		assert.deepEqual(printed.map(withoutItsTime), [`limen: ${error}\n${USAGE}`]);
+		assert.deepEqual(printed.map(withoutItsTime), [`bimen: ${error}\n${USAGE}`]);
 		assert.equal(script.shown(), "");
 	}
 });
@@ -83,7 +83,7 @@ test("a name that is not a command, or apps with no known subcommand, ends with 
 	] as const) {
 		const { script, printed, parts } = limenWorld();
 		assert.equal(await dispatch(argv, parts), 2, argv.join(" "));
-		assert.equal(script.shown(), `limen: ${said}\n\n${help.script.shown()}`);
+		assert.equal(script.shown(), `bimen: ${said}\n\n${help.script.shown()}`);
 		assert.deepEqual(printed, []);
 	}
 });

@@ -19,14 +19,14 @@ On macOS check that `sandbox-exec` is available. On Linux install bubblewrap and
 
 ## 2. Install this version
 
-Choose **one** source below. Use a fresh account with the default paths, no XDG or Limen overrides and no existing `~/.local/share/limen` or `~/.local/bin/limen`. Stop on any failure. [Keep earlier versions separate](../MIGRATION.md). Check `type -a limen` first. If it finds a command, identify it before you proceed. Do not run or replace an unknown program.
+Choose **one** source below. Use a fresh account with the default paths, no XDG or Limen overrides and no existing `~/.local/share/limen` or `~/.local/bin/bimen`. Stop on any failure. [Keep earlier versions separate](../MIGRATION.md). Check `type -a bimen` first. If it finds a command, identify it before you proceed. Do not run or replace an unknown program.
 
 **Public release.** Clone `main` from the public repository.
 
 ```sh
 copy="$HOME/.local/share/limen/app"
 test ! -e "$copy" && test ! -L "$copy" &&
-  git clone --single-branch --branch main https://github.com/overment/limen "$copy" &&
+  git clone --single-branch --branch main https://github.com/Bartholomeas/bimen "$copy" &&
   expected=$(git -C "$copy" rev-parse --verify refs/remotes/origin/main) &&
   printf '%s\n' "$expected"
 ```
@@ -55,7 +55,7 @@ test ! -e "$copy" && test ! -L "$copy" &&
 ```sh
 installed=$(git -C "$copy" rev-parse --verify HEAD) &&
   printf '%s\n' "$installed" && test "$installed" = "$expected" &&
-  test ! -e "$HOME/.local/bin/limen" && test ! -L "$HOME/.local/bin/limen" &&
+  test ! -e "$HOME/.local/bin/bimen" && test ! -L "$HOME/.local/bin/bimen" &&
   "$copy/install"
 ```
 
@@ -64,14 +64,14 @@ Only after `install` reports it wrote the launcher, run:
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 hash -r
-command -v limen
+command -v bimen
 ```
 
-Stop unless the result is exactly `$HOME/.local/bin/limen`. Then run:
+Stop unless the result is exactly `$HOME/.local/bin/bimen`. Then run:
 
 ```sh
-limen version
-limen doctor --setup
+bimen version
+bimen doctor --setup
 ```
 
 Expect a 1.0 version and the short form of the same commit. The installer doesn't edit your shell profile. There's no `npm link` or dependency install for the watch. The [offline preview](setup/preview.md) should report both machine configuration and App entries absent. It's a plan, **not** a readiness check.
@@ -82,13 +82,13 @@ Expect a 1.0 version and the short form of the same commit. The installer doesn'
 
 ```sh
 repo=octo/hello-limen
-limen repo add "$repo" --review always --merge owner
+bimen repo add "$repo" --review always --merge owner
 ```
 
 A plan that needs confirmation exits with **2**. Read it. With the expected plan, run:
 
 ```sh
-limen repo add "$repo" --review always --merge owner --yes
+bimen repo add "$repo" --review always --merge owner --yes
 ```
 
 This writes machine configuration, creates labels and offers a setup PR as your GitHub CLI user. Read and merge that PR yourself. On the default branch check `.github/limen.json` explicitly: **`review: always`, `merge: owner`**. The command keeps an existing rule, even if you asked for a different one. A missing file has different defaults. Check `AGENTS.md` and `.github/limen.md` too.
@@ -113,19 +113,19 @@ Edit the generated `~/.config/limen/config.json`. Keep your actual repository an
 The first `repo add` created labels for the machine's default places. Editing the file doesn't create `run:desk` on GitHub. Preview the missing labels now. `--no-prepare` skips the setup PR:
 
 ```sh
-limen repo add "$repo" --no-prepare
+bimen repo add "$repo" --no-prepare
 ```
 
 Expect the configuration to stay unchanged. If you see `Nothing to write.` (exit **0**), skip the next command. If the plan says to create `run:desk` (exit **2**), write the missing labels:
 
 ```sh
-limen repo add "$repo" --no-prepare --yes
+bimen repo add "$repo" --no-prepare --yes
 ```
 
 Resolve any errors before checking the machine and repository. **`--engine` calls your model and may cost money.**
 
 ```sh
-limen doctor --repo "$repo" --engine --json
+bimen doctor --repo "$repo" --engine --json
 ```
 
 Don't rely on the exit status alone. Check the JSON before starting the watch:
@@ -138,7 +138,7 @@ Fix warnings before continuing. Some providers need a bridge; the watch doesn't 
 ## 5. Run in the foreground
 
 ```sh
-limen watch
+bimen watch
 ```
 
 Check the startup lines for the repository, `desk`, one slot and both App identities. Open this issue **yourself** in the disposable repository:

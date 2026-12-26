@@ -93,4 +93,4 @@ Ask the operator to review the selected pages and their audience separately. A l
 
 Review the proposed diff yourself. For example, if `spec/vision.md` and `.agents/styleguide.md` already exist and both roles need them on every task, add any missing paths to the [context list](reference.md#rule-of-a-repository) without replacing existing entries. Don't list `AGENTS.md` again. Keep detailed topic pages out of that list.
 
-After the approved changes reach the default branch, run `limen doctor --repo <owner/name>` with the actual repository name. Check **Project text** for the files and byte count. That verifies delivery inputs, not judgment. Give a fresh builder a task without repeating the decision. Can the reviewer identify the promise and catch a solution that breaks it?
+After the approved changes reach the default branch, run `bimen doctor --repo <owner/name>` with the actual repository name. Check **Project text** for the files and byte count. That verifies delivery inputs, not judgment. Give a fresh builder a task without repeating the decision. Can the reviewer identify the promise and catch a solution that breaks it?

@@ -1,13 +1,17 @@
+import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { mainOfCreate } from "../apps/create.ts";
 import { doctorCommand } from "../cli/doctor.ts";
+import { endCommand } from "../cli/end.ts";
 import { repoAddCommand } from "../cli/repo-add.ts";
 import { paint, say, type Terminal, write, writeHanging } from "../cli/terminal.ts";
 import { updateCommand } from "../cli/update.ts";
 import { commitOfTheCopy } from "../host/build.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { watchCommand } from "../host/watch.ts";
+import { cleanupCommand } from "./cleanup.ts";
 import { type LimenParts, machineFactsOf, updateFactsOf } from "./parts.ts";
+import { installTui, tuiPath } from "./tui.ts";
 
 export type Command = {
 	readonly name: string;
@@ -26,7 +30,7 @@ const shownOf = (command: Command) => [wordsOf(command), command.arguments].filt
 
 export function helpCommand(args: readonly string[], terminal: Terminal, commands: readonly Command[]): number {
 	parseArgs({ args: [...args] });
-	say(terminal, "Limen starts short agent runs from labelled GitHub issues.");
+	say(terminal, "Bimen starts short agent runs from labelled GitHub issues.");
 	write(terminal);
 	write(terminal, `${paint(terminal, "bold", "Usage:")} ${COMMAND_NAME} <command> [flags]`);
 	write(terminal);
@@ -55,10 +59,31 @@ export const COMMANDS: readonly Command[] = [
 		run: (args, parts) => watchCommand(args, parts.watch, parts.stopSignal()),
 	},
 	{
+		name: "cleanup",
+		subcommand: "status",
+		arguments: "--json",
+		summary: "Read local run cleanup results.",
+		run: (args, parts) => cleanupCommand("status", args, parts),
+	},
+	{
+		name: "cleanup",
+		subcommand: "preview",
+		arguments: "--json [--legacy]",
+		summary: "Check workspace cleanup eligibility without removing anything.",
+		run: (args, parts) => cleanupCommand("preview", args, parts),
+	},
+	{
+		name: "cleanup",
+		subcommand: "apply",
+		arguments: "--json [--candidate <id>:<proof>] [--e2e-candidate <project>:<proof>] [--legacy]",
+		summary: "Remove only explicitly confirmed, freshly revalidated workspaces or E2E projects.",
+		run: (args, parts) => cleanupCommand("apply", args, parts),
+	},
+	{
 		name: "apps",
 		subcommand: "create",
 		arguments: "--owner <login>",
-		summary: "Create the two GitHub Apps of Limen.",
+		summary: "Create the two GitHub Apps of Bimen.",
 		run: (args, parts) => mainOfCreate(args, parts.apps),
 	},
 	{
@@ -87,6 +112,34 @@ export const COMMANDS: readonly Command[] = [
 			"Show update or --rollback PAIR; --yes applies. --drain waits for idle. --public uses a pin without credentials.",
 		run: (args, parts) =>
 			updateCommand(args, { terminal: parts.terminal, facts: updateFactsOf(parts), interrupt: parts.stopSignal }),
+	},
+	{
+		name: "tui",
+		arguments: "[flags]",
+		summary: "Open the terminal dashboard.",
+		run: (args, { watch }) => {
+			const monitor = tuiPath(watch.home);
+			const { error, status } = spawnSync(monitor, args, { stdio: "inherit" });
+			if (error && "code" in error && error.code === "ENOENT") {
+				throw endCommand(`Terminal dashboard not installed. Run ${COMMAND_NAME} tui install.`, 1);
+			}
+			if (error) {
+				throw endCommand(error.message, 1);
+			}
+			return status ?? 1;
+		},
+	},
+	{
+		name: "tui",
+		subcommand: "install",
+		summary: "Build and install the terminal dashboard from Maestro Primo.",
+		run: installTui,
+	},
+	{
+		name: "tui",
+		subcommand: "update",
+		summary: "Rebuild the dashboard from the latest main branch.",
+		run: installTui,
 	},
 	{ name: "version", summary: "Print the version, and the commit of a checkout.", run: versionCommand },
 	{ name: "help", summary: "Print this help.", run: (args, parts) => helpCommand(args, parts.terminal, COMMANDS) },

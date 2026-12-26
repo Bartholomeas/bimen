@@ -6,7 +6,7 @@
 	<string>limen.watch</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@HOME@/.local/bin/limen</string>
+		<string>@HOME@/.local/bin/bimen</string>
 		<string>watch</string>
 	</array>
 	<key>EnvironmentVariables</key>

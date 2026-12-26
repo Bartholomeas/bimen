@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import fs, { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -8,7 +8,8 @@ import { dispatch } from "../bin/dispatch.ts";
 import { updateFactsOf } from "../bin/parts.ts";
 import { LOCAL_RUN_FILE, OVER_FILE, RESULT_FILE } from "../extension/record.ts";
 import { lockLineOf, WATCH_LOCK_FILE } from "../host/lock-file.ts";
-import { drainFileIn, removeOldRuns, runsToDrain } from "../host/machine.ts";
+import { drainFileIn, runsToDrain } from "../host/machine.ts";
+import { cleanupStatus } from "../host/retirement.ts";
 import { localRunText, markOver, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 import { legacyDotRuns } from "../machine/update-legacy.ts";
 import { restoreCopy } from "../machine/update-rollback.ts";
@@ -73,7 +74,10 @@ test("only a later birth for the same PID clears closed runs, without changing h
 	const signals = t.mock.method(process, "kill", () => true);
 	assert.deepEqual(runsToDrain(runs), []);
 	assert.deepEqual(legacyDotRuns(runs), { pending: [], uncertain: [] });
-	removeOldRuns(runs, now + 30 * DAY_MS, assert.fail);
+	assert.deepEqual(
+		cleanupStatus(realpathSync(runs)).runs.map(({ state }) => state),
+		["unverified", "unverified"],
+	);
 	assert.deepEqual(history(), before);
 	for (const born of [now - 1000, now, now + 1000, later + 2 * DAY_MS]) {
 		ps.born = born;

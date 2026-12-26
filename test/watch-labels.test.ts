@@ -103,7 +103,7 @@ test("a read of the labels that fails does not stop the watch: one line names th
 	alpha.failWhen = (argv) => (argv.includes(labelsPath(ALPHA)) ? "HTTP 502: Bad Gateway" : undefined);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.deepEqual(labelLines(world.lines), [
-		`${ALPHA}: the labels of this machine were not read: run:mac, run:gpu, needs-owner, review, stop, fast. ${NOT_AGAIN} limen repo add ${ALPHA} creates each missing label. The reason: the label read failed (exit 1): HTTP 502: Bad Gateway`,
+		`${ALPHA}: the labels of this machine were not read: run:mac, run:gpu, needs-owner, review, stop, fast. ${NOT_AGAIN} bimen repo add ${ALPHA} creates each missing label. The reason: the label read failed (exit 1): HTTP 502: Bad Gateway`,
 		`${BETA}: ${CREATED}: run:mac, run:gpu, needs-owner, review, stop, fast.`,
 	]);
 	assert.deepEqual(ticksThatAsk(world, labelsPath(ALPHA)), [1]);
@@ -118,7 +118,7 @@ test("a label that cannot be created does not stop the watch: the other labels a
 	alpha.failWhen = (argv) => (argv[0] === "label" && ["review", "stop"].includes(argv[2] ?? "") ? REFUSED : undefined);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.deepEqual(labelLines(world.lines), [
-		`${ALPHA}: ${CREATED}: run:mac, run:gpu, needs-owner, fast. labels of this machine are missing: review, stop. ${NOT_AGAIN} limen repo add ${ALPHA} creates each missing label. The reason: the label review failed (exit 1): ${REFUSED}; the label stop failed (exit 1): ${REFUSED}`,
+		`${ALPHA}: ${CREATED}: run:mac, run:gpu, needs-owner, fast. labels of this machine are missing: review, stop. ${NOT_AGAIN} bimen repo add ${ALPHA} creates each missing label. The reason: the label review failed (exit 1): ${REFUSED}; the label stop failed (exit 1): ${REFUSED}`,
 	]);
 	assert.deepEqual([...alpha.labels.keys()], ["run:mac", "run:gpu", "needs-owner", "fast"]);
 	assert.deepEqual(ticksThatAsk(world, labelsPath(ALPHA)), [1]);

@@ -2,14 +2,14 @@
 
 [First task](getting-started.md) · [Daily commands](#daily-commands) · [Machine settings](#configuration-of-a-machine) · [Repository rules](#rule-of-a-repository) · [Troubleshooting](#troubleshooting)
 
-Use these examples only in [trusted private repositories](limitations.md#reports-and-tasks). The current command is `limen`. Don't run the legacy `limen` binary for these steps.
+Use these examples only in [trusted private repositories](limitations.md#reports-and-tasks). The current command is `bimen`. Don't run the legacy `limen` binary for these steps.
 
 ## How a task flows
 
 I plan with a voice or chat assistant and track outcomes and priorities in Linear. Both are optional. Limen reads tasks only from GitHub. [One outcome can take several GitHub issues](working-with-limen.md#one-outcome-two-repositories).
 
 1. **Ask.** Write one self-contained GitHub issue per engineering task, with a `## Done when` section and a `## Not in scope` section. Add the label `run:<place>`. A place is a name that one or more of your machines serve. On an issue with that label, a comment whose line starts with `@limen` also starts a run.
-2. **Claim.** `limen watch` on a machine that serves the place claims the issue: it creates the Git reference `refs/limen/lock/<issue>`, the lock, which names the run and the machine. Two machines never claim the same issue, because only one can create the lock. A claim writes no comment and no label.
+2. **Claim.** `bimen watch` on a machine that serves the place claims the issue: it creates the Git reference `refs/limen/lock/<issue>`, the lock, which names the run and the machine. Two machines never claim the same issue, because only one can create the lock. A claim writes no comment and no label.
 3. **Build.** The host prepares a private checkout on `run/<n>`. The builder reads the run contract, its role and the project text. It chooses commit boundaries and ends with [one accepted handoff](how-it-works.md).
 4. **Publish.** Code on the host pushes the branch and opens the pull request. The model never pushes and never writes to GitHub.
    A builder whose task needs more time than one run has (60 minutes by default) commits the work a later run will need and ends with the outcome `continue`. Code pushes the branch and writes the summary as a comment, with no pull request. The next builder run starts by itself, with no wait and no comment from you, and goes on from the branch and that summary. Such a run counts against the budget of runs as each other run does: after 8 runs of one request, the issue stops for you.
@@ -26,18 +26,18 @@ There are two roles:
 
 ## Install and setup
 
-You need a Mac or a Linux machine with Node 24 or later, `git`, `gh` and Pi. On Linux you also need bubblewrap (`sudo apt install bubblewrap`). `gh` must be logged in for `limen repo add`, which opens a pull request as you. On a machine with no login of `gh`, `limen repo add <owner/name> --no-prepare --yes` adds the repository as the builder App and opens no pull request. `limen watch` uses the tokens of the Apps and needs no login of `gh`.
+You need a Mac or a Linux machine with Node 24 or later, `git`, `gh` and Pi. On Linux you also need bubblewrap (`sudo apt install bubblewrap`). `gh` must be logged in for `bimen repo add`, which opens a pull request as you. On a machine with no login of `gh`, `bimen repo add <owner/name> --no-prepare --yes` adds the repository as the builder App and opens no pull request. `bimen watch` uses the tokens of the Apps and needs no login of `gh`.
 
 **1. Install the copy and the launcher.**
 
 Follow [Install this version](getting-started.md#2-install-this-version) using a reviewed checkout. File paths in this reference are relative to the repository root unless they start with `~` or `/`.
 
-`install` checks the Node version and writes the launcher `~/.local/bin/limen`. It changes no shell profile. It refuses a conflicting file or a program that would run first on `PATH`. [Check shell resolution](getting-started.md#2-install-this-version) before using the command.
+`install` checks the Node version and writes the launcher `~/.local/bin/bimen`. It changes no shell profile. It refuses a conflicting file or a program that would run first on `PATH`. [Check shell resolution](getting-started.md#2-install-this-version) before using the command.
 
 **2. Create the two GitHub Apps.** See [ownership, organizations, permissions and key handling](github-apps.md) before choosing an account. For personal repositories:
 
 ```sh
-limen apps create --owner octo
+bimen apps create --owner octo
 ```
 
 The command prints one link for each App. Open each link and press "Create GitHub App" on GitHub. Then open the install link of each App, and install the App on the repositories that Limen works on. The ids go to `~/.config/limen/apps.json`, and the keys go to `~/.config/limen/keys/`. Only provision another machine if you trust it with both private keys.
@@ -45,51 +45,51 @@ The command prints one link for each App. Open each link and press "Create GitHu
 **3. Add the repositories.** Replace `octo` and `hello-limen` in these examples. For a first installation, inspect the plan without `--yes` and keep the watch stopped until you have checked the rule on the default branch.
 
 ```sh
-limen repo add octo/hello-limen --review always --merge owner --yes
+bimen repo add octo/hello-limen --review always --merge owner --yes
 ```
 
 This creates the labels that Limen needs and adds the repository to the configuration of the machine, `~/.config/limen/config.json`. "Configuration of a machine" below shows each field of that file. It also offers one pull request with `.github/limen.json`, `.github/limen.md` and a pointer in `AGENTS.md`. Merge that pull request. Without `--yes`, the command only shows the plan.
 
-The plan points to the optional [project initialization prompt](initialize.md) in your Limen installation, even with `--no-prepare`. Use it in the target project without repeating setup. See the [product decision walkthrough](../templates/repository/prepare.body.md#give-the-next-run-a-product-decision) and check the merged project text with `limen doctor --repo octo/hello-limen`.
+The plan points to the optional [project initialization prompt](initialize.md) in your Limen installation, even with `--no-prepare`. Use it in the target project without repeating setup. See the [product decision walkthrough](../templates/repository/prepare.body.md#give-the-next-run-a-product-decision) and check the merged project text with `bimen doctor --repo octo/hello-limen`.
 
 **4. Check and start.**
 
 ```sh
-limen doctor
-limen watch
+bimen doctor
+bimen watch
 ```
 
-`limen doctor` checks the machine and each repository. A failed line shows its fix. `limen watch` runs the loop until you stop it with Ctrl-C. Live engines continue. The next watch can resume work only for repositories it still serves.
+`bimen doctor` checks the machine and each repository. A failed line shows its fix. `bimen watch` runs the loop until you stop it with Ctrl-C. Live engines continue. The next watch can resume work only for repositories it still serves.
 
 **5. Start the watch at login (optional).** Expand [Step 5 in the README](../README.md#install-and-setup) for the tested template command and platform instructions.
 
 ## Update
 
-First read [versions and updates](limitations.md#versions-and-updates). **Do not cross a change of entry point**, even for a preview or a rollback. Use the [offline check](../MIGRATION.md#earlier-10-installations) first. On a supported trusted installation, `limen update` fetches `origin/main` and executes a staged compatibility check. It leaves the installed working tree alone, and shows the current and the newest version, the count of commits between them, the live runs, and whether the new version loads the `config.json` and `apps.json` of this machine. It ends with 0 when the copy is up to date, with 2 when an update is ready, and with 1 when the copy is dirty, cannot fast-forward, or the new version refuses the configuration.
+First read [versions and updates](limitations.md#versions-and-updates). **Do not cross a change of entry point**, even for a preview or a rollback. Use the [offline check](../MIGRATION.md#earlier-10-installations) first. On a supported trusted installation, `bimen update` fetches `origin/main` and executes a staged compatibility check. It leaves the installed working tree alone, and shows the current and the newest version, the count of commits between them, the live runs, and whether the new version loads the `config.json` and `apps.json` of this machine. It ends with 0 when the copy is up to date, with 2 when an update is ready, and with 1 when the copy is dirty, cannot fast-forward, or the new version refuses the configuration.
 
-**Public distribution.** Check the installed `limen help` for `--public`. If absent, stop for a separately reviewed bootstrap. In the active checkout verify clean `main`, record `git rev-parse HEAD` for recovery and check that `origin` has one literal fetch URL, such as `https://github.com/octo/limen` or the same with `.git`. No credentials, rewrites or redirects. Independently review the source and its full lowercase 40-digit `main` tip. Substitute the same repository and SHA below. Preview first; only after approval and the compatibility checks below, apply:
+**Public distribution.** Check the installed `bimen help` for `--public`. If absent, stop for a separately reviewed bootstrap. In the active checkout verify clean `main`, record `git rev-parse HEAD` for recovery and check that `origin` has one literal fetch URL, such as `https://github.com/octo/limen` or the same with `.git`. No credentials, rewrites or redirects. Independently review the source and its full lowercase 40-digit `main` tip. Substitute the same repository and SHA below. Preview first; only after approval and the compatibility checks below, apply:
 
 ```sh
-limen update --public --pin owner/name@SHA
-limen update --public --pin owner/name@SHA --yes
+bimen update --public --pin owner/name@SHA
+bimen update --public --pin owner/name@SHA --yes
 ```
 
 Keep `--public` on **every forward command** for that source, including the Mac `--drain` variant. It selects an anonymous fetch, not a different launcher or service. It needs space for a temporary bare copy of the branch history and direct HTTPS access without operator Git configuration. It never retries with an App. The staged watch still reads the machine's configuration and App registrations. Without `--public`, private GitHub HTTPS installations with a stored builder still use that App for the source repository.
 
 If the fetch or pin check fails before draining, the installed HEAD and service stay put, but a fetch can change local `origin/main`. Verify HEAD, the active watch and the source before retrying. Don't widen permissions, remove the flags or reset a tracking ref to force rollback. If a switch started, use the recovery checks below. Verify the running build and a fresh poll separately.
 
-For a [staged fleet update](deployment/fleet.md#update-one-watch-at-a-time) on a trusted GitHub installation on `main`, preview with `limen update --pin owner/name@SHA`. To apply, repeat with `--yes` and the same reviewed 40-character lowercase commit ID. Each command fetches `main` and requires its tip to match the pin. A changed tip means stop and review the new plan. Never omit the option to get past a refusal. A newer remote commit after the fetch does not replace the checked target. Avoid concurrent changes to the installation. The staged check loads configuration; it does not establish compatibility with unfinished work or shared records.
+For a [staged fleet update](deployment/fleet.md#update-one-watch-at-a-time) on a trusted GitHub installation on `main`, preview with `bimen update --pin owner/name@SHA`. To apply, repeat with `--yes` and the same reviewed 40-character lowercase commit ID. Each command fetches `main` and requires its tip to match the pin. A changed tip means stop and review the new plan. Never omit the option to get past a refusal. A newer remote commit after the fetch does not replace the checked target. Avoid concurrent changes to the installation. The staged check loads configuration; it does not establish compatibility with unfinished work or shared records.
 
 **Verify an idle watch without dispatching work.** On the trusted machine, read `.watch.lock` in the watch's runs folder before and after inspecting the startup receipt (`.watch-build.json`). Require an unchanged lock, a live watch process for that PID and a boot time within 10 seconds of the machine's current boot time. Both numbers must match the receipt exactly. Check that the receipt is a regular, owner-only file belonging to the watch user and compare `commit` to the reviewed full pin. Missing, stale, malformed or uncertain evidence means the startup revision is unknown. A PID alone can be reused. The receipt reports startup, not current checkout state, service health or successful publication.
 
 **Older updaters:** If the installed help does not show `--pin`, stop. Running an unpinned update to acquire this option does not enforce the pin. A separately reviewed and approved bootstrap is required. Do not replace an installed file by hand.
 
-**Installed Mac releases.** On macOS with the standard data directory's `app` launcher and a login agent that stays stopped on successful exit, use `limen update --pin owner/name@SHA --yes`. Do not mix old update scripts with the new layout. Use the same data root as the installed service. A conflicting `XDG_DATA_HOME` can prevent the installed Mac launcher from starting; correct the environment rather than moving the installation. The LaunchAgent must start `~/.local/bin/limen watch`. That launcher must use `app/bin/limen.ts`. The launcher selects `current` once at process start, falling back to `app` only before the first switch or after rollback to the anchor. Inspect `git -C current rev-parse HEAD` from the data directory when the link exists, not the anchor's HEAD.
+**Installed Mac releases.** On macOS with the standard data directory's `app` launcher and a login agent that stays stopped on successful exit, use `bimen update --pin owner/name@SHA --yes`. Do not mix old update scripts with the new layout. Use the same data root as the installed service. A conflicting `XDG_DATA_HOME` can prevent the installed Mac launcher from starting; correct the environment rather than moving the installation. The LaunchAgent must start `~/.local/bin/bimen watch`. That launcher must use `app/bin/limen.ts`. The launcher selects `current` once at process start, falling back to `app` only before the first switch or after rollback to the anchor. Inspect `git -C current rev-parse HEAD` from the data directory when the link exists, not the anchor's HEAD.
 
 The updater prepares a clean, independent `releases/<full SHA>` checkout, switches `current` by rename after the watch exits and verifies the replacement's receipt. Keep the runs folder and repository assignments stable.
 
-- **Warm handover (default):** require compatibility in both directions. The new release must be able to finish the old release's work. The old release must be able to recover any work the replacement starts before the health check passes, because the updater may restore it on failure. The outgoing watch exits after its tick without waiting for detached agents. `limen doctor --capacity --json` distinguishes `watchCommit` from `liveRunCommits` (one starting commit per live engine; older records can say `unknown`). Verify successful polls separately.
-- **Incompatible local formats:** use `limen update --pin owner/name@SHA --drain --yes`. This drains only this machine. If versions disagree about shared rules, records or who can start work, stop. A rolling drain cannot resolve that disagreement.
+- **Warm handover (default):** require compatibility in both directions. The new release must be able to finish the old release's work. The old release must be able to recover any work the replacement starts before the health check passes, because the updater may restore it on failure. The outgoing watch exits after its tick without waiting for detached agents. `bimen doctor --capacity --json` distinguishes `watchCommit` from `liveRunCommits` (one starting commit per live engine; older records can say `unknown`). Verify successful polls separately.
+- **Incompatible local formats:** use `bimen update --pin owner/name@SHA --drain --yes`. This drains only this machine. If versions disagree about shared rules, records or who can start work, stop. A rolling drain cannot resolve that disagreement.
 
 On interruption inspect `.release-switch`, `current`, the lock, service, receipt and work. Never remove a guard held by a live updater. If a launch was requested but not confirmed, the guard stays even after the updater exits. Keep it until the operator has reconciled the selected copy, pending startup, service, receipt and drain. An up-to-date preview describes the checkout only. With the same pin, `--yes` verifies the active watch under the switch guard without restarting it. A changed drain, an unconfirmed clean service exit or an unverified replacement can leave the switch incomplete. Inspect the machine before any restart; never clear another operator's drain.
 
@@ -107,13 +107,13 @@ On these releases, later rollback uses the same explicit pair below, with the la
 **Later rollback after a successful update.** Use only on a trusted installation with no other writer. For a selected Mac release, check `.release-pair` and the retained checkout. For an in-place update, check `git reflog show --no-abbrev main` in the installed copy. Replace both placeholders with distinct full lowercase commit IDs, installed first. Preview separately:
 
 ```sh
-limen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA
+bimen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA
 ```
 
 A ready preview exits 2. It executes the previous watch in the staged compatibility check but does not fetch, switch or stop the service. **The owner must decide whether the older code can read today's records and repository rules.** The check doesn't prove this, migrate data or undo published work. Verify publication and keep backups. Only after approval repeat the exact pair with `--yes`:
 
 ```sh
-limen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA --yes
+bimen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA --yes
 ```
 
 Don't combine it with `--pin`. Both commands require clean `main` (including no ignored files), the named GitHub origin and local `origin/main` at the installed commit. A selected release needs the exact successful switch pair and a clean predecessor. Only an in-place update requires the last local `main` reflog entry to match the updater's exact fast-forward. Missing, expired or superseded evidence means stop. The reflog records a Git move, not who made it or whether a launch succeeded. A prior drain or unfinished work blocks rollback rather than waiting. Apply repeats the checks after stopping. Verify HEAD and the running build separately. After interruption inspect the actual checkout and service before retrying; a completed switch consumes the evidence.
@@ -126,23 +126,23 @@ To stop new runs with no update, drain the machine by hand: `touch <runs folder>
 - For other runs, if authorised to resume, drain the running watch by hand first. If the spelling differs only in case, remove the repository and wait for the watch to drop it. Re-add the exact `owner/name` shown for the run in `repositories`. A pending review needs reviewer App access as well as builder access. If the configured reviewer App gives no token, the watch retries while the review is pending. Leave the repository listed and the drain in place. No restart or further configuration change is needed for a transient failure. Verify the outcome on GitHub. To keep the repository off the machine, remove it again and wait for `config: no longer watching` before ending the drain. Do not restart the watch while relying on the drain.
 - Without authority, keep the repository unlisted. Once all processes of the run have stopped and the watch has dropped it, the owner can move the entire folder intact to protected storage outside the runs folder for manual recovery. Do not fabricate `over` or publish the handoff. Retry the update after resolving the affected work.
 
-**Remove.** Drain first, verify publications and preserve any local-only work. Remove the login service, then the `~/.local/bin/limen` launcher and `~/.local/share/limen/app` copy. Review credentials, records, custom runs folders and caches separately. Removing files doesn't revoke GitHub access.
+**Remove.** Drain first, verify publications and preserve any local-only work. Remove the login service, then the `~/.local/bin/bimen` launcher and `~/.local/share/limen/app` copy. Review credentials, records, custom runs folders and caches separately. Removing files doesn't revoke GitHub access.
 
 ## Daily commands
 
 | Command | What it does |
 |---|---|
-| `limen watch [--config <file>] [--machine <name>] [--places <a,b>]` | Runs the loop of this machine. |
-| `limen doctor [--repo <owner/name>] [--engine] [--json]` | Checks this machine and its repositories. `--engine` asks the model one short question. |
-| `limen doctor --setup` | [Preview the next setup step](setup/preview.md) offline. No changes or readiness check. |
-| `limen doctor --inbox [--json]` | Lists pending owner decisions across this machine's configured repositories. Reads GitHub but never answers. |
-| `limen doctor --capacity [--json]` | Reads local slot use only. No ordinary checks, GitHub requests or changes to the machine. |
-| `limen doctor --readiness <absolute fixture path> [--json]` | Explains prerequisites for one synthetic job. No live probes or project checks. |
-| `limen repo add <owner/name> [--review <rule>] [--merge <rule>] [--no-prepare] [--anyway] [--yes]` | Adds a repository, creates its labels and offers the prepare pull request. With `--no-prepare` it opens no pull request. It uses your `gh` login if available, otherwise the builder App. |
-| `limen apps create --owner <login> [--organization <name>] [--port <n>]` | Creates the two GitHub Apps. |
-| `limen update [--pin owner/name@SHA [--public] [--drain]] [--yes]` | Fetch and preview. `--public` fetches anonymously from GitHub HTTPS. Installed Mac releases require a pin to apply. `--yes` hands off compatible work; add `--drain` for an idle switch. Other layouts keep the in-place drain. |
-| `limen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA [--yes]` | Checks the last local update without fetching. Only `--yes` restores the verified previous commit. |
-| `limen version`, `limen help` | Prints the version or the help. |
+| `bimen watch [--config <file>] [--machine <name>] [--places <a,b>]` | Runs the loop of this machine. |
+| `bimen doctor [--repo <owner/name>] [--engine] [--json]` | Checks this machine and its repositories. `--engine` asks the model one short question. |
+| `bimen doctor --setup` | [Preview the next setup step](setup/preview.md) offline. No changes or readiness check. |
+| `bimen doctor --inbox [--json]` | Lists pending owner decisions across this machine's configured repositories. Reads GitHub but never answers. |
+| `bimen doctor --capacity [--json]` | Reads local slot use only. No ordinary checks, GitHub requests or changes to the machine. |
+| `bimen doctor --readiness <absolute fixture path> [--json]` | Explains prerequisites for one synthetic job. No live probes or project checks. |
+| `bimen repo add <owner/name> [--review <rule>] [--merge <rule>] [--no-prepare] [--anyway] [--yes]` | Adds a repository, creates its labels and offers the prepare pull request. With `--no-prepare` it opens no pull request. It uses your `gh` login if available, otherwise the builder App. |
+| `bimen apps create --owner <login> [--organization <name>] [--port <n>]` | Creates the two GitHub Apps. |
+| `bimen update [--pin owner/name@SHA [--public] [--drain]] [--yes]` | Fetch and preview. `--public` fetches anonymously from GitHub HTTPS. Installed Mac releases require a pin to apply. `--yes` hands off compatible work; add `--drain` for an idle switch. Other layouts keep the in-place drain. |
+| `bimen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA [--yes]` | Checks the last local update without fetching. Only `--yes` restores the verified previous commit. |
+| `bimen version`, `bimen help` | Prints the version or the help. |
 
 On GitHub:
 
@@ -154,11 +154,11 @@ On GitHub:
 
 ### Check proposed issue labels
 
-Use `limen doctor --admission run:mac role:builder --json` before assigning work. Pass the proposed labels separately (up to 100); omit `--json` for a short line. `served` (exit 0) means only that the labels match a place in the local configuration on disk. A stopped, held, unsupported, conflicting, missing or unserved request, or an unreadable configuration, exits 1. Bad command usage exits 2. A proposed `role:researcher` is unsupported. Do not remove it to get a builder: that changes the intended access. No issue is read or changed. This does not inspect the running watch, capacity, permissions or any other machine.
+Use `bimen doctor --admission run:mac role:builder --json` before assigning work. Pass the proposed labels separately (up to 100); omit `--json` for a short line. `served` (exit 0) means only that the labels match a place in the local configuration on disk. A stopped, held, unsupported, conflicting, missing or unserved request, or an unreadable configuration, exits 1. Bad command usage exits 2. A proposed `role:researcher` is unsupported. Do not remove it to get a builder: that changes the intended access. No issue is read or changed. This does not inspect the running watch, capacity, permissions or any other machine.
 
 ### See what needs a decision
 
-Run `limen doctor --inbox` to see the oldest outstanding questions first, or add `--json` for a private report. This is an explicit GitHub read using your existing `gh` login on GitHub.com. The command uses the configured builder App's identity to recognize questions. It does not open its signing key, use its access in place of yours, run an engine, post an answer or change a label. **Reading is not replying.** A comment on a held issue from an authorized account can release the hold and spend another attempt.
+Run `bimen doctor --inbox` to see the oldest outstanding questions first, or add `--json` for a private report. This is an explicit GitHub read using your existing `gh` login on GitHub.com. The command uses the configured builder App's identity to recognize questions. It does not open its signing key, use its access in place of yours, run an engine, post an answer or change a label. **Reading is not replying.** A comment on a held issue from an authorized account can release the hold and spend another attempt.
 
 Follow the link to read the original question. The report shows a decision category, wait time, recorded attempt counts and the question's own commit when available. Reviewer attempts are not a count of rejections. An unconfirmed entry links only to the issue. No issue or comment prose is copied into the report.
 
@@ -168,7 +168,7 @@ Two inventories must agree within two minutes. This is not an atomic snapshot. E
 
 ### Inspect local capacity
 
-`limen doctor --capacity` and `limen doctor --capacity --json` report the same observation. `observedAt` is the UTC start of the read, not the last poll. Use the watch's environment: a different shell or a watch started with `--config` can select another configuration or runs folder.
+`bimen doctor --capacity` and `bimen doctor --capacity --json` report the same observation. `observedAt` is the UTC start of the read, not the last poll. Use the watch's environment: a different shell or a watch started with `--config` can select another configuration or runs folder.
 
 - `configuredCeiling` is `limits.mostRunsAtOneTime` on disk, including the default for a valid configuration. A running watch need not have applied it.
 - `watchLock` is `absent`, `stale`, `live-pid` or `unknown`. A live PID does not identify a process or prove successful polling. `drain` is the local marker (`present`, `absent` or `unknown`), not an acknowledgement from the watch.
@@ -181,7 +181,7 @@ Exit 0 means the read was complete, not that a run can start. Exit 1 means evide
 
 Start with the command both a builder and a reviewer need to run in a fresh checkout. Name the tools and versions it needs and every input that changes preparation, including manifests, lockfiles, patches and build settings. Check them in the job's sandbox, not just in a login shell.
 
-No extra project file is required. The private setup experiment uses ordinary dependency inputs, such as a package manifest and lockfile. It is not part of `limen watch`. The optional diagnostic below does not control startup or grant access.
+No extra project file is required. The private setup experiment uses ordinary dependency inputs, such as a package manifest and lockfile. It is not part of `bimen watch`. The optional diagnostic below does not control startup or grant access.
 
 From the checkout, try `node bin/limen.ts doctor --readiness "$PWD/test/readiness.json"`. In a copy of the [synthetic fixture](../test/readiness.json), change `activated-offline` to `lookup-only`. The package manager might be on the path but the required release is now unverified. The report names who should check it and what remains unknown until a private checkout exists.
 
@@ -240,7 +240,7 @@ This offline diagnostic reads only local records. Keep its JSON private. Excerpt
 
 ### Disk reserve for new work
 
-`limen watch` samples available blocks on the runs filesystem at each tick and before each start. On APFS, other volumes in the same container can consume those blocks. At or below the larger of 5% of the filesystem or the configured GiB floor, the watch pauses new claims. Existing jobs, recovery and publication continue. A transition into the percentage point above the reserve logs a warning. A paused or newly started watch requires that full extra point before accepting work. A missing reading, changed device or invalid setting blocks new starts. This guard never deletes files or clears a manual drain to recover space. It cannot reserve future writes by running jobs.
+`bimen watch` samples available blocks on the runs filesystem at each tick and before each start. On APFS, other volumes in the same container can consume those blocks. At or below the larger of 5% of the filesystem or the configured GiB floor, the watch pauses new claims. Existing jobs, recovery and publication continue. A transition into the percentage point above the reserve logs a warning. A paused or newly started watch requires that full extra point before accepting work. A missing reading, changed device or invalid setting blocks new starts. This guard never deletes files or clears a manual drain to recover space. It cannot reserve future writes by running jobs.
 
 Set `LIMEN_RESERVE_GIB` (default `0`) and `LIMEN_RESERVE_PERCENT` (default `5`, maximum `98`) in the watch environment before startup. Use nonnegative whole numbers of at most nine digits, no leading zeros, at least one positive. For example, `LIMEN_RESERVE_GIB=100 LIMEN_RESERVE_PERCENT=5` keeps the greater of 100 GiB or 5%. An unreachable floor keeps the machine paused. Slot headroom alone is not permission to start.
 
@@ -256,13 +256,25 @@ Add `--inventory-only` to skip tree sizing and prioritize coverage. `coverage` c
 
 The JSON separates estimated `work` bytes from `record` bytes. `partial` means the estimate is incomplete, `null` means unknown. Totals count regular file lengths, not space you could reclaim: hard links, sparse files and copy-on-write can share or avoid storage. Each row identifies the issue, role and attempt. `id` is the first 12 hex digits of SHA-256 of the run folder name.
 
-**Zero candidates is expected.** `publication: "confirmed"` means the host recorded a successful builder publication for this attempt and commit. For new and recovered creations, the host requires a matching PR and full commit. A failed evidence read, older run, ambiguous publication or replay that skips the commit-specific comment can leave `"unproven"` even when the PR exists. Neither value says whether GitHub still holds the work or the checkout has local changes. `overAgeMs` and `markerAtLeast48h` date the local `over` marker, not publication. The [48-hour minimum for expiry](#what-can-actually-expire) starts at confirmed completion, not at the marker.
+**This diagnostic never returns cleanup candidates.** `publication: "confirmed"` means the host recorded a successful builder publication for this attempt and commit. A failed evidence read, older run, ambiguous publication or replay that skips the commit-specific comment can leave `"unproven"` even when the PR exists. Neither value says whether GitHub still holds the work or the checkout has local changes. `overAgeMs` and `markerAtLeast48h` describe the local `over` marker; they do not control cleanup.
 
 ### What can actually expire?
 
-**Do not depend on age-only cleanup.** Older versions removed whole folders after 14 days. This version keeps records. Its normal CLI does not have a qualified retention authority, so it leaves work in place too. The [disk reserve](#disk-reserve-for-new-work) operates independently. A previous watch or rollback can still have the older behavior. Monitor free space and reconcile retained work before changing versions.
+Cleanup can remove `work/` from a closed, successfully published run. It preserves `record/`, including sessions. The watch checks for recoverable Git history, local changes or unknown data, live processes, issue holds and pending publication. `cleanup: { "work": true }` opts new runs into automatic cleanup after publication; it is off by default and changes take effect after watch restart. The [disk reserve](#disk-reserve-for-new-work) operates independently.
 
-The host requires exclusive custody and fresh evidence for each target. Only a verified successful builder can qualify. Work must be at least 48 hours past receipt completion. A separately proven reproducible cache has its own scope, not a shorter expiry for the checkout. The host checks a clean checkout, matching remote commit, no other unique data, no process, hold, lock, recovery or pending export. Never treat a preview row as a deletion permit. A blocked or interrupted retirement needs inspection, not a forced retry. Available-byte changes can include concurrent activity on the same storage.
+```sh
+bimen cleanup status --json
+bimen cleanup preview --json
+bimen cleanup apply --json --candidate '<id>:<proof>'
+```
+
+Status does not contact GitHub or Docker or walk `work/`. Preview does not delete data. Add `--legacy` to preview and apply to include older publication receipts. Apply rechecks only named candidates; proofs expire after 15 minutes and are tied to the preview's root, configuration and watch generation. Do not retry an unknown result without checking status. An interrupted cleanup preserves the quarantined remainder for inspection. Workspace estimates do not measure free space reclaimed.
+
+Set `cleanup.docker` with `context`, a canonical Unix `socketPath`, and `daemonId` only after confirming they identify the intended local daemon. This allows preview and explicit `--e2e-candidate '<project>:<proof>'` alongside workspace candidates. Unregistered projects and external or anonymous volumes are not eligible. `reapE2E: true` also opts compatible Bede runners into managed registration and watch into automatic E2E cleanup. Enable it only after deploying the compatible runner and confirming no older image/cache cleaner is active on that daemon. Managed runners need the host PID namespace and existing sandbox access to the pinned socket and Docker client configuration; the setting does not grant those permissions.
+
+For read-only default builder accounting in `bimen cleanup preview --json`, set `cleanup.docker.maintenanceScript` to the canonical absolute path of a compatible, versioned Bede `e2e-image-maintenance.sh` installation with its helper files alongside it. Keep the installation outside the runs folder and any sandbox-writable path; the script, helpers and enclosing folders must not be group- or world-writable. With `sandbox: "none"`, the installation must be root-owned and Limen must run as an unprivileged user. Leave `defaultCacheMaxBytes` unset to measure without activating default cache maintenance.
+
+Setting both fields lets watch check the pinned default builder at most once an hour, after operator, workspace and E2E cleanup. `defaultCacheMaxBytes` is a positive safe integer in bytes; pruning is allowed only above it, without deleting cache in use. This can affect unused cache from other projects on the same builder. Enable it only after explicitly approving that scope and confirming no older cleaner runs on the daemon. `bimen cleanup apply` does not select or prune cache. The `docker.cache` status rows show saved results for the configured daemon and context, including the dedicated Bede builder when Bede has recorded one in the shared E2E state. These sizes count logical cache bytes, not reclaimed disk space.
 
 ## Configuration of a machine
 
@@ -282,7 +294,7 @@ The host requires exclusive custody and fresh evidence for each target. Only a v
 
 | Field | Meaning | Default |
 |---|---|---|
-| `repositories` | The repositories whose issues this machine runs. `limen repo add` adds one. To remove one, delete it here. | none |
+| `repositories` | The repositories whose issues this machine runs. `bimen repo add` adds one. To remove one, delete it here. | none |
 | `machine` | The name of this machine. The lock and the origin line of each run name it. | the short host name |
 | `places` | The places that this machine serves. An issue with `run:<place>` runs on a machine with that place. | the machine name, and `mac` or `linux` |
 | `engine` | The provider, model and thinking of a run. Also, when the Claude bridge is not where Limen looks for it: `bridge`, the absolute path of the folder of its package, and `bridgeProviders`, the list of the providers that need it. | `pi-claude`, `claude-opus-5-5`, `high`; the package `pi-claude-bridge` in `~/.pi/agent/npm/node_modules`, for the provider `pi-claude` |
@@ -290,8 +302,8 @@ The host requires exclusive custody and fresh evidence for each target. Only a v
 | `pushOnEvents` | Repositories whose run branch is pushed when it moves, not at each renew. | none |
 | `traceProjects` | [Group repositories for attempt reporting](#optional-traces-for-langfuse). | lowercase `owner/repo` |
 | `sandbox` | `sandbox-exec` on macOS, `bwrap` on Linux, or `none`. | the sandbox of the platform |
-| `readOnlyFolders` | Folders in your home folder that a command of a run may read. When Node is installed in your home folder (nvm, fnm, asdf, mise, volta), list the folder of that install: `limen doctor` names it when `node` does not run in the sandbox. | none |
-| `writableFolders` | Folders outside a run that a command of a run may read and write. A run makes a folder that does not exist. Write the real path of a folder, with no symbolic link on it (on macOS `/private/var/...`, not `/var/...`), and no folder that is inside a folder of Limen or holds one (so not `~/.config`, `~/.local` or a folder above the runs folder): a run does not start with another path, and `limen doctor` fails and shows the real path to write. No entry of `readOnlyFolders` or `localSockets` lies in such a folder: a run reads the whole folder already, and a command reaches no Unix socket in it. Each run of the machine changes what such a folder holds, so keep no secret in it. | none |
+| `readOnlyFolders` | Folders in your home folder that a command of a run may read. When Node is installed in your home folder (nvm, fnm, asdf, mise, volta), list the folder of that install: `bimen doctor` names it when `node` does not run in the sandbox. | none |
+| `writableFolders` | Folders outside a run that a command of a run may read and write. A run makes a folder that does not exist. Write the real path of a folder, with no symbolic link on it (on macOS `/private/var/...`, not `/var/...`), and no folder that is inside a folder of Limen or holds one (so not `~/.config`, `~/.local` or a folder above the runs folder): a run does not start with another path, and `bimen doctor` fails and shows the real path to write. No entry of `readOnlyFolders` or `localSockets` lies in such a folder: a run reads the whole folder already, and a command reaches no Unix socket in it. Each run of the machine changes what such a folder holds, so keep no secret in it. | none |
 | `machServices`, `localSockets` | On macOS, Mach services and Unix sockets that a command of a run may reach. Each one opens the sandbox. | none |
 | `commandVariables` | Environment variables for each command. The first message names variables without copying their values. Commands still receive the values. Put no secret here. | none |
 | `runsFolder` | The folder of the runs. A folder outside the home folder works better with the sandbox. Its folder `.shared` is the default location for the npm cache and Playwright browsers. Startup reports which defaults apply after overrides, not whether the cache is warm. Delete it when it is too large and no run lives. | `~/.local/share/limen/runs` |
@@ -361,7 +373,7 @@ List each full name at most once, ignoring case. Use non-secret slugs of at most
 
 Group by root metadata `project`: the slug at traced start, or the lowercase full repository name for an unmapped repository. `repository` keeps its original spelling. A later publication uses the saved value. Older readers ignore the extra start fact and can drop it on rewrite. For attempts without it, group by lowercase `repository` when known, never by today's mapping.
 
-Export is off by default. To enable it for one `limen watch`, give **only the watch process** these three environment variables at startup. Use the [Langfuse OpenTelemetry endpoint](https://langfuse.com/integrations/native/opentelemetry) for your project and inject the secret from the host's secret manager. These values are examples, not credentials:
+Export is off by default. To enable it for one `bimen watch`, give **only the watch process** these three environment variables at startup. Use the [Langfuse OpenTelemetry endpoint](https://langfuse.com/integrations/native/opentelemetry) for your project and inject the secret from the host's secret manager. These values are examples, not credentials:
 
 ```text
 LIMEN_LANGFUSE_TRACES_ENDPOINT=https://traces.example.org/api/public/otel/v1/traces
@@ -449,7 +461,7 @@ Use compact UTF-8 JSON objects, one per line as produced by `JSON.stringify`, LF
 | `context` | Files that each run gets in its fixed prompt, beside the `AGENTS.md` at the root. At most 128 KB together with that `AGENTS.md`. |
 | `knowledge` | Optional [pinned libraries](knowledge.md) for both roles. Each also needs an exact grant on the machine. Knowledge is evidence, not a second fixed prompt. |
 
-With no file, the defaults are `review: label`, `merge: approved` and `method: squash`. `limen repo add` offers `review: always` and `merge: owner` for a new file. A file that is wrong makes the rule `merge: owner`. The watch reads the file at most once each 4 minutes, and only while a pull request of the repository waits. When it reads other values, it prints one line with the new rule.
+With no file, the defaults are `review: label`, `merge: approved` and `method: squash`. `bimen repo add` offers `review: always` and `merge: owner` for a new file. A file that is wrong makes the rule `merge: owner`. The watch reads the file at most once each 4 minutes, and only while a pull request of the repository waits. When it reads other values, it prints one line with the new rule.
 
 An approval counts when it is on the head commit, and it comes from the reviewer App or from a person with write access who did not write the pull request.
 
@@ -484,7 +496,7 @@ Set `models` next to `engine` in the machine configuration. For example:
 }
 ```
 
-For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `engine`. Restart the watch after editing the config. With aliases configured, the watch creates missing model and effort labels. Label changes apply to the next builder attempt, not a running process. Use at most one label of each kind. Conflicts, unsupported efforts and aliases unknown to this machine prevent a builder claim. Another machine serving the same place can take an alias it knows. Check locally with `limen doctor --admission run:mac model:astra effort:high`.
+For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `engine`. Restart the watch after editing the config. With aliases configured, the watch creates missing model and effort labels. Label changes apply to the next builder attempt, not a running process. Use at most one label of each kind. Conflicts, unsupported efforts and aliases unknown to this machine prevent a builder claim. Another machine serving the same place can take an alias it knows. Check locally with `bimen doctor --admission run:mac model:astra effort:high`.
 
 ### Issue labels
 
@@ -498,7 +510,7 @@ For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `e
 
 Both shortcuts require a successful check run or commit status on the current head, with no pending or failed checks. Limen checks again just before merging. If no checks ran or all were skipped or neutral, `ready-fast` follows the normal review rule and `fast` asks the owner once.
 
-`limen repo add` creates these five kinds of label in a repository, and so does `limen watch` when it starts to serve the repository. Code also reads the label `role:<role>` on an issue. No command creates it, and an issue needs none: a run on an issue is a builder.
+`bimen repo add` creates these five kinds of label in a repository, and so does `bimen watch` when it starts to serve the repository. Code also reads the label `role:<role>` on an issue. No command creates it, and an issue needs none: a run on an issue is a builder.
 
 Limen sets `needs-owner` when:
 
@@ -524,7 +536,7 @@ The comment next to the label gives the reason. It mentions the person who asked
 
 - **You changed `config.json`, and the watch ignores it.** [Check what the watch accepted](#check-what-a-watch-accepted). One edit can add a repository while leaving a new limit waiting for a restart.
 - **A push is refused for a missing permission.** The watch keeps each App token until it has less than 15 minutes left. A token lives one hour, so one token can serve for about 45 minutes. A permission that you add to an App on GitHub is not in a token that the watch already holds. Restart the watch to get a new token. Also note that the Apps have no `workflows` permission by design, so a push that changes a file in `.github/workflows/` is refused.
-- **The watch says that this machine starts no run.** Two local runs in a row failed before their first tool call. This machine pauses new starts for 5 minutes, then 15, then 30 if failures continue. It resumes automatically. Restarting the watch clears the pause, not the request count. Check the `run-died` comment for the engine error. `limen doctor --engine` asks the model one question to test the provider and login. If the request reached its limit, answer on the issue once the problem is fixed.
+- **The watch says that this machine starts no run.** Two local runs in a row failed before their first tool call. This machine pauses new starts for 5 minutes, then 15, then 30 if failures continue. It resumes automatically. Restarting the watch clears the pause, not the request count. Check the `run-died` comment for the engine error. `bimen doctor --engine` asks the model one question to test the provider and login. If the request reached its limit, answer on the issue once the problem is fixed.
 - **An issue waits with `needs-owner`.** Read the comment next to the label. Answer on the issue only if you want a new run.
 - **The push succeeded but publication stopped.** Limen checks GitHub after a failed create and can retry the create once, without another build. Leave `needs-owner` set. Check the pull request against the writer, repository, branch, commit and base in the comment. Check closed pull requests too. If one closed during publication, decide whether to reopen it. Only if none exists, open one by hand from the verified commit. Never overwrite a moved branch. Complete the required checks and review, merge and close the issue by hand. If the watch reports a lost lock, check the current run first: only its holder may finish publication.
 - **The watch ends at once.** Exit code 3 means that no builder App is stored. Exit code 4 means that the configuration is wrong. Exit code 5 means that the lock of the runs folder failed. It can also end with code 0 when another watch runs on the same runs folder.

@@ -92,10 +92,10 @@ test(
 			"the cost of a poll is said once for each repository, and again only when it changes",
 		);
 		assert.equal(others.length, 8 + ofTheLocalCopies.length, others.join("\n"));
-		assert.match(others[0] ?? "", /^limen watch on studio: octo\/alpha, rook\/beta; places mac; at most 1 runs/);
+		assert.match(others[0] ?? "", /^bimen watch on studio: octo\/alpha, rook\/beta; places mac; at most 1 runs/);
 		assert.equal(
 			others.at(-1),
-			"limen watch stopped after its tick. 0 live run(s) go on. The next watch serves only configured repositories.",
+			"bimen watch stopped after its tick. 0 live run(s) go on. The next watch serves only configured repositories.",
 		);
 	},
 );
@@ -272,7 +272,7 @@ test(
 			]);
 			assert.equal(
 				world.lines.at(-1),
-				"limen watch stopped after its tick. 1 live run(s) go on. The next watch serves only configured repositories.",
+				"bimen watch stopped after its tick. 1 live run(s) go on. The next watch serves only configured repositories.",
 			);
 			assert.ok(processAlive(beta3.pid), "the engine of a live run lives on after the watch ends");
 			assert.deepEqual(marksOf(beta, 3), [], "a live run has no mark on its issue");

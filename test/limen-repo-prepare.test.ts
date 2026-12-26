@@ -100,13 +100,13 @@ test("with no --yes, in a terminal or not, the plan is shown, nothing is written
 		const shown = world.script.shown();
 		assert.ok(shown.includes("The plan\n"), shown);
 		assert.ok(shown.includes(INITIALIZE));
-		assert.match(shown, /\nlimen: Nothing changed: give --yes to write this\.\n$/);
+		assert.match(shown, /\nbimen: Nothing changed: give --yes to write this\.\n$/);
 		assert.equal(readFileSync(world.configFile, "utf8"), before);
 		assert.deepEqual(writesToGitHub(world), []);
 	}
 });
 
-test("a second limen repo add changes nothing: the pull request waits, the configuration and the labels stay", async () => {
+test("a second bimen repo add changes nothing: the pull request waits, the configuration and the labels stay", async () => {
 	const world = prepareWorld(github);
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], world.parts), 0);
 	const config = readFileSync(world.configFile, "utf8");
@@ -118,7 +118,7 @@ test("a second limen repo add changes nothing: the pull request waits, the confi
 		script
 			.shown()
 			.endsWith(
-				"Nothing to write.\n\nTo start a run, put the label run:studio on an issue of octo/beta. This machine\nalso takes run:mac.\n\nNext:\n  limen watch  Start the loop of this machine. A watch that runs reads the new\n               configuration at its next tick.\n",
+				"Nothing to write.\n\nTo start a run, put the label run:studio on an issue of octo/beta. This machine\nalso takes run:mac.\n\nNext:\n  bimen watch  Start the loop of this machine. A watch that runs reads the new\n               configuration at its next tick.\n",
 			),
 		script.shown(),
 	);
@@ -225,7 +225,7 @@ test("the prepare PR shows how to seed product decisions without rewriting an ex
 	assert.deepEqual(pull.files, { ".github/limen.md": instructionsText() });
 	assert.doesNotMatch(pull.body, /\{\{/);
 	assert.match(pull.body, /^## Give the next run a product decision$/m);
-	assert.ok(pull.body.includes("`limen doctor --repo <owner/name>`"));
+	assert.ok(pull.body.includes("`bimen doctor --repo <owner/name>`"));
 	assert.ok(pull.body.includes("`docs/initialize.md`"));
 	assert.ok(!pull.body.includes(INITIALIZE));
 	assert.ok(pull.body.includes("git ls-tree -r --name-only <base>"));
@@ -246,6 +246,6 @@ test("--review and --merge choose the rule, and a value that is not a rule ends 
 	);
 	const wrong = prepareWorld(github, { files: {} });
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--merge", "later", "--yes"], wrong.parts), 2);
-	assert.match(wrong.script.shown(), /limen: --merge: "later" is not one of owner, approved, ready\n$/);
+	assert.match(wrong.script.shown(), /bimen: --merge: "later" is not one of owner, approved, ready\n$/);
 	assert.deepEqual(writesToGitHub(wrong), []);
 });

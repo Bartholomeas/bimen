@@ -1,12 +1,12 @@
-![Limen](docs/limen-cover.jpg)
+![Bimen](docs/limen-cover.jpg)
 
-# Limen
+# Bimen
 
 **Turn a GitHub issue into a pull request on your own machines. Choose when it needs an independent review.**
 
-I like writing code with an agent. I don't always want to stay in the conversation until the work is done. So I built Limen. I can write an issue on my laptop, let a Mac at home pick it up, and read the review on my phone.
+I like writing code with an agent. I don't always want to stay in the conversation until the work is done. Bimen is a fork of [Limen](https://github.com/overment/limen). I can write an issue on my laptop, let a Mac at home pick it up, and read the review on my phone.
 
-> **Limen is my personal setup.** I didn't design it to work out of the box on other machines. I'm sharing it for inspiration. Read the code, adapt it to your workflow or borrow the pieces you find useful. I use Grok Bot to send tasks from my phone or laptop. You can give [this prompt](docs/chat.md) to your own chat or voice assistant.
+> **Bimen inherits Limen’s personal workflow.** I didn't design it to work out of the box on other machines. I'm sharing it for inspiration. Read the code, adapt it to your workflow or borrow the pieces you find useful. I use Grok Bot to send tasks from my phone or laptop. You can give [this prompt](docs/chat.md) to your own chat or voice assistant.
 
 [Run your first task](docs/getting-started.md) · [How I work with Limen](docs/working-with-limen.md) · [Under the hood](docs/how-it-works.md)
 
@@ -21,7 +21,7 @@ I use [Home Lab](https://github.com/overment/homelab), Limen's companion project
 3. **On that machine**, [Pi](https://pi.dev/) works in a sandbox. The builder edits files, runs checks and commits locally. The host holds the GitHub credentials, pushes the branch and opens the PR.
 4. **When review is due**, a fresh session checks the exact PR commit. On a second pass it starts with the blockers and what changed. Even `review: always` allows [shortcuts](docs/reference.md#labels-and-stops). For my first task I choose [manual merge](docs/reference.md#rule-of-a-repository), add `review` and leave `fast` off.
 
-My two laptops and two desktop Macs don't share a checkout. The issue, branch and PR are enough to follow the work from another device. I check open PRs and use [`limen doctor --inbox`](docs/reference.md#see-what-needs-a-decision) to find `needs-owner` questions. Reading the inbox changes nothing on GitHub. Posting a comment on a held issue can start another run.
+My two laptops and two desktop Macs don't share a checkout. The issue, branch and PR are enough to follow the work from another device. I check open PRs and use [`bimen doctor --inbox`](docs/reference.md#see-what-needs-a-decision) to find `needs-owner` questions. Reading the inbox changes nothing on GitHub. Posting a comment on a held issue can start another run.
 
 ## What does a fresh agent know?
 
@@ -44,9 +44,9 @@ Only connect **private repositories where you trust everyone who can supply work
 Your coding agent can run the commands and edit the configuration. Here's where you step in:
 
 1. **Check the tools and install Limen.** You sign in to GitHub CLI and to your model provider in Pi. Your agent can check the tools, clone Limen and run the installer.
-2. **Create and install [both GitHub Apps](docs/github-apps.md).** Open the links from `limen apps create` in your browser. Create the builder and reviewer Apps, then install both on just the private test repository.
-3. **Connect the repository.** Your agent runs `limen repo add`. You review and merge the setup PR. In `~/.config/limen/config.json`, your agent sets the model and points `runsFolder` outside `$HOME`, then verifies the setup with `limen doctor --repo <repo> --engine --json`.
-4. **Try one issue.** With `limen watch` running in the foreground, open a test issue and add `review`, then your run label (`run:desk` in the guide). Check the PR and its review. Stop the idle watch before enabling the optional login service below.
+2. **Create and install [both GitHub Apps](docs/github-apps.md).** Open the links from `bimen apps create` in your browser. Create the builder and reviewer Apps, then install both on just the private test repository.
+3. **Connect the repository.** Your agent runs `bimen repo add`. You review and merge the setup PR. In `~/.config/limen/config.json`, your agent sets the model and points `runsFolder` outside `$HOME`, then verifies the setup with `bimen doctor --repo <repo> --engine --json`.
+4. **Try one issue.** With `bimen watch` running in the foreground, open a test issue and add `review`, then your run label (`run:desk` in the guide). Check the PR and its review. Stop the idle watch before enabling the optional login service below.
 
 **[Initialize project knowledge →](docs/initialize.md)** Before the first real task, paste this prompt into a conversation with your agent in the target project. It asks about your users, trade-offs, tech stack, tools and coding style, then proposes a small change for you to review. You can use it again on an existing project.
 
@@ -55,7 +55,7 @@ Your coding agent can run the commands and edit the configuration. Here's where 
 <details>
 <summary>Step 5 · Optional login service for macOS or Linux</summary>
 
-**5. Start the watch at login (optional).** First verify a foreground run, wait for publication and stop the idle watch. The service starts `~/.local/bin/limen watch` and writes to `~/.local/share/limen/watch.log`.
+**5. Start the watch at login (optional).** First verify a foreground run, wait for publication and stop the idle watch. The service starts `~/.local/bin/bimen watch` and writes to `~/.local/share/limen/watch.log`.
 
 ```sh
 cd ~/.local/share/limen/app
@@ -93,6 +93,10 @@ sudo loginctl enable-linger $(id -un)
 The launcher holds the absolute Node path. If that path changes, [replace the launcher with the service stopped](MIGRATION.md#change-the-node-path). The installer never overwrites a launcher.
 
 </details>
+
+## Terminal dashboard
+
+Run `bimen tui install`, then `bimen tui`. Use `bimen tui update` to rebuild from the latest `main` of [Maestro Primo](https://github.com/Bartholomeas/maestro-primo/tree/main/cmd/limen-tui). Both commands work from any folder and need Git, Go 1.25.8 or later (or automatic toolchain downloads), and `gh` signed in with access to the private repository. A failed build leaves the installed dashboard in place. Quit with `q` and reopen `bimen tui` to use the new version. Watch keeps running.
 
 ## Update
 

@@ -141,13 +141,18 @@ function postedHandoff(stdout: string, repository: string, opened: number | unde
 	const line = stdout.trim().split("\n").at(-1)?.trim() ?? "";
 	const [, repo, pull, comment] = HANDOFF_URL.exec(line) ?? [];
 	const number = Number(pull);
-	if (repo?.toLowerCase() !== repository.toLowerCase() || !Number.isSafeInteger(number)) {
+	const commentId = Number(comment);
+	if (
+		repo?.toLowerCase() !== repository.toLowerCase() ||
+		!Number.isSafeInteger(number) ||
+		!Number.isSafeInteger(commentId)
+	) {
 		return undefined;
 	}
 	if (opened !== undefined && opened !== number) {
 		return undefined;
 	}
-	return { number, commentId: Number(comment) };
+	return { number, commentId };
 }
 
 export function actionOf(step: PublicationStep, opened: number | undefined, commentId?: number): Action {
@@ -167,10 +172,12 @@ export function runPublication(
 	opened?: number,
 	beforeWrite?: (step: DocumentStep) => void,
 	recoveredCommentId?: number,
+	onIssueComment?: (issue: number, id: number) => void,
 ): string | undefined {
 	let pointer = { number: opened, commentId: recoveredCommentId };
 	for (const step of steps) {
-		const command = ghCommandFor(actionOf(step, pointer.number, pointer.commentId), repository);
+		const action = actionOf(step, pointer.number, pointer.commentId);
+		const command = ghCommandFor(action, repository);
 		beforeWrite?.(step);
 		const answer = runGhCommand(gh, command);
 		if (answer.status !== 0) {
@@ -178,6 +185,11 @@ export function runPublication(
 		}
 		if (step.kind === "comment-on-pull-request") {
 			pointer = postedHandoff(answer.stdout, repository, opened) ?? pointer;
+		} else if (action.kind === "comment" && action.actor === "builder" && onIssueComment) {
+			const posted = postedHandoff(answer.stdout, repository, action.issue);
+			if (posted !== undefined) {
+				onIssueComment(action.issue, posted.commentId);
+			}
 		}
 	}
 	return undefined;

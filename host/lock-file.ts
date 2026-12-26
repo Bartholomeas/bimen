@@ -1,10 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { linkSync, lutimesSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+	linkSync,
+	lstatSync,
+	lutimesSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { bootTimeMs, holderOf, sameBoot, WATCH_LOCK_FILE, watchGeneration } from "../extension/watch-lock.ts";
 import { COMMAND_NAME } from "./command-name.ts";
 import { codeOf, messageOf } from "./error-facts.ts";
-import { processAlive } from "./process.ts";
+import { pinnedPrivateEntry } from "./private-inventory.ts";
+import { processAlive, processPresence, processStartedAt } from "./process.ts";
 
 type LockFile = { readonly release: () => void };
 
@@ -16,7 +27,21 @@ function liveHolderOf(file: string): number | undefined {
 	return pid !== undefined && processAlive(pid) ? pid : undefined;
 }
 
-export const liveWatchOf = (runsRoot: string) => liveHolderOf(join(runsRoot, WATCH_LOCK_FILE));
+export function liveWatchOf(runsRoot: string) {
+	try {
+		const entry = watchEntry(join(runsRoot, WATCH_LOCK_FILE));
+		const match = /^([1-9]\d*)(?: ([1-9]\d*))?\n$/.exec(entry?.text ?? "");
+		const pid = Number(match?.[1]);
+		return Number.isSafeInteger(pid) &&
+			pid <= 2_147_483_647 &&
+			(!match?.[2] || sameBoot(Number(match[2]))) &&
+			processPresence(pid) === "live"
+			? pid
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 const lockOf = (file: string, held: () => boolean): LockFile => ({
 	release: () => {
@@ -26,13 +51,36 @@ const lockOf = (file: string, held: () => boolean): LockFile => ({
 	},
 });
 
-function createLock(file: string, pid: number, line: string): boolean {
-	const created = createWhole(file, line);
-	if (!created && liveHolderOf(file) === undefined) {
-		removeTheLockOfADeadHolder(file, pid);
-		return createWhole(file, line);
+const EXACT = { bigint: true } as const;
+
+function watchEntry(file: string) {
+	const info = lstatSync(file, { ...EXACT, throwIfNoEntry: false });
+	if (!info) {
+		return undefined;
 	}
-	return created;
+	if (!info.isFile() || info.nlink !== 1n || info.uid !== BigInt(process.getuid?.() ?? -1) || info.size > 64n) {
+		throw Error("unsafe-watch-lock");
+	}
+	let text = "";
+	pinnedPrivateEntry(file, info, (fd) => {
+		text = readFileSync(fd, "utf8");
+	});
+	return { info, text };
+}
+
+const sameInode = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint }) =>
+	a.dev === b.dev && a.ino === b.ino;
+
+function watchOwnerIsGone({ text }: NonNullable<ReturnType<typeof watchEntry>>) {
+	const match = /^([1-9]\d*)(?: ([1-9]\d*))?\n$/.exec(text);
+	const pid = Number(match?.[1]);
+	const boot = Number(match?.[2]);
+	return (
+		Number.isSafeInteger(pid) &&
+		pid <= 2_147_483_647 &&
+		(!match?.[2] || Number.isSafeInteger(boot)) &&
+		processPresence(pid) === "gone"
+	);
 }
 
 export type WatchLock = LockFile & {
@@ -41,24 +89,62 @@ export type WatchLock = LockFile & {
 	readonly held: () => boolean;
 };
 
-export function takeWatchLock(runsRoot: string, pid = process.pid): WatchLock | string {
-	mkdirSync(runsRoot, { recursive: true });
+export function takeWatchLock(runsRoot: string, pid = process.pid, makeRoot = true): WatchLock | string {
 	const file = join(runsRoot, WATCH_LOCK_FILE);
-	const boot = bootTimeMs();
-	const line = lockLineOf(pid, boot);
-	if (!createLock(file, pid, line)) {
-		const holder = liveWatchOf(runsRoot);
-		const which = holder === undefined ? "" : ` (process ${holder})`;
-		return `Another ${COMMAND_NAME} watch${which} runs on ${runsRoot}, so this one does not start.`;
-	}
-	const held = () => {
-		try {
-			return readFileSync(file, "utf8") === line && sameBoot(boot);
-		} catch {
-			return false;
+	const gate = `${file}.acquiring`;
+	const refusal = `Another ${COMMAND_NAME} watch or an unverifiable lock holds ${runsRoot}.`;
+	try {
+		if (makeRoot) {
+			mkdirSync(runsRoot, { recursive: true });
 		}
-	};
-	return { pid, bootTimeMs: boot, held, ...lockOf(file, held) };
+		const boot = bootTimeMs();
+		const line = lockLineOf(pid, boot);
+		const started = processStartedAt(pid);
+		if (started === undefined || !doneUnless("EEXIST", () => mkdirSync(gate, { mode: 0o700 }))) {
+			return refusal;
+		}
+		const gateInfo = lstatSync(gate, EXACT);
+		try {
+			const prior = watchEntry(file);
+			if (prior) {
+				const current = lstatSync(file, EXACT);
+				if (!watchOwnerIsGone(prior) || !sameInode(prior.info, current) || prior.info.ctimeNs !== current.ctimeNs) {
+					return refusal;
+				}
+				rmSync(file);
+			}
+			if (!createWhole(file, line)) {
+				return refusal;
+			}
+			const owned = watchEntry(file);
+			if (!owned || owned.text !== line) {
+				return refusal;
+			}
+			const held = () => {
+				try {
+					const current = watchEntry(file);
+					return (
+						current !== undefined &&
+						sameInode(owned.info, current.info) &&
+						owned.info.birthtimeNs === current.info.birthtimeNs &&
+						current.text === line &&
+						sameBoot(boot) &&
+						(pid === process.pid || processStartedAt(pid) === started)
+					);
+				} catch {
+					return false;
+				}
+			};
+			return { pid, bootTimeMs: boot, held, ...lockOf(file, held) };
+		} finally {
+			const current = lstatSync(gate, { ...EXACT, throwIfNoEntry: false });
+			if (current && sameInode(current, gateInfo)) {
+				rmdirSync(gate);
+			}
+		}
+	} catch {
+		return refusal;
+	}
 }
 
 const NS_IN_ONE_MS = 1_000_000;

@@ -110,7 +110,7 @@ test("each fact of the instruction file is the fact of the code: the rule file, 
 
 test("version 17 names limen without changing setup or handoff guidance", () => {
 	assert.equal(VERSION_OF_THE_INSTRUCTIONS, 17);
-	assert.ok(text.includes("`limen repo add <owner/name>`"));
+	assert.ok(text.includes("`bimen repo add <owner/name>`"));
 	const ofTheVersionBefore = versionOf(text.replace("Version 17 of this file.", "Version 16 of this file."));
 	assert.equal(ofTheVersionBefore, 16);
 	assert.ok(text.includes("## Start with one product choice"));

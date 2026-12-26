@@ -22,9 +22,9 @@ Doctor ran on Mac and Linux. Earlier services on Mac and Ubuntu used Node direct
 
 Use the [first task](../getting-started.md) with one worker, a disposable private repository, `review: always` and `merge: owner`.
 
-1. **Install and doctor.** Match `limen version` to the reviewed checkout. Under the worker account, run `limen doctor --repo octo/hello-limen --engine --json` (substitute your repository; the model call may cost money). Check both App installations, the rule, `sandbox`, `node-inside`, `runs-folder` and an explicit `engine` pass. Exit zero isn't enough.
+1. **Install and doctor.** Match `bimen version` to the reviewed checkout. Under the worker account, run `bimen doctor --repo octo/hello-limen --engine --json` (substitute your repository; the model call may cost money). Check both App installations, the rule, `sandbox`, `node-inside`, `runs-folder` and an explicit `engine` pass. Exit zero isn't enough.
 2. **Isolation.** Run `npm ci && npm run check` in a separate checkout of that revision on the host. Confirm the [sandbox tests](../../test/sandbox-rules.test.ts) passed rather than [skipped](../../test/sandbox-runs.ts): commands can commit but cannot read the decoy home or write the record. [Install](../../test/install.test.ts), [doctor](../../test/limen-doctor.test.ts) and [review](../../test/watch-review.test.ts) fixtures use temporary files or fakes.
-3. **Foreground.** With `limen watch`, verify the task command and output in the private run record. Check the origin for machine, sandbox and model. Find the builder App's handoff and PR. Match the branch tip, PR head, any checks and the separate reviewer App's verdict to one SHA. Confirm the PR waits for you.
+3. **Foreground.** With `bimen watch`, verify the task command and output in the private run record. Check the origin for machine, sandbox and model. Find the builder App's handoff and PR. Match the branch tip, PR head, any checks and the separate reviewer App's verdict to one SHA. Confirm the PR waits for you.
 4. **Unattended work.** Stop the idle foreground watch before testing the [login service](../../README.md#install-and-setup). Mac `limen.watch` needs a GUI login. Linux `limen-watch.service` needs a systemd user manager and lingering for boot without login. Verify paths and model access outside your shell. After logout, login, service restart and reboot, record when polling resumes. Prove each claimed mode with a fresh reviewed task.
 5. **Update and rollback.** Follow [Update](../reference.md#update) only on a trusted service installation, never the local exercise copy. Standard [Mac releases](../../machine/release.ts) switch `current` between pinned trees without draining compatible runs; rollback needs the last release pair and retained tree. Linux drains and fast-forwards in place; rollback needs the matching reflog. Both [Mac](../../test/immutable-release.test.ts) and [in-place](../../test/limen-update-apply.test.ts) tests simulate services. Before rollback, verify record compatibility and no unfinished work. Verify the running build and fresh publication after each switch.
 6. **Retire.** Drain without restarting the watch. Ctrl-C doesn't stop engines. Check for unfinished work, verify publication on GitHub and preserve uncertain work privately. Once clear, disable and remove the service before removing the installation. Review backups and [revoke dedicated access](../github-apps.md) separately.
@@ -36,7 +36,7 @@ Use one disposable distribution, revision and private repository. Record Windows
 ## Result to copy
 
 ```text
-Date | limen version + commit | OS/build, kernel, architecture, fresh or existing
+Date | bimen version + commit | OS/build, kernel, architecture, fresh or existing
 Sandbox/version + policy | Node, Pi, provider/model | foreground or service
 Pass/fail/not run: install, doctor, isolation, PR/review SHA, login/logout, restart, reboot, update, rollback, retirement
 Evidence (redacted links, real or simulated) | skips, gaps and next check

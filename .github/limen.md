@@ -56,4 +56,4 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 - `method`: `squash` (the default), `merge` or `rebase`: how code merges.
 - `context`: a list of paths of files of this repository, from its root (the default: no file). Each run gets the `AGENTS.md` at the root and each listed file, as code reads them from the default branch when the run starts. List the few files that set the standard of this repository and seldom change.
 
-Version 17 of this file. `limen repo add <owner/name>` offers a newer version when Limen changes.
+Version 17 of this file. `bimen repo add <owner/name>` offers a newer version when Limen changes.

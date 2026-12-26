@@ -1,4 +1,3 @@
-import { hash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { notesGotIn } from "../extension/notes.ts";
@@ -13,7 +12,6 @@ import { messageOf } from "./error-facts.ts";
 import { processAlive, processPresence, processStartedAt } from "./process.ts";
 import { MOST_LOCAL_BYTES, type PublicationSource, publicationSource } from "./publication-receipt.ts";
 import { mayClearDrain, type ReleaseHome } from "./release-path.ts";
-import { type RetentionAuthority, retire } from "./retirement.ts";
 import {
 	isOver,
 	type LocalRunFacts,
@@ -157,40 +155,7 @@ export function machineViewFor(
 	};
 }
 
-export const LOOK_FOR_OLD_RUNS_EACH_MS = 60 * 60 * 1000;
-
 type Print = (line: string) => void;
-
-export function removeOldRuns(runsRoot: string, now: number, print: Print, authority?: RetentionAuthority): void {
-	if (!authority || !lstatSync(runsRoot, { throwIfNoEntry: false })?.isDirectory()) {
-		return;
-	}
-	for (const name of readdirSync(runsRoot)) {
-		if (name.startsWith(".")) {
-			continue;
-		}
-		const id = hash("sha256", name).slice(0, 12);
-		const { result, change } = retire(runsRoot, name, now, { kind: "work" }, authority, "apply");
-		print(`Retention ${id}: ${result}; available byte change ${change ?? "unknown"}.`);
-	}
-}
-
-export function removerOfOldRuns(
-	runsRoot: string,
-	parts: { readonly now: () => number; readonly print: Print; readonly retention?: RetentionAuthority },
-) {
-	let lookedAt: number | undefined;
-	return () => {
-		const now = parts.now();
-		if (lookedAt !== undefined && now - lookedAt < LOOK_FOR_OLD_RUNS_EACH_MS) {
-			return;
-		}
-		lookedAt = now;
-		if (parts.retention && runsToDrain(runsRoot).length === 0) {
-			removeOldRuns(runsRoot, now, parts.print, parts.retention);
-		}
-	};
-}
 
 export const DRAIN_FILE = ".drain";
 

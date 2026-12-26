@@ -1,9 +1,9 @@
 [Unit]
-Description=limen watch, the loop of Limen
+Description=Bimen watch
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart="@HOME@/.local/bin/limen" "watch"
+ExecStart="@HOME@/.local/bin/bimen" "watch"
 WorkingDirectory=@HOME@/.local/share/limen/app
 Environment="PATH=@PATH@"
 StandardOutput=append:@HOME@/.local/share/limen/watch.log

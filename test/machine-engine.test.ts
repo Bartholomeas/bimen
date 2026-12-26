@@ -195,7 +195,7 @@ test("the engine check runs only with --engine, asks Pi once within 90 s, and na
 	const skipped = await machineFindings(machineWorld(github, { config: { repositories: ["octo/alpha"] } }));
 	assert.equal(
 		skipped.get("engine")?.detail,
-		"Not run: it asks the model one short question. Run: limen doctor --engine",
+		"Not run: it asks the model one short question. Run: bimen doctor --engine",
 	);
 	const engine = { provider: "openai", model: "gpt-x", thinking: "high" };
 	const named = machineWorld(github, { config: { repositories: ["octo/alpha"], engine } });
@@ -284,7 +284,7 @@ test("gh that is not installed, a key that is not in the key folder and a config
 	);
 	assert.equal(
 		shown("builder"),
-		"Its private key is not in the key folder ~/.config/limen/keys: No secret limen-builder-octo. | limen apps create --owner <login>, or copy ~/.config/limen/apps.json and the folder ~/.config/limen/keys from a machine that has the Apps",
+		"Its private key is not in the key folder ~/.config/limen/keys: No secret limen-builder-octo. | bimen apps create --owner <login>, or copy ~/.config/limen/apps.json and the folder ~/.config/limen/keys from a machine that has the Apps",
 	);
 	assert.match(
 		shown("config"),

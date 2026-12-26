@@ -1,5 +1,5 @@
 {
-	"name": "limen",
+	"name": "bimen",
 	"version": "1.0.0-alpha.0",
 	"private": true,
 	"license": "MIT",
@@ -10,7 +10,7 @@
 		"test": "PATH=\"$(git --exec-path):$PATH\" node --test --test-timeout=120000 test/*.test.ts",
 		"typecheck": "tsc --noEmit",
 		"format": "biome check --write .",
-		"limen": "node --disable-warning=ExperimentalWarning bin/limen.ts"
+		"bimen": "node --disable-warning=ExperimentalWarning bin/limen.ts"
 	},
 	"engines": {
 		"node": ">=24"

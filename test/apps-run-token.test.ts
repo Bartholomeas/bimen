@@ -52,7 +52,7 @@ test("an App that is not stored yet, or whose key is not in the store, gives a c
 		assert.ok(error instanceof Error);
 		assert.equal(
 			error.message,
-			`The builder App is not stored yet: ${empty.appsFile} does not name it. Create it with limen apps create.`,
+			`The builder App is not stored yet: ${empty.appsFile} does not name it. Create it with bimen apps create.`,
 		);
 		return true;
 	});

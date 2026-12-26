@@ -60,7 +60,7 @@ function install(copy: string, path: string, home = tempFolderOfATest("limen-hom
 		status: answer.status,
 		stdout: answer.stdout,
 		stderr: answer.stderr,
-		launcher: join(home, ".local", "bin", "limen"),
+		launcher: join(home, ".local", "bin", "bimen"),
 	};
 }
 
@@ -83,7 +83,7 @@ function checkLauncher(mask: number) {
 		`#!/bin/sh\nexec '${node}' --disable-warning=ExperimentalWarning '${quotedCopy}/bin/limen.ts' "$@"\n`,
 	);
 	assert.equal(statSync(installed.launcher).mode & 0o777, 0o755);
-	assert.deepEqual(readdirSync(dirname(installed.launcher)), ["limen"]);
+	assert.deepEqual(readdirSync(dirname(installed.launcher)), ["bimen"]);
 	const lines = installed.stdout.split("\n");
 	assert.equal(lines[0], `Wrote ${installed.launcher}: it starts ${realpathSync(copy)} with ${node}.`);
 	assert.match(lines[1] ?? "", /\.local\/bin is not on PATH: add it in the profile of your shell/);
@@ -118,15 +118,15 @@ for (const mask of [0o022, 0o077]) {
 const SERVICE_TEMPLATES = [
 	{
 		template: join("templates", "service", "limen.watch.plist"),
-		startsTheWatch: "\t\t<string>@HOME@/.local/bin/limen</string>\n\t\t<string>watch</string>\n",
+		startsTheWatch: "\t\t<string>@HOME@/.local/bin/bimen</string>\n\t\t<string>watch</string>\n",
 	},
 	{
 		template: join("templates", "service", "limen-watch.service"),
-		startsTheWatch: 'ExecStart="@HOME@/.local/bin/limen" "watch"\n',
+		startsTheWatch: 'ExecStart="@HOME@/.local/bin/bimen" "watch"\n',
 	},
 ];
 
-test("each service template starts the launcher @HOME@/.local/bin/limen with the argument watch, and holds no placeholder of Node, no warning flag and no path of a script", () => {
+test("each service template starts the launcher @HOME@/.local/bin/bimen with the argument watch, and holds no placeholder of Node, no warning flag and no path of a script", () => {
 	for (const { template, startsTheWatch } of SERVICE_TEMPLATES) {
 		const text = readFileSync(join(root, template), "utf8");
 		assert.ok(text.includes(startsTheWatch), template);
@@ -162,7 +162,7 @@ test("the fill of the README, section Start the watch at login, writes a HOME an
 				.replaceAll("@HOME@", () => written(home))
 				.replaceAll("@PATH@", () => written(path)),
 		);
-		assert.ok(filled.stdout.includes(written(`${home}/.local/bin/limen`)), template);
+		assert.ok(filled.stdout.includes(written(`${home}/.local/bin/bimen`)), template);
 	}
 });
 
@@ -179,7 +179,7 @@ test("install leaves an identical launcher alone and refuses a different launche
 	writeFileSync(launcher, "#!/bin/sh\necho mine\n");
 	const refused = install(copy, withNode, home);
 	assert.equal(refused.status, 1);
-	assert.match(refused.stderr, /limen exists/);
+	assert.match(refused.stderr, /bimen exists/);
 	assert.equal(readFileSync(launcher, "utf8"), "#!/bin/sh\necho mine\n");
 });
 
@@ -189,7 +189,7 @@ test("install refuses a lookalike or a link, including a dangling link", () => {
 	for (const kind of ["lookalike", "link", "dangling"]) {
 		const home = tempFolderOfATest("limen-home-");
 		const bin = join(home, ".local", "bin");
-		const file = join(bin, "limen");
+		const file = join(bin, "bimen");
 		const target = join(home, "original");
 		const text = `other program\nexec '/other/node' '/other/bin/limen.ts' "$@"\n`;
 		mkdirSync(bin, { recursive: true });
@@ -209,12 +209,12 @@ test("install refuses a lookalike or a link, including a dangling link", () => {
 	}
 });
 
-test("install names an earlier limen on PATH without running or overwriting it", () => {
+test("install names an earlier bimen on PATH without running or overwriting it", () => {
 	const path = folderWith({ ...tools, node: process.execPath });
 	const copy = copyOfTheLayout(">=24");
 	const home = tempFolderOfATest("limen-home-");
 	const bin = join(home, ".local", "bin");
-	const other = join(path, "limen");
+	const other = join(path, "bimen");
 	const text = '#!/bin/sh\necho ran > "$HOME/ran"\n';
 	writeFileSync(other, text, { mode: 0o755 });
 	for (const dirs of [path, `${path}:${bin}`]) {
@@ -238,7 +238,7 @@ test("with no node, or one older than engines.node, install names what is missin
 	assert.equal(
 		noNode.stderr,
 		[
-			"Limen needs Node >=24. No program named node is on PATH.",
+			"Bimen needs Node >=24. No program named node is on PATH.",
 			"Get it in one of two ways:",
 			"  - the installer from https://nodejs.org",
 			"  - a version manager, for example nvm: https://github.com/nvm-sh/nvm",
@@ -250,7 +250,7 @@ test("with no node, or one older than engines.node, install names what is missin
 	assert.equal(tooOld.status, 1);
 	assert.equal(existsSync(tooOld.launcher), false);
 	assert.equal(tooOld.stdout, "");
-	const said = `Limen needs Node >=999.1. The node on PATH, ${join(withNode, "node")}, is version v${process.versions.node}.`;
+	const said = `Bimen needs Node >=999.1. The node on PATH, ${join(withNode, "node")}, is version v${process.versions.node}.`;
 	assert.equal(tooOld.stderr.split("\n")[0], said);
 	const unreadable = install(copyOfTheLayout("^24"), withNode);
 	assert.equal(unreadable.status, 1);

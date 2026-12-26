@@ -26,7 +26,7 @@ Example fragments for two **separate** machine configurations. Keep your working
 
 Use a unique `machine` identity and a local runs folder on each host. Don't sync workspaces, locks or mutable build directories. Share App credentials only within one trust boundary. Both machines need their own Pi login, working sandbox, compatible build and the same repository policy. Check the [repository trust boundary](../limitations.md#reports-and-tasks) on **every** machine before enabling any watch.
 
-Prepare the repository once. On the next host, review `limen repo add octo/hello-limen --no-prepare`, then apply with `--yes`. Verify the released setup files on the default branch and check each machine with `limen doctor --repo octo/hello-limen --engine --json`.
+Prepare the repository once. On the next host, review `bimen repo add octo/hello-limen --no-prepare`, then apply with `--yes`. Verify the released setup files on the default branch and check each machine with `bimen doctor --repo octo/hello-limen --engine --json`.
 
 ## Prove each step
 

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { commandEnvironment, INSIDE_THE_SANDBOX_VARIABLE, sandboxPlanOf } from "../extension/sandbox-plan.ts";
 import { sandboxSettingsIn, VARIABLES_THAT_THE_COMMAND_ENVIRONMENT_SETS } from "../extension/sandbox-settings.ts";
 import { readMachineConfig } from "../host/config.ts";
+import { managedE2eEnvironment } from "../host/docker-cleanup-scope.ts";
 import { commandVariablesLine, sandboxChoiceOf, sandboxLine, sandboxSettingsOf } from "../host/sandbox-choice.ts";
 import { sandboxCheck } from "../machine/check-sandbox.ts";
 import { settingsThatTheExtensionReads } from "./sandbox-settings-of-a-run.ts";
@@ -29,6 +30,32 @@ function readerOf(machine: typeof MAC = MAC) {
 	};
 	return { file, read };
 }
+
+test("managed E2E settings bind the actual run only in the host PID namespace", () => {
+	const root = realpathSync(tempFolderOfATest("limen-e2e-"));
+	const shared = join(root, ".shared");
+	const pin = { context: "fixture", daemonId: "fixture-id", socketPath: join(root, "docker.sock"), reapE2E: true };
+	const host = { home: root, hostName: "fixture" };
+	assert.equal(managedE2eEnvironment(pin, "o/r", root, host), undefined);
+	assert.equal(managedE2eEnvironment({ ...pin, reapE2E: false }, "Bartholomeas/bede-app", root, host), undefined);
+	const managed = managedE2eEnvironment(pin, "Bartholomeas/bede-app", root, host);
+	assert.ok(managed);
+	assert.equal(managed("run", "bwrap", shared), undefined);
+	assert.equal(managed("run", "sandbox-exec", join(root, "foreign")), undefined);
+	const env = managed("run", "sandbox-exec", shared);
+	assert.ok(env);
+	const choice = sandboxChoiceOf({ runsFolder: root }, MAC);
+	const saved = sandboxSettingsIn(
+		JSON.stringify(sandboxSettingsOf({ ...choice, managedE2e: env })),
+		"fixture",
+		"darwin",
+	);
+	const command = commandEnvironment(PLAN, { LIMEN_E2E_DAEMON: "wrong" }, "sandbox-exec", {}, saved.managedE2e);
+	assert.equal(command.LIMEN_E2E_RUN, "run");
+	assert.equal(command.LIMEN_E2E_STATE_DIR, join(shared, "e2e"));
+	assert.equal(command.LIMEN_E2E_DAEMON, "fixture-id");
+	assert.equal(commandEnvironment(PLAN, {}, "bwrap", {}, env).LIMEN_E2E_RUN, undefined);
+});
 
 test("commandVariables is read with each name and its exact value, and reaches the extension through the settings file that the host writes", () => {
 	const { read } = readerOf();

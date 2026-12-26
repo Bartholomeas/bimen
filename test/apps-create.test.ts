@@ -34,7 +34,7 @@ test("bad arguments are refused: no owner, a login that GitHub does not allow, a
 	}
 });
 
-test("limen apps create with bad arguments prints the usage and exits with 2, and starts no flow", () => {
+test("bimen apps create with bad arguments prints the usage and exits with 2, and starts no flow", () => {
 	const limen = join(root, "bin", "limen.ts");
 	const ran = spawnSync(process.execPath, [limen, "apps", "create", "--port", "4567"], { encoding: "utf8" });
 	assert.equal(ran.status, 2);

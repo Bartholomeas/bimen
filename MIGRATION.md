@@ -8,7 +8,7 @@
 
 | 0.1 | This 1.0 alpha |
 | --- | --- |
-| `limen` and the old command set | `limen` from this checkout's `install` |
+| `limen` and the old command set | `bimen` from this checkout's `install` |
 | Local workers, old hooks and coordinator state | A watch, GitHub issues and a branch per issue |
 | Local landing procedure | PR review and the repository's merge rule |
 
@@ -25,7 +25,9 @@ If a trial fails, stop new assignments, check for active work and reconcile the 
 
 ## Earlier 1.0 installations
 
-**Stop before an update preview or rollback.** Some earlier 1.0 installations use a different launcher and entry point. This version uses `~/.local/bin/limen` and `bin/limen.ts`. The old updater fetches first. It can move local `origin/main` and then fail to load the staged entry. That can invalidate rollback evidence even when the working tree and service do not move. If this happened, record the refs, actual HEAD, running build and selection. Check for unfinished work. Do not retry, reset a ref, add a shim or point `current` at another tree.
+The Bimen command is `bimen`. The configuration, data directories, and service names keep their `limen` names. An existing service keeps its original launcher until you migrate it.
+
+**Stop before an update preview or rollback.** Some earlier 1.0 installations use a different launcher and entry point. Bimen installs `~/.local/bin/bimen` and keeps the release entry point `bin/limen.ts`. The old updater fetches first. It can move local `origin/main` and then fail to load the staged entry. That can invalidate rollback evidence even when the working tree and service do not move. If this happened, record the refs, actual HEAD, running build and selection. Check for unfinished work. Do not retry, reset a ref, add a shim or point `current` at another tree.
 
 Before using either updater, check the installed tree and an independent local checkout of the reviewed target. Pass their absolute paths as `installed` and `target`. On a Mac include `app` as the installed tree. Append the physical target of `current` and every retained release to the call when present. Stop if you cannot account for all copies. This check reads files only. It does not fetch or execute either version.
 
@@ -50,7 +52,7 @@ Use this sequence only for a disposable rehearsal. A live switch needs separate 
 1. Pin both commits and the source. Check `type -a limen`, the launcher path in the existing service, `~/.local/bin/limen`, Node, service arguments, HOME, PATH, XDG overrides and the runs folder. Verify ownership without executing unknown files. Record the active build. On a Mac also record the anchor HEAD, absolute selection and release inventory. Prepare and verify a clean independent target and service template before interruption. Stop on a collision, unresolved switch guard or unknown state.
 2. Suspend provisioning, watchdogs, automatic restarts and other writers. Stop admission. Drain with the compatible reader. [Reconcile all work](docs/reference.md#update), including detached processes, unlisted repositories, pending pushes and publication. A quiet watch or an `over` file is not proof. Verify reader compatibility in both directions. Stop the service and verify again that no work or lock remains. A restart can admit new work immediately.
 3. With exclusive access, save the service file, verified previous launcher and installed tree at unused sibling names outside their active paths. On a Mac save `current` **as a link**, the entire `releases` folder and `.release-pair` if present. Record absent parts too. Do not move config, credentials, repositories or runs. This is not atomic. After any interruption, inspect all paths before resuming.
-4. Put the clean target at the original tree path with no prior selection. Use its `./install` with an empty launcher destination. Check shell resolution, launcher bytes and `limen version` against the pinned tree. Render the new service. Check the absolute launcher, working folder and fleet selectors together. Test failure and recovery before any claims.
+4. Put the clean target at the original tree path with no prior selection. Use its `./install` with an empty launcher destination. Check shell resolution, launcher bytes and `bimen version` against the pinned tree. Render the new service. Check the absolute launcher, working folder and fleet selectors together. Test failure and recovery before any claims.
 5. **Rollback:** inhibit restart and verify stopped and idle again. If new work may exist, reconcile its effects first. Preserve the failed set separately, including any new selection and releases. Restore the complete saved set at its exact paths, including the original selection or its absence. Restore fleet settings. Verify launcher, version, service, HEADs, link, pair and records before restart. Never manufacture rollback evidence.
 
 After an approved start, verify one lock holder, the [startup receipt and fresh polls](docs/reference.md#update) and publication on the expected build. Keep the saved set until the owner accepts the result.

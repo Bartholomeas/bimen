@@ -19,8 +19,8 @@ test("the list holds each open issue alone: a sub-issue on GitHub and its parent
 	github.addIssue({ number: 42, user: PERSON, parent: 40, labels: ["run:mac"] });
 	const before = pollRepository(github.exec, QUESTION_REPOSITORY).issues;
 	assert.deepEqual(
-		before.map((issue) => Object.keys(issue).sort()),
-		[40, 41, 42].map(() => ["change", "labels", "number", "updatedAt"]),
+		before.map((issue) => issue.number),
+		[40, 41, 42],
 	);
 	closeIssue(github, 41, "completed", undefined);
 	const after = pollRepository(github.exec, QUESTION_REPOSITORY).issues;

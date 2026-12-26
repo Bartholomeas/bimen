@@ -126,7 +126,7 @@ test("a watch that starts ends the drain of its machine with one line, and a wat
 	world.afterEachTick.push(() => world.controller.abort());
 	assert.equal(await world.watch(), 0);
 	assert.equal(existsSync(drainFile), false);
-	const ends = `studio ends its drain, because limen watch starts again: it removed ${drainFile}.`;
+	const ends = `studio ends its drain, because bimen watch starts again: it removed ${drainFile}.`;
 	assert.deepEqual(
 		world.lines.filter((line) => line.includes("drain")),
 		[ends],

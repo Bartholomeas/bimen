@@ -21,7 +21,7 @@ function builderMissing() {
 	return { world, before: readFileSync(world.configFile, "utf8") };
 }
 
-test("limen repo add --no-prepare shows the checks and one plan, creates the missing labels, adds the repository and says how to start a run", async () => {
+test("bimen repo add --no-prepare shows the checks and one plan, creates the missing labels, adds the repository and says how to start a run", async () => {
 	const world = machineWorld(github, { config: ONE, repositories: [repository("Octo/Beta", { labels: ["review"] })] });
 	installBoth(github, "octo", ["alpha", "beta"]);
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes", "--no-prepare"], world.parts), 0);
@@ -63,7 +63,7 @@ test("limen repo add --no-prepare shows the checks and one plan, creates the mis
 			"also takes run:mac.",
 			"",
 			"Next:",
-			"  limen watch  Start the loop of this machine. A watch that runs reads the new",
+			"  bimen watch  Start the loop of this machine. A watch that runs reads the new",
 			"               configuration at its next tick.",
 			"",
 		].join("\n"),
@@ -83,7 +83,7 @@ test("with the builder not installed and no --anyway, nothing is written, the ex
 		"A required check failed, so nothing was written. --anyway adds it all the same.",
 		"",
 		"Next:",
-		"  limen repo add octo/beta  Run it again after the fix above.",
+		"  bimen repo add octo/beta  Run it again after the fix above.",
 		"",
 	]);
 	assert.equal(readFileSync(world.configFile, "utf8"), content);
@@ -94,7 +94,7 @@ test("with the builder not installed, --anyway --yes adds it, and the next step 
 	const flagged = builderMissing();
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--anyway", "--yes"], flagged.world.parts), 0);
 	assert.ok(
-		flagged.world.script.lines().includes("  limen doctor --repo octo/beta  Run it again after the fix above."),
+		flagged.world.script.lines().includes("  bimen doctor --repo octo/beta  Run it again after the fix above."),
 	);
 	assert.deepEqual(JSON.parse(readFileSync(flagged.world.configFile, "utf8")).repositories, [
 		"octo/alpha",
@@ -108,13 +108,13 @@ test("with the builder not installed, --anyway --yes adds it, and the next step 
 test("with no name the command ends with 2 and names the form; a wrong name ends with 2 and says why", async () => {
 	const none = machineWorld(github, { config: ONE });
 	assert.equal(await dispatch(["repo", "add"], none.parts), 2);
-	assert.equal(none.script.shown(), "limen: name the repository: limen repo add <owner/name>\n");
+	assert.equal(none.script.shown(), "bimen: name the repository: bimen repo add <owner/name>\n");
 	const two = machineWorld(github, { config: ONE });
 	assert.equal(await dispatch(["repo", "add", "octo/alpha", "octo/beta"], two.parts), 2);
-	assert.equal(two.script.shown(), 'limen: unexpected argument "octo/beta"\n');
+	assert.equal(two.script.shown(), 'bimen: unexpected argument "octo/beta"\n');
 	const wrong = machineWorld(github, { config: ONE });
 	assert.equal(await dispatch(["repo", "add", "beta"], wrong.parts), 2);
-	assert.equal(wrong.script.shown(), 'limen: "beta" is not owner/name, for example octo/alpha.\n');
+	assert.equal(wrong.script.shown(), 'bimen: "beta" is not owner/name, for example octo/alpha.\n');
 });
 
 test("a repository that is in the configuration already is said so, still gets its missing labels, none of them on:<machine>, state:approved or state:answered, and ends with 0", async () => {
@@ -131,7 +131,7 @@ test("a repository that is in the configuration already is said so, still gets i
 	assert.deepEqual(labelsCreated(world), ["run:studio", "run:mac", "needs-owner", "review", "stop", "fast"]);
 });
 
-test("a first limen repo add on a machine with no configuration file creates the file", async () => {
+test("a first bimen repo add on a machine with no configuration file creates the file", async () => {
 	const world = machineWorld(github, { repositories: [repository("octo/alpha")] });
 	installBoth(github, "octo", ["alpha"]);
 	assert.equal(existsSync(world.configFile), false);
@@ -192,12 +192,12 @@ test("the first task adds run:desk after the place changes, before doctor and wi
 	assert.equal(after.checks.find((check: { id: string }) => check.id === "engine").status, "pass");
 	const route = JSON.parse(await run(["doctor", "--admission", "review", "run:desk", "--json"]));
 	assert.equal(route.state, "served");
-	const commands = steps.split("\n").filter((line) => line.startsWith("limen "));
+	const commands = steps.split("\n").filter((line) => line.startsWith("bimen "));
 	assert.deepEqual(commands, [
-		'limen repo add "$repo" --no-prepare',
-		'limen repo add "$repo" --no-prepare --yes',
-		'limen doctor --repo "$repo" --engine --json',
-		"limen watch",
+		'bimen repo add "$repo" --no-prepare',
+		'bimen repo add "$repo" --no-prepare --yes',
+		'bimen doctor --repo "$repo" --engine --json',
+		"bimen watch",
 	]);
 });
 

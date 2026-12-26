@@ -173,7 +173,7 @@ test("a file that GitHub gives with no content, as each file over 1 MB, fails wi
 	);
 });
 
-test("limen repo add writes nothing when the project text cannot be built, unless --anyway", async () => {
+test("bimen repo add writes nothing when the project text cannot be built, unless --anyway", async () => {
 	const missing = { [RULE]: ruleListing("spec/vision.md") };
 	const refused = worldWith(missing, "octo/beta");
 	const before = readFileSync(refused.configFile, "utf8");

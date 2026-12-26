@@ -45,7 +45,7 @@ test("an idle watch reports its startup commit and exact lock, even after HEAD m
 		},
 	};
 	assert.equal(parts.build, short);
-	writeFileSync(lock, `${process.pid} ${bootTimeMs() - 86_400_000}\n`);
+	writeFileSync(lock, `${2 ** 31 - 1} ${bootTimeMs() - 86_400_000}\n`);
 	writeFileSync(receipt, "stale");
 	const beside: Promise<number>[] = [];
 	world.afterEachTick.push(({ number }) => {

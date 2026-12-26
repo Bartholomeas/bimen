@@ -10,223 +10,341 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { createConnection } from "node:net";
 import { basename, join } from "node:path";
+import { Writable } from "node:stream";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { PUBLICATION_RECEIPT } from "../extension/record.ts";
-import { diskAdmission } from "../host/disk-reserve.ts";
-import { execOf } from "../host/exec.ts";
-import { removerOfOldRuns } from "../host/machine.ts";
-import { type RetentionAuthority, retire } from "../host/retirement.ts";
-import { runFolderOf } from "../host/run-folder.ts";
+import { cleanupCommand } from "../bin/cleanup.ts";
+import { terminalOf } from "../cli/terminal.ts";
+import { LOCAL_RUN_FILE, PUBLICATION_RECEIPT } from "../extension/record.ts";
+import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
+import { CLEANUP_CLOSURE } from "../host/cleanup-closure.ts";
+import { cleanupHandshake, cleanupScopeKey, cleanupSocketPath } from "../host/cleanup-protocol.ts";
+import { readMachineConfig } from "../host/config.ts";
+import type { Call } from "../host/exec.ts";
+import { limenPlacesOf } from "../host/limen-home.ts";
+import { takeWatchLock } from "../host/lock-file.ts";
+import type { CleanupReport, CleanupRun } from "../host/retirement.ts";
+import { localRunText, readLocalRun, runFolderOf } from "../host/run-folder.ts";
+import { settingsOf } from "../host/settings.ts";
+import { watchCommand } from "../host/watch.ts";
+import type { WatchParts } from "../host/watch-hosts.ts";
 import { commandWorld } from "./command-world.ts";
-import { branchHead } from "./fake-gh.ts";
-import { lockIn } from "./locks-in-a-remote.ts";
-import { DAY_MS, putRun } from "./runs-world.ts";
-import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
-import { ALPHA, FAKE_MODEL, minutesAgo, stopTheLiveEnginesIn, watchWorld } from "./watch-world.ts";
+import { newPullRequestFields } from "./fake-gh.ts";
+import { putRun } from "./runs-world.ts";
+import { until } from "./session.ts";
+import { tempFolderOfATest } from "./temp-folder.ts";
 
-const work = { kind: "work" } as const;
-async function fixture() {
-	const { world, run } = commandWorld();
-	assert.equal(await run({ cloneUrl: () => pathToFileURL(world.bare).href }), 0);
-	const root = realpathSync(world.runsRoot);
-	const name = basename(world.folderOf("alpha-7-builder-1").root);
-	const folder = runFolderOf(root, name);
-	const receipt = join(folder.record, PUBLICATION_RECEIPT);
-	const text = readFileSync(receipt, "utf8");
-	const completed = Number(text.split(" ")[2]);
-	const now = completed + 2 * DAY_MS;
-	const head = branchHead(world.bare, "run/7");
-	assert.ok(head);
-	const proof = {
-		activeProcesses: false,
-		pendingRecovery: false,
-		pendingExport: false,
-		locked: false,
-		held: false,
-		disposable: true,
-		remoteCommit: head,
-		checkoutHead: head,
-		clean: true,
-	};
-	let busy = false;
-	const authority: RetentionAuthority = {
-		acquire: () => {
-			if (busy) {
-				return undefined;
-			}
-			busy = true;
-			return {
-				held: () => busy,
-				release: () => {
-					busy = false;
-				},
-				isolatedGit: execOf("git"),
-				inspect: (attempt, target, inventory) => ({ ...proof, attempt, inventory, target }),
-			};
-		},
-	};
-	const apply = () => retire(root, name, now, work, authority, "apply");
-	return { root, folder, name, receipt, text, now, proof, authority, apply };
+export async function cleanup(parts: WatchParts, mode: "status" | "preview" | "apply", ...args: string[]) {
+	const lines: string[] = [];
+	const terminal = terminalOf(
+		new Writable({
+			write(chunk, _, done) {
+				lines.push(String(chunk));
+				done();
+			},
+		}),
+	);
+	const code = await cleanupCommand(mode, ["--json", ...args], { terminal, watch: parts });
+	assert.equal(lines.length, 1);
+	const report = JSON.parse(lines[0] ?? "") as CleanupReport & { error?: string };
+	return { ...report, code };
 }
 
-test("pressure before day 14: a restart and two passes retire only verified work, then admission can resume", async () => {
-	const { root, folder, name, now, authority, receipt, text } = await fixture();
-	const before = readdirSync(folder.record).sort();
-	const lines: string[] = [];
-	const print = (s: string) => lines.push(s);
-	const disk = () => ({ available: existsSync(folder.work) ? 1n : 8n, size: 100n });
-	assert.equal(diskAdmission(root, {}, print, disk)(), false);
-	assert.equal(retire(root, name, now - 1, work, authority, "apply").result, "young");
-	assert.equal(retire(root, name, now, work, authority).result, "eligible");
-	assert.ok(existsSync(folder.code));
-	const restart = () => removerOfOldRuns(root, { now: () => now, print, retention: authority });
-	const resumed = diskAdmission(root, {}, print, disk);
-	assert.equal(resumed(), false);
-	restart()();
-	assert.ok(!existsSync(folder.work), lines.join("\n"));
-	assert.ok(resumed());
-	restart()();
-	assert.deepEqual(readdirSync(folder.record).sort(), before);
-	assert.equal(readFileSync(receipt, "utf8"), text);
-	assert.equal(lines.filter((l) => l.includes(": removed;")).length, 1);
-	assert.ok(lines.some((l) => l.includes("work-absent")));
-	assert.ok(lines.some((l) => /removed; available byte change -?\d+/.test(l)));
-});
-
-test(
-	"the watch restarts under pressure and claims only after an eligible cleanup",
-	TEST_THAT_STARTS_PROCESSES,
-	async () => {
-		const { root, folder, now, authority, receipt, text } = await fixture();
-		const uncertain = putRun(root, { repository: ALPHA, issue: 10, started: now - 5 * DAY_MS, over: now - 4 * DAY_MS });
-		const lines: string[] = [];
-		for (const time of [now - 1, now, now + 1]) {
-			const world = watchWorld([ALPHA]);
-			world.writeConfig({ repositories: [ALPHA], places: ["mac"], engine: FAKE_MODEL });
-			Object.assign(world.parts, {
-				environment: { ...world.parts.environment, LIMEN_RUNS_DIR: root },
-				now: () => time,
-				retention: authority,
-				readDisk: () => ({ available: existsSync(folder.work) ? 1n : 8n, size: 100n }),
-			});
-			if (time !== now) {
-				world.githubOf(ALPHA).addIssue({
-					number: 8,
-					labels: ["run:mac"],
-					body: "Fake engine: wait-for-the-test",
-					created_at: minutesAgo(1),
-				});
-			}
-			world.afterEachTick.push(() => world.controller.abort());
-			try {
-				assert.equal(await world.watch(), 0);
-				lines.push(...world.lines);
-				assert.equal(existsSync(folder.work), time < now, world.lines.join("\n"));
-				assert.equal(
-					lockIn(world.repositories[0]?.bare ?? "", 8)?.run,
-					time > now ? "alpha-8-builder-1" : undefined,
-					world.lines.join("\n"),
-				);
-				assert.ok(existsSync(runFolderOf(root, uncertain).work));
-				assert.equal(readFileSync(receipt, "utf8"), text);
-			} finally {
-				stopTheLiveEnginesIn(root);
-			}
-		}
-		assert.equal(lines.filter((line) => line.includes(": removed;")).length, 1);
-		assert.ok(lines.some((line) => line.includes("work-absent")));
-		assert.ok(lines.some((line) => line.includes("new claims paused")));
-	},
-);
-
-test("no authority, stale remote, active, held, pending, unpublished or dirty work survives every pass", async () => {
-	const { root, name, now, folder, proof, authority, apply, receipt } = await fixture();
-	assert.equal(retire(root, name, now, work, { acquire: () => undefined }).result, "busy");
-	const before = { ...proof };
-	for (const change of [
-		{ activeProcesses: true },
-		{ pendingRecovery: true },
-		{ pendingExport: true },
-		{ held: true },
-		{ locked: true },
-		{ clean: false },
-		{ disposable: false },
-		{ remoteCommit: "a".repeat(40) },
-		{ checkoutHead: "b".repeat(40) },
-	]) {
-		Object.assign(proof, change);
-		assert.notEqual(apply().result, "removed");
-		Object.assign(proof, before);
+async function fixture(legacy = false, socket = false) {
+	const { world, parts, run } = commandWorld();
+	if (legacy) {
+		world.github.pullRequests.push({
+			...newPullRequestFields(8),
+			head: "run/7",
+			base: "main",
+			title: "Add hello.txt",
+			body: "Closes #7",
+			author: world.github.writer.login,
+			comments: [],
+			commentAuthors: [],
+		});
 	}
-	const dirty = join(folder.code, "new.txt");
-	writeFileSync(dirty, "keep");
-	assert.equal(apply().result, "dirty");
-	assert.equal(readFileSync(dirty, "utf8"), "keep");
-	rmSync(dirty);
-	const other = join(folder.work, "local-link");
-	symlinkSync(receipt, other);
-	assert.equal(apply().result, "unverified");
-	rmSync(other);
-	const marker = join(folder.record, ".retirement");
-	writeFileSync(marker, "another owner");
-	assert.equal(apply().result, "busy");
-	assert.equal(readFileSync(marker, "utf8"), "another owner");
-	rmSync(marker);
-	rmSync(receipt);
-	assert.equal(retire(root, name, now + 30 * DAY_MS, work, authority).result, "no-receipt");
-	assert.ok(existsSync(folder.code));
-});
-
-test("a lost lease after the rename parks the exact tree for inspection across restart", async () => {
-	const { root, folder, name, now, authority, apply, receipt, text } = await fixture();
-	const lost: RetentionAuthority = {
-		acquire: (attempt) => {
-			const lease = authority.acquire(attempt);
-			assert.ok(lease);
-			return { ...lease, held: () => existsSync(folder.work) };
+	const cloneUrl = () => pathToFileURL(world.bare).href;
+	assert.equal(await run({ cloneUrl }, !legacy), 0);
+	let root = realpathSync(world.runsRoot);
+	if (socket) {
+		const parent = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
+		renameSync(root, join(parent, "runs"));
+		root = join(parent, "runs");
+	}
+	const id = basename(world.folderOf("alpha-7-builder-1").root);
+	const folder = runFolderOf(root, id);
+	const config = limenPlacesOf(parts).configFile;
+	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: true } }));
+	let offset = 0;
+	let beforeGit: ((call: Call) => void) | undefined;
+	const watch = {
+		...parts,
+		cloneUrl,
+		git: (call: Call) => {
+			beforeGit?.(call);
+			return parts.git(call);
+		},
+		now: () => Date.now() + offset,
+		environment: { ...parts.environment, LIMEN_RUNS_DIR: root },
+	};
+	const command = (mode: "status" | "preview" | "apply", ...args: string[]) => cleanup(watch, mode, ...args);
+	const preview = async () => {
+		const report = await command("preview");
+		assert.equal(report.code, 0, JSON.stringify(report));
+		return report.runs.find((row) => row.id === id);
+	};
+	return {
+		world,
+		root,
+		id,
+		folder,
+		config,
+		watch,
+		command,
+		preview,
+		observeGit: (observer: (call: Call) => void) => {
+			beforeGit = observer;
+		},
+		advance: (ms: number) => {
+			offset += ms;
 		},
 	};
-	assert.equal(retire(root, name, now, work, lost, "apply").result, "interrupted");
-	const held = readdirSync(folder.root).find((file) => file.startsWith(".retiring-"));
-	assert.ok(held && existsSync(join(folder.root, held, "code", "hello.txt")));
-	assert.equal(apply().result, "interrupted");
-	assert.equal(readFileSync(receipt, "utf8"), text);
-});
+}
 
-test("a cache needs separate proof and cannot remove a checkout or follow a replaced path", async () => {
-	const { root, name, now, folder, authority, proof } = await fixture();
-	const cache = join(folder.work, "home", "fixture");
-	mkdirSync(cache, { recursive: true });
-	writeFileSync(join(cache, "item"), "cache");
-	const attempt = (path: string) =>
-		retire(root, name, now - DAY_MS, { kind: "cache", path, recipe: "fixture" }, authority, "apply");
-	for (const path of ["code", "home", "code/.git", "../record", "home/../code", "/tmp"]) {
-		assert.equal(attempt(path).result, "unverified");
-	}
-	proof.disposable = false;
-	assert.equal(attempt("home/fixture").result, "not-disposable");
-	proof.disposable = true;
-	const changed: RetentionAuthority = {
-		acquire: (attempt) => {
-			const lease = authority.acquire(attempt);
-			assert.ok(lease);
-			return {
-				...lease,
-				inspect: (...args) => {
-					renameSync(cache, `${cache}-old`);
-					mkdirSync(cache);
-					return lease.inspect(...args);
-				},
-			};
-		},
-	};
+function candidate(row: CleanupRun | undefined): string {
+	assert.equal(row?.state, "eligible", JSON.stringify(row));
+	assert.ok(row?.proof && /^\d+\.[0-9a-f]{64}$/.test(row.proof));
+	return `${row.id}:${row.proof}`;
+}
+
+test("preview preserves the checkout; apply removes only the named work and leaves prior records byte-identical", async () => {
+	const { root, folder, id, command, preview } = await fixture();
+	const active = putRun(root, { repository: "octo/alpha", issue: 8, started: Date.now(), pid: process.pid });
+	const records = readdirSync(folder.record).filter((name) => readFileSyncOrNull(join(folder.record, name)) !== null);
+	const before = records.map((name) => readFileSync(join(folder.record, name)));
+	const confirm = candidate(await preview());
+	assert.ok(existsSync(folder.code));
 	assert.equal(
-		retire(root, name, now, { kind: "cache", path: "home/fixture", recipe: "fixture" }, changed, "apply").result,
-		"changed",
+		(await command("apply", "--candidate", confirm, "--candidate", confirm)).error,
+		"invalid-or-duplicate-candidate",
 	);
-	assert.ok(existsSync(cache));
-	assert.equal(attempt("home/fixture-old").result, "removed");
-	assert.ok(existsSync(folder.code) && existsSync(cache) && existsSync(folder.record));
+	const report = await command("apply", "--candidate", confirm);
+	assert.equal(report.code, 0, JSON.stringify(report));
+	assert.deepEqual(
+		report.runs.map(({ id, state }) => [id, state]),
+		[[id, "removed"]],
+	);
+	assert.ok(!existsSync(folder.work));
+	assert.ok(existsSync(runFolderOf(root, active).work));
+	assert.deepEqual(
+		records.map((name) => readFileSync(join(folder.record, name))),
+		before,
+	);
+	assert.equal((await command("status")).runs.find((row) => row.id === id)?.state, "removed");
+	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.state, "absent");
+});
+
+function readFileSyncOrNull(path: string) {
+	try {
+		return readFileSync(path);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EISDIR") {
+			throw error;
+		}
+		return null;
+	}
+}
+
+test("changed scope, unknown work, expiry and a legacy watch lock never authorize apply", async () => {
+	const { root, config, folder, preview, command, advance } = await fixture();
+	const confirm = candidate(await preview());
+	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
+	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.reason, "proof-changed");
+	const file = join(folder.code, "untracked");
+	writeFileSync(file, "unexported data");
+	const dirty = await preview();
+	assert.equal(dirty?.state, "blocked");
+	assert.equal(dirty.proof, undefined);
+	rmSync(file);
+	const next = candidate(await preview());
+	advance(15 * 60_000);
+	assert.equal((await command("apply", "--candidate", next)).runs[0]?.reason, "request-expired-or-lock-lost");
+	const lock = takeWatchLock(root);
+	assert.equal(typeof lock, "object");
+	if (typeof lock === "string") {
+		assert.fail(lock);
+	}
+	try {
+		assert.equal((await command("apply", "--candidate", next)).code, 1);
+	} finally {
+		lock.release();
+	}
+	assert.ok(existsSync(folder.work));
+});
+
+test("end evidence cannot override a live process, an unreadable record, or interrupted quarantine", async () => {
+	const { folder, preview, command } = await fixture();
+	const confirm = candidate(await preview());
+	const file = join(folder.record, LOCAL_RUN_FILE);
+	const before = readFileSync(file);
+	const facts = readLocalRun(folder.record);
+	assert.ok(facts);
+	writeFileSync(file, localRunText({ ...facts, pid: process.pid }));
+	assert.equal((await preview())?.reason, "process");
+	renameSync(file, `${file}.saved`);
+	symlinkSync(`${file}.saved`, file);
+	const unreadable = await command("apply", "--candidate", confirm);
+	assert.equal(unreadable.code, 1);
+	assert.equal(unreadable.runs[0]?.reason, "unsafe-record");
+	rmSync(file);
+	writeFileSync(file, before);
+	const quarantine = join(folder.root, ".retiring-fixture");
+	renameSync(folder.work, quarantine);
+	mkdirSync(join(quarantine, "unexported"));
+	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.state, "interrupted");
+	assert.equal((await command("status")).runs[0]?.state, "interrupted");
+	assert.ok(existsSync(join(quarantine, "unexported")));
+});
+
+test("raw duplicate end markers and the loss of the confirmed remote both block apply", async () => {
+	const { world, folder, preview, command } = await fixture();
+	const confirm = candidate(await preview());
+	const original = world.github.comments.find(({ issue, body }) => issue === 7 && body.includes("<!-- limen-run "));
+	assert.ok(original);
+	const conflict = world.github.addComment(7, original.body);
+	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.reason, "end-marker");
+	world.github.comments.splice(world.github.comments.indexOf(conflict), 1);
+	world.gitIn(world.bare, "update-ref", "-d", "refs/heads/run/7");
+	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.reason, "unrecoverable");
+	assert.ok(existsSync(folder.work));
+});
+
+async function retryProcessRefusal<T>(observe: () => Promise<T>, refused: (value: T) => boolean): Promise<T> {
+	// The native census covers other same-UID applications, which can close descriptors
+	// during lsof. Retry the whole observation, never authorize from incomplete evidence.
+	let observation = await observe();
+	for (let remaining = 4; remaining > 0 && refused(observation); remaining -= 1) {
+		observation = await observe();
+	}
+	return observation;
+}
+
+test("expiry during the last remote observation prevents detaching work", async () => {
+	const { folder, preview, command, observeGit, advance } = await fixture();
+	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
+	let advertisements = 0;
+	observeGit(({ argv }) => {
+		if (argv.includes("ls-remote") && argv.at(-1)?.startsWith("file:") && ++advertisements === 2) {
+			advance(15 * 60_000);
+		}
+	});
+	const report = await retryProcessRefusal(
+		() => command("apply", "--candidate", confirm),
+		(row) => advertisements === 0 && row.runs[0]?.reason === "process",
+	);
+	assert.equal(advertisements, 2);
+	assert.equal(report.code, 1);
+	assert.equal(report.runs[0]?.reason, "request-expired-or-lock-lost");
+	assert.ok(existsSync(folder.work));
+	assert.ok(!readdirSync(folder.root).some((name) => name.startsWith(".retiring-")));
+});
+
+test("live watch refuses an apply that expires during its final remote validation", { timeout: 25_000 }, async () => {
+	const { folder, root, config, watch, preview, command, observeGit, advance } = await fixture(false, true);
+	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
+	const stop = new AbortController();
+	const loop = watchCommand([], watch, stop.signal);
+	try {
+		await until(() => existsSync(join(root, ".cleanup", "control.sock")), "watch control socket");
+		const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
+		let advertisements = 0;
+		observeGit(({ argv }) => {
+			if (argv.includes("ls-remote") && argv.at(-1)?.startsWith("file:") && ++advertisements === 2) {
+				advance(15 * 60_000);
+			}
+		});
+		const report = await retryProcessRefusal(
+			() => command("apply", "--candidate", confirm),
+			(row) => advertisements === 0 && row.runs[0]?.reason === "process",
+		);
+		assert.equal(advertisements, 2);
+		assert.equal(report.code, 1);
+		assert.equal(report.runs[0]?.reason, "request-expired-or-lock-lost");
+		assert.ok(existsSync(folder.work));
+		assert.ok(!readdirSync(folder.root).some((name) => name.startsWith(".retiring-")));
+	} finally {
+		stop.abort();
+		assert.equal(await loop, 0);
+	}
+});
+
+test("live watch cannot detach eligible work after the client disconnects during validation", {
+	timeout: 25_000,
+}, async () => {
+	const { folder, root, config, watch, preview, command, observeGit } = await fixture(false, true);
+	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
+	const stop = new AbortController();
+	const loop = watchCommand([], watch, stop.signal);
+	try {
+		const { path } = cleanupSocketPath(root);
+		await until(() => existsSync(path), "watch control socket");
+		const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
+		const parsed = readMachineConfig({ path: config }, watch);
+		assert.equal(typeof parsed, "object");
+		if (typeof parsed === "string") {
+			assert.fail(parsed);
+		}
+		const settings = settingsOf(parsed, { machine: undefined, places: undefined }, watch);
+		const handshake = cleanupHandshake(root, cleanupScopeKey(parsed, settings, watch.platform), process.pid);
+		let advertisements = 0;
+		const response = await retryProcessRefusal(
+			() =>
+				new Promise<string>((resolve, reject) => {
+					const socket = createConnection(path, () => {
+						socket.write(`${JSON.stringify({ handshake, mode: "apply", legacy: false, candidates: [confirm] })}\n`);
+					});
+					let text = "";
+					socket.setEncoding("utf8").on("data", (chunk: string) => {
+						text += chunk;
+					});
+					socket.setTimeout(15_000, () => socket.destroy(Error("cleanup fixture timed out")));
+					socket.once("error", reject);
+					socket.once("close", () => resolve(text));
+					observeGit(({ argv }) => {
+						if (argv.includes("ls-remote") && argv.at(-1)?.startsWith("file:") && ++advertisements === 2) {
+							socket.destroy();
+						}
+					});
+				}),
+			(text) => advertisements === 0 && JSON.parse(text).result?.runs[0]?.reason === "process",
+		);
+		assert.equal(advertisements, 2, response);
+		assert.equal(response, "");
+		const report = await command("status");
+		assert.equal(report.runs[0]?.reason, "request-expired-or-lock-lost");
+		assert.ok(existsSync(folder.work));
+		assert.ok(!readdirSync(folder.root).some((name) => name.startsWith(".retiring-")));
+	} finally {
+		observeGit(() => undefined);
+		stop.abort();
+		assert.equal(await loop, 0);
+	}
+});
+
+test("legacy requires both the original receipt and clean work without a scaffold exemption", async () => {
+	const { folder, command } = await fixture(true);
+	rmSync(join(folder.record, CLEANUP_CLOSURE));
+	const receipt = join(folder.record, PUBLICATION_RECEIPT);
+	assert.ok(existsSync(receipt));
+	const preview = async (...flags: string[]) => (await command("preview", ...flags)).runs[0];
+	assert.equal((await preview())?.reason, "legacy-excluded");
+	assert.equal((await preview("--legacy"))?.reason, "unknown-work-data");
+	rmSync(join(folder.work, FIXED_PROMPT_FILE));
+	const confirm = candidate(await preview("--legacy"));
+	rmSync(receipt);
+	assert.equal((await command("apply", "--legacy", "--candidate", confirm)).runs[0]?.reason, "no-publication-proof");
+	assert.ok(existsSync(folder.work));
 });

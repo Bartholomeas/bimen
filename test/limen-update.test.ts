@@ -27,7 +27,7 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 const TOKEN_OF_THE_BUILDER = `ghs_FAKE-TOKEN-${INSTALLATION_OF_THE_BUILDER}`;
 const URL_ON_GITHUB = "https://github.com/octo/limen.git";
 
-test("a copy at the newest commit is up to date: limen update ends with 0, fetches with plain Git and stages nothing", async () => {
+test("a copy at the newest commit is up to date: bimen update ends with 0, fetches with plain Git and stages nothing", async () => {
 	const world = updateWorld(remote, { at: "newer", config: GOOD_CONFIG });
 	assert.equal(await dispatch(["update"], world.parts), 0);
 	const shown = flat(world.script.shown());
@@ -91,10 +91,10 @@ test("a new commit that refuses an unknown field of the configuration ends with 
 	assert.equal(await dispatch(["update"], world.parts), 1);
 	const shown = flat(world.script.shown());
 	assert.ok(shown.includes(`✗ fail New version The new version (commit ${short(remote.newer)}) does not start`), shown);
-	assert.ok(shown.includes("Its limen watch ended with exit code 4 and printed:"), shown);
+	assert.ok(shown.includes("Its bimen watch ended with exit code 4 and printed:"), shown);
 	assert.ok(
 		shown.includes(
-			`limen: ${world.places.configFile}: the field "fieldOfAnOlderLimen" is not known; the known fields are`,
+			`bimen: ${world.places.configFile}: the field "fieldOfAnOlderLimen" is not known; the known fields are`,
 		),
 		shown,
 	);
@@ -110,7 +110,7 @@ test("a new commit that finds no builder App in apps.json ends with 1 and shows 
 	const world = updateWorld(remote, { at: "older", config: GOOD_CONFIG });
 	assert.equal(await dispatch(["update"], world.parts), 1);
 	const shown = flat(world.script.shown());
-	assert.ok(shown.includes("Its limen watch ended with exit code 3 and printed:"), shown);
+	assert.ok(shown.includes("Its bimen watch ended with exit code 3 and printed:"), shown);
 	assert.ok(shown.includes(`${world.places.appsFile} names no builder App`), shown);
 	assert.deepEqual(readdirSync(world.tempFolder), []);
 });
@@ -133,7 +133,7 @@ test("a dirty copy ends with 1 and names the changed files, also when it is behi
 	}
 });
 
-test("a copy with a commit that origin/main does not hold cannot fast-forward: limen update ends with 1", async () => {
+test("a copy with a commit that origin/main does not hold cannot fast-forward: bimen update ends with 1", async () => {
 	const world = updateWorld(remote, { at: "older", config: GOOD_CONFIG, builderApp: true });
 	const own = commitFiles(world.copy, { "own.txt": "a commit of this machine\n" }, "A commit of this machine");
 	assert.equal(await dispatch(["update"], world.parts), 1);
@@ -149,7 +149,7 @@ test("a copy with a commit that origin/main does not hold cannot fast-forward: l
 	assert.deepEqual(readdirSync(world.tempFolder), []);
 });
 
-test("limen update lists unfinished runs and live engines without inferring publication", async () => {
+test("bimen update lists unfinished runs and live engines without inferring publication", async () => {
 	const world = updateWorld(remote, { at: "newer", config: GOOD_CONFIG });
 	const started = Date.parse("2026-12-11T10:00:00Z");
 	const live = putRun(world.places.runs, { repository: "octo/alpha", issue: 7, pid: process.pid, started });
@@ -337,7 +337,7 @@ test("a stored builder App that gives no token for the repository of the copy en
 	);
 });
 
-test("a folder that is no Git checkout ends with 1, and a flag that limen update does not know ends with the usage error", async () => {
+test("a folder that is no Git checkout ends with 1, and a flag that bimen update does not know ends with the usage error", async () => {
 	const world = updateWorld(remote, { at: "newer", config: GOOD_CONFIG });
 	const notACheckout = { ...world.parts, package: { ...world.parts.package, folder: world.tempFolder } };
 	assert.equal(await dispatch(["update"], notACheckout), 1);
@@ -347,6 +347,6 @@ test("a folder that is no Git checkout ends with 1, and a flag that limen update
 	assert.ok(shown.includes("No update can start: Copy failed. No switch. A fetch can change origin/main."), shown);
 	const wrongFlag = updateWorld(remote, { at: "newer", config: GOOD_CONFIG });
 	assert.equal(await dispatch(["update", "--to", "main"], wrongFlag.parts), 2);
-	assert.equal(wrongFlag.script.shown(), "limen: Unknown option '--to'\n");
+	assert.equal(wrongFlag.script.shown(), "bimen: Unknown option '--to'\n");
 	assert.deepEqual(wrongFlag.calls, []);
 });

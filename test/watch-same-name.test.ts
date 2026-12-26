@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { localRunsHere, readRunsFolder, removeOldRuns } from "../host/machine.ts";
+import { localRunsHere, readRunsFolder } from "../host/machine.ts";
+import { cleanupStatus } from "../host/retirement.ts";
 import { isOver, markOver } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
 import { runMarksOf } from "./fake-gh.ts";
@@ -81,7 +82,7 @@ test("a restarted watch finishes the second app while the first still works", TE
 	assert.deepEqual(localRunsHere(runsRoot), []);
 	const now = Date.now();
 	markOver(second.record, now - 15 * DAY_MS);
-	removeOldRuns(runsRoot, now, () => undefined);
+	assert.ok(cleanupStatus(realpathSync(runsRoot)).runs.every(({ state }) => state === "unverified"));
 	assert.equal(existsSync(second.root), true);
 	assert.ok(isOver(first.record));
 });

@@ -81,7 +81,7 @@ A **place** is a machine capability label in the `places` list in [`~/.config/li
 
 > **Do not comment “is it running?” or “ping” on the issue.** Limen posts **no “started” comment** and adds **no “running” label** when a machine claims the issue. It creates the Git reference `refs/limen/lock/<issue>`. Your comment can steer the builder or start another run.
 
-For a read-only check, look for the issue number in the `limen watch` log on the machine. Or list the locks from a checkout. Replace `<remote>` with the Git remote name, such as `origin`:
+For a read-only check, look for the issue number in the `bimen watch` log on the machine. Or list the locks from a checkout. Replace `<remote>` with the Git remote name, such as `origin`:
 
 ```sh
 git ls-remote <remote> 'refs/limen/lock/*'
@@ -102,7 +102,7 @@ These examples assume a trusted private repository without a [pinned owner](limi
 
 The **handoff** is the summary comment the host posts on the issue when a run ends. In my setup, the project leads watch GitHub webhooks for these updates, verify live results once changes land, and notify me only for decisions or manual merges. When you inspect a run directly, follow the PR link to the full report or review. Check what changed, which tests ran on the current commit, and what still needs proof.
 
-- For `needs-owner`, read the question before replying. A new issue comment can count as your answer and restart work. Use [`limen doctor --inbox`](reference.md#see-what-needs-a-decision) to find questions without replying. Check that the report is complete.
+- For `needs-owner`, read the question before replying. A new issue comment can count as your answer and restart work. Use [`bimen doctor --inbox`](reference.md#see-what-needs-a-decision) to find questions without replying. Check that the report is complete.
 - For [`publication-failed`](reference.md#troubleshooting), leave `needs-owner` in place. Check the remote branch, commit, and existing PRs, including closed ones, before you try to recover the work.
 - Check open PRs even if the inbox is empty. With `merge: owner`, an approved PR can still be waiting for you. Compare the diff with the issue and check the test and review results for that exact commit. A merge does not deploy the change.
 

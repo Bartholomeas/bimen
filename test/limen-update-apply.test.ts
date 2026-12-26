@@ -541,7 +541,7 @@ test("a staged watch that handles SIGTERM exits before cleanup and --yes fails w
 	assert.ok(elapsed <= STAGED_LIMIT_MS + CLEANUP_ALLOWANCE_MS, `staged check took ${elapsed} ms`);
 	assert.deepEqual(readdirSync(world.tempFolder), []);
 	assert.equal(code, 1, shown);
-	assert.ok(shown.includes("The staged limen watch timed out after 2 s. The process ended on SIGKILL."), shown);
+	assert.ok(shown.includes("The staged bimen watch timed out after 2 s. The process ended on SIGKILL."), shown);
 	assert.ok(shown.includes("No update can start: New version failed."), shown);
 	assert.ok(shown.includes(`${live} octo/alpha#7`), shown);
 	assert.deepEqual(localRunsHere(world.places.runs), runs);
@@ -953,7 +953,7 @@ for (const owner of ["update", "operator"]) {
 	});
 }
 
-test("with no file of the service, limen update --yes ends with 1, names the file, and writes no drain file", async () => {
+test("with no file of the service, bimen update --yes ends with 1, names the file, and writes no drain file", async () => {
 	const world = updateWorld(remote, { at: "older", config: GOOD_CONFIG, builderApp: true, platform: "linux" });
 	const before = stateOfTheCheckout(world.copy);
 	assert.equal(await dispatch(["update", "--yes"], world.parts), 1);

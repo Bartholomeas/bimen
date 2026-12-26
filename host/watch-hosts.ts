@@ -3,6 +3,8 @@ import { openLocks } from "../github/claim.ts";
 import { sameName } from "../github/names.ts";
 import { loadTemplates } from "../github/templates.ts";
 import type { Limits } from "../loop/world.ts";
+import { managedE2eEnvironment } from "./docker-cleanup-scope.ts";
+import type { DockerPin } from "./docker-pin.ts";
 import { bridgeOf, ENGINE_BINARY_WHEN_NONE_IS_NAMED, type EngineChoice } from "./engine.ts";
 import type { Exec } from "./exec.ts";
 import { withTheTokenAsGitCredential, withTokens } from "./github-token.ts";
@@ -18,7 +20,6 @@ import { cloneUrlOf, localCopyFolderOf, locksFolderOf } from "./workspace.ts";
 import { storedAppsOrWhy, type Writer, type WriterParts, writerFor } from "./writer.ts";
 
 export type WatchParts = WriterParts & {
-	readonly retention?: import("./retirement.ts").RetentionAuthority;
 	readonly readDisk?: import("./disk-reserve.ts").ReadDisk;
 	readonly gh: Exec;
 	readonly git: Exec;
@@ -38,6 +39,10 @@ export type WatchParts = WriterParts & {
 
 type Watching = WatchParts & {
 	readonly memory: WatchMemory;
+	readonly cleanupWork?: boolean;
+	readonly cleanupDocker?: DockerPin | undefined;
+	readonly cleanupReadOnly?: boolean;
+	readonly workEnded?: (id: string) => void;
 	readonly indexes?: ReturnType<typeof workIndexes>;
 };
 
@@ -56,6 +61,7 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 	const folder = locksFolderOf(places.repositories, repository);
 	const taskOwnerId = settings.taskOwnerIds?.[repository.toLowerCase()];
 	const identity = { markAuthor: writer.login, reviewerLogin: writer.reviewerLogin, taskOwnerId };
+	const managedE2e = managedE2eEnvironment(parts.cleanupDocker, repository, places.runs, parts);
 	return {
 		gh: withTokens(parts.gh, writer.tokenOf),
 		git,
@@ -65,9 +71,14 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 		build: parts.build,
 		fullBuild: parts.fullBuild,
 		runsRoot: places.runs,
+		...(parts.cleanupWork ? { cleanupWork: true } : {}),
+		...(managedE2e ? { managedE2e } : {}),
+		...(parts.workEnded ? { workEnded: parts.workEnded } : {}),
 		dependencyHome: limenFoldersOf(parts).data,
 		cloneUrl,
-		locks: openLocks({ git, remote: cloneUrl, folder, identity: writer.commitIdentity }),
+		locks: parts.cleanupReadOnly
+			? { git, remote: cloneUrl, folder: places.runs, identity: writer.commitIdentity, emptyTree: "" }
+			: openLocks({ git, remote: cloneUrl, folder, identity: writer.commitIdentity }),
 		localCopy: { folder: localCopyFolderOf(places.repositories, repository), say: parts.print },
 		engine,
 		templates: loadTemplates(),

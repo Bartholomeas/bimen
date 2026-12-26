@@ -4,7 +4,7 @@ Copy the block once into your usual assistant. You can also give it this file an
 
 This works with chat alone for planning. I use Linear in [my own workflow](working-with-limen.md), but you can skip it. Limen reads tasks only from GitHub.
 
-To act, the assistant needs your authorized access to the target repository. A local `limen` command is useful, not required. The prompt does not install anything, start a watcher or grant access.
+To act, the assistant needs your authorized access to the target repository. A local `bimen` command is useful, not required. The prompt does not install anything, start a watcher or grant access.
 
 ```text
 Help me use Limen from this conversation. You are my assistant, not a
@@ -54,7 +54,7 @@ Choose the next action
 - Before dispatch, verify a trusted private target, an eligible place for
   this repo and the review and merge policy. A place is a capability, not a
   model. A label's existence isn't proof. For example, on a relevant host,
-  limen doctor --admission run:mac --json checks proposed labels against local
+  bimen doctor --admission run:mac --json checks proposed labels against local
   configuration only. It doesn't prove a watch is running or has room.
 - Tell me if the result may merge automatically. If that consequence isn't
   authorized, or I require review the rule can't guarantee, stop at a draft
@@ -82,7 +82,7 @@ Follow through
 - Check status by reading the issue, handoff, PR, current head, checks and
   review. For example, use gh issue view and gh pr view with the exact repo
   and number. Never comment to ask for status. If available, run
-  limen doctor --inbox for owner questions on this machine's configured
+  bimen doctor --inbox for owner questions on this machine's configured
   repos. Check coverage and open PRs separately. An empty inbox doesn't
   mean all work is done.
 - A comment as me can steer a live builder, start a run or answer needs-owner.

@@ -34,7 +34,7 @@ const labelCalls = (world: ReturnType<typeof machineWorld>) =>
 const repositoriesIn = (world: ReturnType<typeof machineWorld>) =>
 	JSON.parse(readFileSync(world.configFile, "utf8")).repositories;
 
-test("limen repo add --no-prepare with no login of gh reads the repository as the builder App, creates the missing labels with its token, adds the repository and never prints the token", async () => {
+test("bimen repo add --no-prepare with no login of gh reads the repository as the builder App, creates the missing labels with its token, adds the repository and never prints the token", async () => {
 	const { world } = noLoginOfGh();
 	builderInstalledOn(["alpha", "gamma"]);
 	assert.equal(await dispatch(NO_PREPARE, world.parts), 0);
@@ -58,7 +58,7 @@ test("limen repo add --no-prepare with no login of gh reads the repository as th
 	assert.ok(reads.every((call) => call.environment?.GH_TOKEN === TOKEN_OF_THE_BUILDER));
 });
 
-test("limen repo add --no-prepare with a login of gh reads and creates the labels as that login, and makes no App token", async () => {
+test("bimen repo add --no-prepare with a login of gh reads and creates the labels as that login, and makes no App token", async () => {
 	const world = machineWorld(github, { config: ONE, repositories: [repository("octo/gamma")] });
 	builderInstalledOn(["alpha", "gamma"]);
 	assert.equal(await dispatch(NO_PREPARE, world.parts), 0);
@@ -68,7 +68,7 @@ test("limen repo add --no-prepare with a login of gh reads and creates the label
 	assert.ok(world.gh.calls.every((call) => call.environment?.GH_TOKEN !== TOKEN_OF_THE_BUILDER));
 });
 
-test("limen repo add with no --no-prepare and no login of gh fails on gh, names --no-prepare, skips each check of the repository, makes no App token and writes nothing", async () => {
+test("bimen repo add with no --no-prepare and no login of gh fails on gh, names --no-prepare, skips each check of the repository, makes no App token and writes nothing", async () => {
 	const { world, before } = noLoginOfGh();
 	builderInstalledOn(["alpha", "gamma"]);
 	assert.equal(await dispatch(["repo", "add", "octo/gamma", "--yes"], world.parts), 1);
@@ -80,14 +80,14 @@ test("limen repo add with no --no-prepare and no login of gh fails on gh, names 
 		shown,
 	);
 	assert.ok(shown.includes("Reach It needs GitHub CLI, which failed."), shown);
-	assert.ok(shown.includes("Next: limen repo add octo/gamma Run it again after the fix above."), shown);
+	assert.ok(shown.includes("Next: bimen repo add octo/gamma Run it again after the fix above."), shown);
 	assert.deepEqual(github.tokenRequests, []);
 	assert.ok(!world.gh.calls.some((call) => call.environment?.GH_TOKEN === TOKEN_OF_THE_BUILDER));
 	assert.equal(readFileSync(world.configFile, "utf8"), before);
 	assert.deepEqual(labelCalls(world), []);
 });
 
-test("limen repo add --no-prepare with no login of gh and a builder App that is not installed fails on the reach with both reasons and the install link, and writes nothing", async () => {
+test("bimen repo add --no-prepare with no login of gh and a builder App that is not installed fails on the reach with both reasons and the install link, and writes nothing", async () => {
 	const { world, before } = noLoginOfGh();
 	assert.equal(await dispatch(NO_PREPARE, world.parts), 1);
 	const shown = flat(world.script.shown());
@@ -98,13 +98,13 @@ test("limen repo add --no-prepare with no login of gh and a builder App that is 
 		shown,
 	);
 	assert.ok(shown.includes("Issues It needs Reach, which failed."), shown);
-	assert.ok(shown.includes("Next: limen repo add octo/gamma --no-prepare Run it again after the fix above."), shown);
+	assert.ok(shown.includes("Next: bimen repo add octo/gamma --no-prepare Run it again after the fix above."), shown);
 	assert.equal(readFileSync(world.configFile, "utf8"), before);
 	assert.deepEqual(labelCalls(world), []);
 	assert.ok(!world.gh.calls.some((call) => call.argv.at(-1) === "repos/octo/gamma"));
 });
 
-test("limen repo add --no-prepare with no login of gh and no builder App fails on the builder App and on the reach, and writes nothing", async () => {
+test("bimen repo add --no-prepare with no login of gh and no builder App fails on the builder App and on the reach, and writes nothing", async () => {
 	const { world, before } = noLoginOfGh({ apps: [] });
 	assert.equal(await dispatch(NO_PREPARE, world.parts), 1);
 	const shown = flat(world.script.shown());

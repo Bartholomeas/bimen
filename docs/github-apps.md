@@ -5,13 +5,13 @@ You create two private Apps under your own account or organization. You don't in
 For a personal repository, replace `octo` with your GitHub login:
 
 ```sh
-limen apps create --owner octo
+bimen apps create --owner octo
 ```
 
 For a repository owned by an organization, **instead** run the following with the appropriate permission in that organization:
 
 ```sh
-limen apps create --owner octo --organization example-org
+bimen apps create --owner octo --organization example-org
 ```
 
 A private App belongs to the account that can install it. Don't make personal Apps public to work around an ownership mismatch. The current store holds one builder and one reviewer, not a catalog of pairs. Use separate OS users or hosts for separate owners with different pairs. Running the command again fills missing roles, not a second set.
@@ -21,7 +21,7 @@ A private App belongs to the account that can install it. Don't make personal Ap
 1. The command starts a temporary server on `127.0.0.1` and prints two local links. Use the same browser session you use to administer the target account. For a remote machine, [forward the port](deployment/vps.md) first.
 2. Open each link, inspect its manifest, and confirm creation on GitHub. GitHub redirects the browser to the local server. Keep that terminal open until **both** Apps are stored.
 3. Follow each installation link. Choose **only selected repositories**, initially just your private test repository. Verify that both installations cover it. Creating an App doesn't grant access to any repo.
-4. Check the owner, permissions and installation in GitHub. For your first task, [add the repository](getting-started.md#3-give-the-host-its-own-identities) before running `limen doctor`. If you change permissions later, the installation must also accept the change. Existing tokens may still reflect the old grant.
+4. Check the owner, permissions and installation in GitHub. For your first task, [add the repository](getting-started.md#3-give-the-host-its-own-identities) before running `bimen doctor`. If you change permissions later, the installation must also accept the change. Existing tokens may still reflect the old grant.
 
 ## What each identity can do
 

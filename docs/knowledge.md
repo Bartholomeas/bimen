@@ -66,7 +66,7 @@ The owner of `north/game` requests those exact pins on its default branch. Add t
 }
 ```
 
-`north/renderer` can request `design` alone. `guest/game` gets neither. No request means no knowledge tools, even with a grant. A request missing any matching grant or valid file fails as a whole; there is no fallback to another source or revision. Run `limen doctor --repo north/game` on each machine before enabling work. Upgrade all readers before adding either field. An old reader rejects unknown fields.
+`north/renderer` can request `design` alone. `guest/game` gets neither. No request means no knowledge tools, even with a grant. A request missing any matching grant or valid file fails as a whole; there is no fallback to another source or revision. Run `bimen doctor --repo north/game` on each machine before enabling work. Upgrade all readers before adding either field. An old reader rejects unknown fields.
 
 ## Inside a run
 

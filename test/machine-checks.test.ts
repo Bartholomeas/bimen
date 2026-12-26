@@ -96,7 +96,7 @@ test("the node check compares the running Node with the engines range of package
 	assert.deepEqual(await resultFor("22.9.0", ">=24"), {
 		status: "fail",
 		detail: "Node 22.9.0 runs this command; Limen needs >=24.",
-		fix: "Install Node 24 or later (for example: nvm install 24), then run limen doctor again.",
+		fix: "Install Node 24 or later (for example: nvm install 24), then run bimen doctor again.",
 	});
 	assert.equal((await resultFor("24.1.9", ">=24.2")).status, "fail");
 	assert.equal((await resultFor("24.1.0", "^24")).status, "fail");
@@ -114,7 +114,7 @@ test("the pi check runs pi --version and tells a missing program, a failing one 
 	assert.deepEqual(missing, {
 		status: "fail",
 		detail: "pi is not on PATH.",
-		fix: "Install Pi: npm install -g @earendil-works/pi-coding-agent, then run limen doctor again.",
+		fix: "Install Pi: npm install -g @earendil-works/pi-coding-agent, then run bimen doctor again.",
 	});
 	const failing = await piCheck(programAnswering({ status: 1, stdout: "", stderr: "\nError: bad config\n" })).run();
 	assert.equal(failing.detail, "pi --version ended with exit code 1: Error: bad config");

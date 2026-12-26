@@ -15,6 +15,7 @@ import {
 	runPublication,
 } from "../github/publication.ts";
 import { partsThatAskTheOwner } from "./act-owner.ts";
+import { recordCleanupClosure } from "./cleanup-closure.ts";
 import {
 	commentOfFailedPublication,
 	type EndOfARun,
@@ -36,7 +37,12 @@ import {
 	WRONG_TIP,
 } from "./pr-create.ts";
 import { stopProcessTree } from "./process.ts";
-import { type PublicationSource, recheckPublicationSource, recordPublication } from "./publication-receipt.ts";
+import {
+	type PublicationSource,
+	publicationSource,
+	recheckPublicationSource,
+	recordPublication,
+} from "./publication-receipt.ts";
 import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
@@ -88,13 +94,19 @@ function withoutWhatIsDone(tick: TickState, run: string, pullRequest: number | u
 
 type Writes =
 	| { readonly problem: string }
-	| { readonly wroteListedCommit: boolean; readonly pullRequest?: number; readonly created?: number };
+	| {
+			readonly wroteListedCommit: boolean;
+			readonly pullRequest?: number;
+			readonly created?: number;
+			readonly complete: boolean;
+			readonly endCommentId?: number;
+	  };
 type Documents = Writes & { readonly asks: boolean; readonly mark: EndOfARun["mark"] };
 
 const NO_HANDOFF_AND_NO_PROBLEM = "the run left no handoff";
 
 function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfThePlan): Writes {
-	const { tick, end, local } = publication;
+	const { tick, end, local, lock } = publication;
 	const { host, read } = tick;
 	try {
 		const plan = planPublication(host.templates, handoff, {
@@ -125,14 +137,30 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 				requireRecoveredPullRequest(publication, closed, number);
 			}
 		};
-		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId);
+		let endCommentId: number | undefined;
+		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId, (issue, id) => {
+			if (issue === lock.issue) {
+				endCommentId = id;
+			}
+		});
 		const wroteCommit = steps.some((step) => step.kind === "comment-on-pull-request");
 		const wroteListedCommit = wroteCommit && !facts.conflict && facts.listedHead === end.code.head;
 		if (problem) {
 			return { problem };
 		}
 		const created = opened && number && wroteCommit ? { created: number } : {};
-		return { wroteListedCommit, ...created, ...(number ? { pullRequest: number } : {}) };
+		return {
+			wroteListedCommit,
+			complete:
+				!facts.conflict &&
+				!opened?.recovered &&
+				!local.facts.prCreateAttempted &&
+				(!opensAPullRequest(handoff) || number !== undefined) &&
+				steps.length === plan.length - Number(create !== undefined),
+			...created,
+			...(number ? { pullRequest: number } : {}),
+			...(endCommentId === undefined ? {} : { endCommentId }),
+		};
 	} catch (error) {
 		return { problem: `the publication stopped: ${messageOf(error)}` };
 	}
@@ -199,7 +227,7 @@ function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly sourc
 	if (local.facts.prCreateAttempted) {
 		return { head: local.facts.pushed, source: local.source };
 	}
-	let source = local.source;
+	let source = local.source ?? publicationSource(local.folder);
 	try {
 		const head = pushAndRemember(tick.host, local, (phase) => {
 			source = source && recheckPublicationSource(local.folder, source, phase === "after");
@@ -264,11 +292,26 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 		return `ended ${action.run}: ${end.mark.outcome}, but ${documents.problem}; the label needs-owner is set`;
 	}
 	if (released && source && completedAt < lock.data.expiresAt) {
+		recordCompletedPublication(publication, documents, source, completedAt);
+	}
+	return `published ${action.run}: ${end.mark.outcome}`;
+}
+
+function recordCompletedPublication(
+	publication: Publication,
+	documents: Exclude<ReturnType<typeof writeTheDocuments>, { problem: string }>,
+	source: NonNullable<ReturnType<typeof pushed>["source"]>,
+	completedAt: number,
+) {
+	const { tick, local, end } = publication;
+	if (local.source) {
 		const created = documents.created !== undefined && listedAfterCreation(publication, documents.created);
 		if (documents.wroteListedCommit || created) {
 			const facts = created ? { ...local.facts, prCreateAttempted: true as const } : local.facts;
 			recordPublication(tick, { ...local, facts }, end, source, completedAt);
 		}
 	}
-	return `published ${action.run}: ${end.mark.outcome}`;
+	if (documents.complete) {
+		recordCleanupClosure(publication, source, completedAt, documents.endCommentId);
+	}
 }

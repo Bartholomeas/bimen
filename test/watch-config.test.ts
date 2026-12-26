@@ -22,7 +22,7 @@ const A_PROCESS_THAT_DOES_NOT_EXIST = 2_147_483_646;
 const KNOWN = "repositories, pushOnEvents, taskOwnerIds, machine, places, limits, engine";
 const A_DAY_MS = 86_400_000;
 
-test("a wrong configuration file names its field, and limen watch exits with 4 before any call to GitHub", async () => {
+test("a wrong configuration file names its field, and bimen watch exits with 4 before any call to GitHub", async () => {
 	const cases: [string, string][] = [
 		[
 			JSON.stringify({ repositories: [ALPHA], limits: { leaseMs: 0 } }),
@@ -82,16 +82,16 @@ test("a wrong configuration file names its field, and limen watch exits with 4 b
 		writeFileSync(world.configFile, content);
 		assert.equal(await world.watch(), 4, content);
 		assert.equal(world.lines.length, 1, world.lines.join("\n"));
-		assert.ok(world.lines[0]?.startsWith(`limen: ${world.configFile}: ${said}`), `${content}\n${world.lines[0]}`);
+		assert.ok(world.lines[0]?.startsWith(`bimen: ${world.configFile}: ${said}`), `${content}\n${world.lines[0]}`);
 		assert.deepEqual(world.calls, []);
 	}
 	const notJson = watchWorld([ALPHA]);
 	writeFileSync(notJson.configFile, "{ repositories");
 	assert.equal(await notJson.watch(), 4);
-	assert.match(notJson.lines[0] ?? "", /^limen: .+config\.json is not JSON: /);
+	assert.match(notJson.lines[0] ?? "", /^bimen: .+config\.json is not JSON: /);
 	const missing = watchWorld([ALPHA]);
 	assert.equal(await missing.watch(), 4);
-	assert.deepEqual(missing.lines, [`limen: The configuration file ${missing.configFile} does not exist.`]);
+	assert.deepEqual(missing.lines, [`bimen: The configuration file ${missing.configFile} does not exist.`]);
 	assert.deepEqual([notJson.calls, missing.calls], [[], []]);
 });
 
@@ -258,7 +258,7 @@ test("one watch for one runs folder: a second watch ends at once with one line a
 	assert.equal(await world.watch(), 0);
 	assert.deepEqual(await Promise.all(beside.codes), [0]);
 	assert.deepEqual(beside.lines, [
-		`limen: Another limen watch (process ${process.pid}) runs on ${world.runsRoot}, so this one does not start.`,
+		`bimen: Another bimen watch (process ${process.pid}) runs on ${world.runsRoot}, so this one does not start.`,
 	]);
 	assert.equal(beside.calls, 0);
 	const lock = join(world.runsRoot, WATCH_LOCK_FILE);
@@ -267,7 +267,7 @@ test("one watch for one runs folder: a second watch ends at once with one line a
 	const lines: string[] = [];
 	const after = { ...world.parts, print: (line: string) => lines.push(withoutItsTime(line)) };
 	assert.equal(await watchCommand([], after, AbortSignal.abort()), 0);
-	assert.match(lines[0] ?? "", /^limen watch on studio: /);
+	assert.match(lines[0] ?? "", /^bimen watch on studio: /);
 	assert.equal(existsSync(lock), false);
 });
 

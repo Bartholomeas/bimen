@@ -59,7 +59,7 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"  ✓ pass     Reviewer App   limen-reviewer-octo (App 5202); its key is in the",
 	"                            key folder ~/.config/limen/keys.",
 	"  - skipped  Engine         Not run: it asks the model one short question. Run:",
-	"                            limen doctor --engine",
+	"                            bimen doctor --engine",
 	"",
 	"octo/alpha",
 	"  ✓ pass     Reach          Private; the default branch is main. Read as octo,",
@@ -90,7 +90,7 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"  ✓ pass     Reviewer App   limen-reviewer-octo is installed here.",
 	"  ! warning  Labels         run:mac is missing, so an issue cannot ask this",
 	"                            machine for a run with it.",
-	"                            fix: limen repo add octo/beta creates it.",
+	"                            fix: bimen repo add octo/beta creates it.",
 	"  ✓ pass     Rule file      Review: when a pull request or its issue has the",
 	"                            label review, which a run can ask for. Merge: by",
 	"                            code, after an approval or when no review is needed.",
@@ -106,23 +106,23 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"                                 https://github.com/octo/beta/settings/environments",
 	"  ! warning  Instructions   No .github/limen.md: an agent that is not a run does",
 	"                            not learn how to hand work to Limen.",
-	"                            fix: limen repo add octo/beta offers it in a pull",
+	"                            fix: bimen repo add octo/beta offers it in a pull",
 	"                                 request.",
 	"",
 	"26 of 31 checks passed; 4 warnings, 1 skipped.",
 	"",
 	"Next:",
-	"  limen watch  Start the loop of this machine.",
+	"  bimen watch  Start the loop of this machine.",
 	"",
 ].join("\n");
 
-test("limen doctor shows the machine and each repository of the configuration as groups, a summary and the next step", async () => {
+test("bimen doctor shows the machine and each repository of the configuration as groups, a summary and the next step", async () => {
 	const world = twoRepositories();
 	assert.equal(await dispatch(["doctor"], world.parts), 0);
 	assert.equal(world.script.shown(), TRANSCRIPT_OF_TWO_REPOSITORIES);
 });
 
-test("limen doctor makes 17 requests to GitHub for two repositories, each a read, and none of them writes", async () => {
+test("bimen doctor makes 17 requests to GitHub for two repositories, each a read, and none of them writes", async () => {
 	const world = twoRepositories();
 	assert.equal(await dispatch(["doctor", "--json"], world.parts), 0);
 	const ghRequests = world.gh.calls.filter((call) => call.argv[0] === "api");
@@ -174,7 +174,7 @@ test("an App that is installed on the owner but not on the repository gets the l
 		"                            fix: Add octo/demo to the installation:",
 		"                                 https://github.com/settings/installations/778",
 	]);
-	assert.ok(lines.includes("  limen doctor --repo octo/demo  Run it again after the fix above."), world.script.shown());
+	assert.ok(lines.includes("  bimen doctor --repo octo/demo  Run it again after the fix above."), world.script.shown());
 	const organization = machineWorld(github, { config: TWO, repositories: [repository("acme/tool")] });
 	github.appInstallations.push({ appId: 5101, id: 901, login: "acme", type: "Organization", repositories: [] });
 	assert.equal(await dispatch(["doctor", "--repo", "acme/tool"], organization.parts), 1);
@@ -197,13 +197,13 @@ test("with no configuration the doctor checks no repository, fails with one line
 		"8 of 11 checks passed; 1 failed, 1 warning, 1 skipped.",
 		"",
 		"Next:",
-		"  limen doctor  Run it again after each fix above.",
+		"  bimen doctor  Run it again after each fix above.",
 		"",
 	]);
 	assert.deepEqual(github.requests, []);
 });
 
-test("limen doctor --json prints the results as JSON and nothing else, and a wrong flag or name ends with exit code 2", async () => {
+test("bimen doctor --json prints the results as JSON and nothing else, and a wrong flag or name ends with exit code 2", async () => {
 	const world = twoRepositories();
 	assert.equal(await dispatch(["doctor", "--json"], world.parts), 0);
 	const report = JSON.parse(world.script.shown());
@@ -213,11 +213,11 @@ test("limen doctor --json prints the results as JSON and nothing else, and a wro
 		report.repositories.map((group: { repository: string; checks: unknown[] }) => group.repository),
 		["octo/alpha", "octo/beta"],
 	);
-	assert.deepEqual(report.next, { command: "limen watch", why: "Start the loop of this machine." });
+	assert.deepEqual(report.next, { command: "bimen watch", why: "Start the loop of this machine." });
 	for (const [argv, said] of [
-		[["doctor", "--jsn"], "limen: Unknown option '--jsn'\n"],
-		[["doctor", "extra"], "limen: Unexpected argument 'extra'. This command does not take positional arguments\n"],
-		[["doctor", "--repo", "alpha"], 'limen: "alpha" is not owner/name, for example octo/alpha.\n'],
+		[["doctor", "--jsn"], "bimen: Unknown option '--jsn'\n"],
+		[["doctor", "extra"], "bimen: Unexpected argument 'extra'. This command does not take positional arguments\n"],
+		[["doctor", "--repo", "alpha"], 'bimen: "alpha" is not owner/name, for example octo/alpha.\n'],
 	] as const) {
 		const wrong = machineWorld(github);
 		assert.equal(await dispatch(argv, wrong.parts), 2);
@@ -249,7 +249,7 @@ test("a check that needs a failed check is skipped with that reason: with no gh 
 			],
 		);
 	}
-	assert.deepEqual(report.next, { command: "limen doctor", why: "Run it again after each fix above." });
+	assert.deepEqual(report.next, { command: "bimen doctor", why: "Run it again after each fix above." });
 });
 
 test("the doctor never shows the token of the owner: not the one that gh auth token prints, and not the one that GH_TOKEN holds, as text or as JSON", async () => {
@@ -282,7 +282,7 @@ test("with no builder App the builder check fails with the command that creates 
 	assert.match(builder.detail, /apps\.json names no builder App\.$/);
 	assert.equal(
 		builder.fix,
-		"limen apps create --owner octo, or copy ~/.config/limen/apps.json and the folder ~/.config/limen/keys from a machine that has the Apps",
+		"bimen apps create --owner octo, or copy ~/.config/limen/apps.json and the folder ~/.config/limen/keys from a machine that has the Apps",
 	);
 	const reviewer = report.checks.find((check: { id: string }) => check.id === "reviewer");
 	assert.equal(reviewer.status, "warning");
@@ -295,7 +295,7 @@ test("with no builder App the builder check fails with the command that creates 
 		["It needs Builder App, which failed.", "No reviewer App is stored on this machine."],
 	);
 	assert.deepEqual(report.next, {
-		command: "limen apps create --owner octo",
+		command: "bimen apps create --owner octo",
 		why: "Create the two GitHub Apps of Limen, once for each account.",
 	});
 	assert.deepEqual(github.requests, []);

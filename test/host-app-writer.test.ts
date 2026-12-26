@@ -127,7 +127,7 @@ test(
 		const notInstalled = appCommandWorld(api, { installedOn: "someone-else" });
 		assert.equal(await notInstalled.run(), EXIT_WHEN_NO_BUILDER_APP_IS_STORED);
 		assert.deepEqual(notInstalled.lines, [
-			`limen: The builder App ${BUILDER.slug} gives no token for ${REPOSITORY}: The App is not installed on octo. Install it there first.`,
+			`bimen: The builder App ${BUILDER.slug} gives no token for ${REPOSITORY}: The App is not installed on octo. Install it there first.`,
 		]);
 		assert.deepEqual(notInstalled.used, []);
 		assert.deepEqual(readdirSync(notInstalled.world.runsRoot), []);
@@ -247,7 +247,7 @@ test("the bot user of an App comes from GitHub, and a failed lookup names the st
 	});
 });
 
-test("only bin/main.ts wires the real secret store and the real GitHub API into limen watch", () => {
+test("only bin/main.ts wires the real secret store and the real GitHub API into bimen watch", () => {
 	const real = ["fileStore(", "GITHUB_API"];
 	const sources = sourceFilesIn(["host", "github", "cli", "machine"]);
 	const wired = sources.filter((path) => real.some((name) => readFileSync(join(root, path), "utf8").includes(name)));

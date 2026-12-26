@@ -1,8 +1,8 @@
 # Apps: the two GitHub Apps and their tokens
 
-Limen writes to GitHub as two GitHub Apps: the builder and the reviewer. The command `limen apps create` (`node bin/limen.ts apps create`, or `npm run limen -- apps create`) creates both through GitHub's manifest flow. Its code is `apps/create.ts`. `apps/token.ts` makes a short-lived token for an App. The code is in `apps/`, and each rule on this page has a test in `test/apps-*.test.ts`.
+Limen writes to GitHub as two GitHub Apps: the builder and the reviewer. The command `bimen apps create` (`node bin/limen.ts apps create`, or `npm run bimen -- apps create`) creates both through GitHub's manifest flow. Its code is `apps/create.ts`. `apps/token.ts` makes a short-lived token for an App. The code is in `apps/`, and each rule on this page has a test in `test/apps-*.test.ts`.
 
-**ran**: `limen apps create` made both Apps on the real GitHub, for a personal account. The ids of the Apps are in `apps.json` of the configuration folder. `limen watch` writes as the builder App ("How a run gets its token" below). The tests run the whole flow against a fake GitHub on `127.0.0.1`.
+**ran**: `bimen apps create` made both Apps on the real GitHub, for a personal account. The ids of the Apps are in `apps.json` of the configuration folder. `bimen watch` writes as the builder App ("How a run gets its token" below). The tests run the whole flow against a fake GitHub on `127.0.0.1`.
 
 ## What the owner does
 
@@ -42,7 +42,7 @@ What this costs: the token of the reviewer App can push code and create referenc
 
 So the builder App can merge a pull request that the reviewer App approved, and it cannot merge a pull request with no approval when the branch requires a review.
 
-`checks` and `statuses` came later than the other rows, because merge by code reads the checks of a pull request. The manifest asks for both, so `limen apps create` gives the permissions to a new App at once, and its first installation has them. The manifest flow only creates an App: it changes no App that exists. An App that exists gets a new permission when its owner adds it on the App page ("Permissions & events"). GitHub then asks each installation of that App to accept the new permission, and the permission does not work on an installation until its account accepts it. Without the two permissions, an App cannot read the checks of a private repository.
+`checks` and `statuses` came later than the other rows, because merge by code reads the checks of a pull request. The manifest asks for both, so `bimen apps create` gives the permissions to a new App at once, and its first installation has them. The manifest flow only creates an App: it changes no App that exists. An App that exists gets a new permission when its owner adds it on the App page ("Permissions & events"). GitHub then asks each installation of that App to accept the new permission, and the permission does not work on an installation until its account accepts it. Without the two permissions, an App cannot read the checks of a private repository.
 
 No App has `workflows`, `administration` or `secrets`, and no App writes `actions`. A run must not change a workflow, the settings or the protection of a repository, or a secret. A test fails when a manifest holds any permission outside this table.
 
@@ -74,14 +74,14 @@ The key never goes to standard output, to an error message, to a page of the loc
 - `appJwt(appId, privateKeyPem, now)` signs a JSON Web Token with RS256 through `node:crypto`. Claims: `iat` = now − 60 s, `exp` = now + 540 s, so the whole window is 600 s; `iss` = the App id.
 - `installationToken({ appId, privateKeyPem, owner, repositories, api })` lists the installations of the App with the JWT (`GET /app/installations`, 100 on a page, page after page), takes the one whose account login is the owner (case does not matter), and asks for a token for the named repositories (`POST /app/installations/<id>/access_tokens` with `{"repositories": [...]}`). A repository is named without its owner, and a token names 1 to 500 of them; else it stops before any request.
 - An error names the status and the message of GitHub, and never the JWT or the token.
-- `tokenForRun({ role, owner, repositories, appsFile, store, api })` in `apps/token.ts` gives a run the token of its role. It reads the id of the App from `apps.json`, reads the key from the store under the name of the App, and returns the answer of `installationToken`. An App that `apps.json` does not name stops with an error that names the file and the command `limen apps create`, before any request. A key that the store does not hold stops with the reason of the store. A test captures standard output and standard error and the error messages, and finds no token, no line of a key and no JWT in them.
-- `tokenForRun` and `limen watch` both call `tokenForStoredApp` with the App they read. It gets the key and asks for a token without reading `apps.json` again.
+- `tokenForRun({ role, owner, repositories, appsFile, store, api })` in `apps/token.ts` gives a run the token of its role. It reads the id of the App from `apps.json`, reads the key from the store under the name of the App, and returns the answer of `installationToken`. An App that `apps.json` does not name stops with an error that names the file and the command `bimen apps create`, before any request. A key that the store does not hold stops with the reason of the store. A test captures standard output and standard error and the error messages, and finds no token, no line of a key and no JWT in them.
+- `tokenForRun` and `bimen watch` both call `tokenForStoredApp` with the App they read. It gets the key and asks for a token without reading `apps.json` again.
 
 ## How a run gets its token
 
 `host/writer.ts` and `host/watch-hosts.ts`.
 
-1. Before its first tick, `limen watch` reads `apps.json`. With no builder App in it, it starts nothing.
+1. Before its first tick, `bimen watch` reads `apps.json`. With no builder App in it, it starts nothing.
 2. Each writer calls `tokenForStoredApp` for the builder, and for the reviewer when configured. The token names only repositories of one owner. Each App has its own list.
 3. Each writer reads the bot user of the builder App once (`GET /users/<slug>[bot]`), for the login that a run mark must have and for the commit identity of the clone.
 4. Each `gh` and `git` call of the run gets the token of its actor as `GH_TOKEN`, in the environment of that child process only.
@@ -99,7 +99,7 @@ The key never goes to standard output, to an error message, to a page of the loc
 
 **The invariant:** a key of an App is read by no user but the owner of the folder, and by no command of a run. What protects it: the modes, against another user of the machine; on a Mac the profile of `sandbox-exec`, which denies each read in the configuration folder (`@HIDDEN@`; `test/sandbox-rules.test.ts` reads a key file from inside and is refused); on Linux the sandbox `bwrap`, which never binds the configuration folder and covers it with an empty folder when a read-only folder holds it. What does not: any program that runs as the same user outside the sandbox, for example Pi, the bridge, or a tool that the owner starts. So the machine should be one that only Limen uses.
 
-**Copy the files to the machine.** You can put them in place by hand or with `scp`. Both `limen doctor` and `limen watch` read these two kinds of file directly:
+**Copy the files to the machine.** You can put them in place by hand or with `scp`. Both `bimen doctor` and `bimen watch` read these two kinds of file directly:
 
 - `~/.config/limen/apps.json`: `{"builder": {"id": <App id>, "slug": "<slug>", "name": "<name>"}, "reviewer": {…}}`, the reviewer optional;
 - `~/.config/limen/keys/<name>.key`: the `.pem` file that GitHub gave for the App, under the name of the App (`encodeURIComponent`, so `limen-builder-octo.key`), mode 600, in the folder of mode 700.

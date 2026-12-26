@@ -3,7 +3,12 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { localChatFileIn } from "./local-chat-grant.ts";
 import { realPathOf } from "./path-guard.ts";
 import { referenceFolderOf } from "./references.ts";
-import type { CommandVariables, SandboxOfACommand, VariableThatTheCommandEnvironmentSets } from "./sandbox-settings.ts";
+import type {
+	CommandVariables,
+	SandboxOfACommand,
+	SandboxSettings,
+	VariableThatTheCommandEnvironmentSets,
+} from "./sandbox-settings.ts";
 import { workFolderOf } from "./work-folder.ts";
 
 type DeveloperTools = { readonly folder: string; readonly sdk?: string };
@@ -382,6 +387,7 @@ export function commandEnvironment(
 	host: Readonly<Record<string, string | undefined>>,
 	sandbox: SandboxOfACommand,
 	ofTheMachine: CommandVariables,
+	managedE2e: SandboxSettings["managedE2e"] = undefined,
 ): Record<string, string> {
 	const fixed = Object.entries(valuesOfTheFixedNames(plan, host)).flatMap(([name, value]) =>
 		value === undefined ? [] : [[name, value]],
@@ -390,6 +396,7 @@ export function commandEnvironment(
 	return {
 		...ofTheSharedFolder,
 		...ofTheMachine,
+		...(sandbox === "sandbox-exec" ? managedE2e : undefined),
 		...Object.fromEntries(fixed),
 		[INSIDE_THE_SANDBOX_VARIABLE]: sandbox,
 	};
