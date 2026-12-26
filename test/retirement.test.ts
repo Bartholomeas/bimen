@@ -337,7 +337,11 @@ test("legacy requires both the original receipt and clean work without a scaffol
 	rmSync(join(folder.record, CLEANUP_CLOSURE));
 	const receipt = join(folder.record, PUBLICATION_RECEIPT);
 	assert.ok(existsSync(receipt));
-	const preview = async (...flags: string[]) => (await command("preview", ...flags)).runs[0];
+	const preview = (...flags: string[]) =>
+		retryProcessRefusal(
+			async () => (await command("preview", ...flags)).runs[0],
+			(row) => row?.reason === "process",
+		);
 	assert.equal((await preview())?.reason, "legacy-excluded");
 	assert.equal((await preview("--legacy"))?.reason, "unknown-work-data");
 	rmSync(join(folder.work, FIXED_PROMPT_FILE));

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
@@ -321,7 +321,10 @@ test("watch retires a newly published builder while another run stays live", BUD
 
 test("a published reviewer is retired without a new pull request", BUDGET, async () => {
 	const review = reviewWorld(api, "Fake reviewer: approve");
-	const { world, github } = review;
+	const { world, github, bare } = review;
+	github.mergeIntoBase = ({ base, head }) => {
+		execFileSync("git", ["update-ref", `refs/heads/${base}`, `refs/heads/${head}`], { cwd: bare });
+	};
 	world.writeConfig(config);
 	const folder = world.folderOf("alpha-7-reviewer-2");
 	const watch = watchOn(world);
