@@ -15,6 +15,12 @@ export type Action =
 			readonly body: string;
 	  }
 	| {
+			readonly kind: "update-pull-request";
+			readonly actor: "builder";
+			readonly pullRequest: number;
+			readonly body: string;
+	  }
+	| {
 			readonly kind: "comment-on-pull-request";
 			readonly actor: Actor;
 			readonly head: string;
@@ -59,6 +65,12 @@ export function ghCommandFor(action: Action, repository: string): GhCommand {
 				stdin: action.body,
 			};
 		}
+		case "update-pull-request":
+			return {
+				actor: action.actor,
+				argv: ["api", "--method", "PATCH", `repos/${repository}/pulls/${action.pullRequest}`, "--field", "body=@-"],
+				stdin: action.body,
+			};
 		case "comment-on-pull-request":
 			return {
 				actor: action.actor,

@@ -41,7 +41,7 @@ import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
-type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "questionToTheOwner"> & {
+type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "previousBody" | "questionToTheOwner"> & {
 	readonly closed?: readonly number[];
 	readonly listedHead?: string;
 	readonly conflict?: boolean;
@@ -118,8 +118,13 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 		const existing = opened?.recovered || host.taskOwnerId ? number : facts.openPullRequest;
 		const { steps, commentId } = withoutWhatIsDone(tick, end.mark.run, existing, plan);
 		const recovering = host.taskOwnerId || opened?.recovered || local.facts.prCreateAttempted;
-		const check =
-			recovering && number !== undefined ? () => requireRecoveredPullRequest(publication, closed, number) : undefined;
+		const check = (action: PublicationStep) => {
+			if (action.kind === "update-pull-request") {
+				requireRecoveredPullRequest(publication, closed, action.pullRequest, facts.previousBody);
+			} else if (recovering && number !== undefined) {
+				requireRecoveredPullRequest(publication, closed, number);
+			}
+		};
 		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId);
 		const wroteCommit = steps.some((step) => step.kind === "comment-on-pull-request");
 		const wroteListedCommit = wroteCommit && !facts.conflict && facts.listedHead === end.code.head;

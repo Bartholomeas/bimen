@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { outcomesOf, type Role } from "../extension/roles.ts";
 import { fieldsOf, readObject, textIn, textOrEmpty } from "../github/api-json.ts";
 import { type CheckOnACommit, checksOn } from "../github/checks.ts";
-import { oneLine } from "../github/documents.ts";
+import { descriptionForReview, oneLine } from "../github/documents.ts";
 import { readPullRequest } from "../github/pull-requests.ts";
 import { ID_OF_THE_ISSUE_AS_INPUT, type InputText, type IssueRead, type IssueText } from "../github/read.ts";
 import { APPROVED, type Review } from "../github/reviews.ts";
@@ -259,7 +259,7 @@ function pullRequestText(host: Host, number: number) {
 	const base = fieldsOf(fields.base, `the base of ${what}`);
 	return {
 		title: textIn(fields, "title", what),
-		body: textOrEmpty(fields, "body").trim(),
+		body: descriptionForReview(textOrEmpty(fields, "body")),
 		base: `${textIn(base, "ref", what)} at commit ${textIn(base, "sha", what)}`,
 	};
 }

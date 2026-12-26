@@ -45,6 +45,7 @@ function listedPullRequestOf(value: unknown, repository: string) {
 	return {
 		number,
 		state,
+		body: typeof fields.body === "string" ? fields.body : "",
 		base: baseBranch,
 		target: textIn(target, "full_name", what),
 		head: sha,
@@ -97,7 +98,7 @@ export function pullRequestsOfTheRun(gh: Exec, repository: string, run: Publicat
 			(each !== pull && each.number === pull.number) ||
 			(each.fromThisRepository && each.branch === pull.branch && each.head !== pull.head),
 	);
-	return { closed, openPullRequest: pull.number, listedHead: pull.head, conflict };
+	return { closed, openPullRequest: pull.number, previousBody: pull.body, listedHead: pull.head, conflict };
 }
 
 export function checkDefaultBase(gh: Exec, repository: string, base: string): void {

@@ -41,6 +41,7 @@ test("the open pull request of a run comes from this repository to its default b
 	assert.deepEqual(read([[closed], [listed()]]), {
 		closed: [62],
 		openPullRequest: 64,
+		previousBody: "",
 		listedHead: HEAD,
 		conflict: false,
 	});
@@ -61,7 +62,13 @@ test("the open pull request of a run comes from this repository to its default b
 		assert.throws(() => read([[other]]), /pull request/);
 	}
 	const stale = listed({ head: { ref: run.branch, sha: OLDER, repo: { full_name: R } } });
-	assert.deepEqual(read([[stale]]), { closed: [], openPullRequest: 64, listedHead: OLDER, conflict: false });
+	assert.deepEqual(read([[stale]]), {
+		closed: [],
+		openPullRequest: 64,
+		previousBody: "",
+		listedHead: OLDER,
+		conflict: false,
+	});
 	assert.throws(() => read([[listed()]], { ...run, base: "old" }), /base/);
 	const match = read([[fork, toNext, byAPerson], [listed()]], { ...run, writer: "LIMEN-Builder-Octo[BOT]" });
 	assert.equal(match.openPullRequest, 64);

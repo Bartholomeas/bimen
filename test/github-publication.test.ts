@@ -60,7 +60,9 @@ test("a ready builder opens a pull request, puts its handoff in a comment on it 
 		title: "Chat keeps the draft",
 		body: [
 			"Closes #1712: [Chat keeps the draft](https://github.com/octo/alpha/issues/1712)",
-			"The result and what to check before you merge are in the comments below.",
+			"<!-- limen-summary:start -->",
+			ready.summary,
+			"<!-- limen-summary:end -->",
 			`---\n${LINE}`,
 		].join("\n\n"),
 	});
@@ -185,13 +187,10 @@ test("each document that a run writes ends with its origin line", () => {
 	}
 });
 
-test("model text reaches a comment, inert, and never a pull request description, where a closing keyword would close an issue at the merge", () => {
+test("model references are inert in both the PR description and the report comment", () => {
 	const loud = { ...ready, summary: "fixes #5, thanks @octo" };
 	const [description, handoffComment, issueComment] = bodiesOf(loud, run);
-	assert.equal(
-		description,
-		`Closes #1712: [Chat keeps the draft](https://github.com/octo/alpha/issues/1712)\n\nThe result and what to check before you merge are in the comments below.\n\n---\n${LINE}`,
-	);
+	assert.match(description ?? "", /^fixes `#5`, thanks `@octo`$/m);
 	assert.match(handoffComment ?? "", /^fixes `#5`, thanks `@octo`\n/);
 	assert.doesNotMatch(issueComment ?? "", /fixes|#5|@octo/);
 });
@@ -211,7 +210,7 @@ test("a secret in the summary of finish is removed before the publication: no co
 	const commands = steps.map((step) => ghCommandFor(actionOf(step, 34), "octo/alpha"));
 	assert.equal(commands.length, 10);
 	const withTheSummary = commands.filter((command) => command.stdin?.includes("It works with"));
-	assert.equal(withTheSummary.length, 4, "only the PR handoffs and reviews hold the summary");
+	assert.equal(withTheSummary.length, 6, "PR descriptions, handoffs and reviews hold the scrubbed summary");
 	for (const command of commands) {
 		const sent = [...command.argv, command.stdin ?? ""].join("\n");
 		assert.doesNotMatch(sent, /ghp_|hunter2/, sent);

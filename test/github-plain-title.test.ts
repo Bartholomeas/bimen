@@ -22,7 +22,8 @@ test("the title of a pull request uses the issue title alone, and acts on nothin
 		role: "builder",
 		model: "m high",
 	} as const;
-	const text = pullRequestFor(loadTemplates(), { number: 12, title: "Fixes #1: the draft" }, origin, "octo/app");
+	const ready = { role: "builder", outcome: "ready", summary: "Saved the draft." } as const;
+	const text = pullRequestFor(loadTemplates(), { number: 12, title: "Fixes #1: the draft" }, ready, origin, "octo/app");
 	assert.equal(text.title, `Fixes #${JOINER}1: the draft`);
 });
 

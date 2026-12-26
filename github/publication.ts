@@ -29,6 +29,7 @@ export type FinishedRun = {
 	readonly mark: EndedMark;
 	readonly review?: { readonly pullRequest: number; readonly commit: string };
 	readonly openPullRequest?: number;
+	readonly previousBody?: string;
 	readonly questionToTheOwner?: readonly string[];
 };
 type CommentThatNamesThePullRequest = {
@@ -48,17 +49,13 @@ function pullRequests(templates: TemplateFiles, handoff: Handoff, run: FinishedR
 	if (!opensAPullRequest(handoff)) {
 		return [];
 	}
-	const code: Action[] =
-		run.openPullRequest === undefined
-			? [
-					{
-						kind: "open-pull-request",
-						actor: "builder",
-						branch: run.code,
-						...pullRequestFor(templates, run.issue, run.origin, run.repository),
-					},
-				]
-			: [];
+	const code: Action[] = [];
+	const pull = pullRequestFor(templates, run.issue, handoff, run.origin, run.repository, run.previousBody);
+	if (run.openPullRequest === undefined) {
+		code.push({ kind: "open-pull-request", actor: "builder", branch: run.code, ...pull });
+	} else if (run.previousBody !== undefined && run.previousBody !== pull.body) {
+		code.push({ kind: "update-pull-request", actor: "builder", pullRequest: run.openPullRequest, body: pull.body });
+	}
 	const head = run.code.head;
 	const at = { repository: run.repository, commit: run.commit };
 	const body = pullRequestCommentFor(templates, run.issue, handoff, run.origin, at);
@@ -168,13 +165,13 @@ export function runPublication(
 	repository: string,
 	steps: readonly DocumentStep[],
 	opened?: number,
-	beforeWrite?: () => void,
+	beforeWrite?: (step: DocumentStep) => void,
 	recoveredCommentId?: number,
 ): string | undefined {
 	let pointer = { number: opened, commentId: recoveredCommentId };
 	for (const step of steps) {
 		const command = ghCommandFor(actionOf(step, pointer.number, pointer.commentId), repository);
-		beforeWrite?.();
+		beforeWrite?.(step);
 		const answer = runGhCommand(gh, command);
 		if (answer.status !== 0) {
 			return `gh ${command.argv.slice(0, 2).join(" ")} failed: ${firstLineOf(answer.stderr || answer.stdout)}`;

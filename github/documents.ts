@@ -146,14 +146,60 @@ export function textAboveTheOrigin(document: string): string {
 	return withNoRule.join("\n").trim();
 }
 
-export function pullRequestFor(files: TemplateFiles, issue: Issue, origin: Origin, repository: string) {
-	const values = { facts: issueFacts(issue) };
+const SUMMARY_START = "<!-- limen-summary:start -->";
+const SUMMARY_END = "<!-- limen-summary:end -->";
+const OLD_DESCRIPTION = "The result and what to check before you merge are in the comments below.";
+
+export function descriptionForReview(body: string) {
+	const start = body.indexOf(SUMMARY_START);
+	if (start === -1) {
+		return body.trim();
+	}
+	const end = body.indexOf(SUMMARY_END, start);
+	const rest = end === -1 ? "" : body.slice(end + SUMMARY_END.length);
+	return [body.slice(0, start).trim(), rest.trim()].filter(Boolean).join("\n\n");
+}
+
+function refreshSummary(previous: string, summary: string) {
+	const start = previous.indexOf(SUMMARY_START);
+	const end = previous.indexOf(SUMMARY_END);
+	if (start === -1 && end === -1) {
+		return [summary, previous.replace(OLD_DESCRIPTION, "").trim()].filter(Boolean).join("\n\n");
+	}
+	if (
+		start < 0 ||
+		end < start ||
+		start !== previous.lastIndexOf(SUMMARY_START) ||
+		end !== previous.lastIndexOf(SUMMARY_END)
+	) {
+		throw new Error("Cannot safely replace the marked summary in the pull request description.");
+	}
+	return previous.slice(0, start) + summary + previous.slice(end + SUMMARY_END.length);
+}
+
+export function pullRequestFor(
+	files: TemplateFiles,
+	issue: Issue,
+	handoff: BuilderHandoff,
+	origin: Origin,
+	repository: string,
+	previous = "",
+) {
+	const facts = issueFacts(issue);
+	const closing = `Closes ${issueNamed(repository, issue)}`;
+	const old = textAboveTheOrigin(previous.replaceAll("\r\n", "\n"));
+	const first = old.split("\n", 1)[0] ?? "";
+	const linked =
+		first.startsWith(`Closes #${issue.number}: [`) && first.endsWith(`](${issueUrlOf(repository, issue.number)})`);
+	const notes = first === `Closes #${issue.number}` || linked ? old.slice(first.length).trim() : old;
+	const report = handoffBody(files, "pull-request", facts, handoff).replace(
+		/\b(close[sd]?|fix(?:es|ed)?|resolve[sd]?)(?=:?\s+https?:\/\/)/gi,
+		(word) => `${word[0]}${WORD_JOINER}${word.slice(1)}`,
+	);
+	const summary = report ? `${SUMMARY_START}\n\n${report}\n\n${SUMMARY_END}` : "";
 	return {
-		title: oneLine(renderDocument(files, "pull-request.title", values)),
-		body: withOrigin(
-			[`Closes ${issueNamed(repository, issue)}`, renderDocument(files, "pull-request", values)],
-			origin,
-		),
+		title: oneLine(renderDocument(files, "pull-request.title", { facts })),
+		body: withOrigin([closing, refreshSummary(notes, summary)], origin),
 	};
 }
 

@@ -133,6 +133,9 @@ for (const [state, what, checks] of [
 				assert.equal(feedback("alpha-7-reviewer-3").outcome, "approve");
 				const marks = github.comments.map((comment) => comment.body).join("\n");
 				assert.match(marks, /"run":"alpha-7-builder-2"[^\n]*"outcome":"ready"/);
+				assert.match(pull.body, /^Closes #7: /);
+				assert.match(pull.body, /Run alpha-7-builder-2 ·/);
+				assert.ok(github.comments.some((comment) => comment.id === report.id && comment.body === report.body));
 				const reviews = pull.reviews.map((review) => [review.user.login, review.state, review.commit_id]);
 				assert.notEqual(fix.head(), made.head, "the builder run pushed a new head");
 				assert.deepEqual(reviews, [

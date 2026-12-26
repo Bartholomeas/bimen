@@ -99,7 +99,12 @@ function keepTheLocksInARemoteWithNoMadeUpBranch(world: ReturnType<typeof watchW
 	const git: Exec = (call) => {
 		const ofTheLocks = call.cwd?.endsWith(FOLDER_OF_THE_LOCKS_OF_A_MACHINE) === true;
 		const argv = call.argv.map((each) => (ofTheLocks && each === remoteOfTheBranches ? remoteOfTheLocks : each));
-		return gitOfTheMachine({ ...call, argv });
+		const result = gitOfTheMachine({ ...call, argv });
+		if (ofTheLocks && argv.includes("ls-remote") && argv.some((arg) => arg.startsWith("refs/heads/"))) {
+			const branches = succeeded(gitOfTheMachine(call), "git ls-remote of the run branch");
+			return { ...result, stdout: `${result.stdout}\n${branches}` };
+		}
+		return result;
 	};
 	Object.assign(world.parts, { git });
 	return remoteOfTheLocks;

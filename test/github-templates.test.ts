@@ -52,7 +52,7 @@ test("a changed template changes its document, and the lines that code owns stay
 		"documents/pull-request-comment": "## Handoff\n\n{{summary}}",
 		"documents/comment.builder.blocked": "The work is stuck.\n\n{{summary}}",
 	});
-	const pullRequest = pullRequestFor(templates, issue, origin, "octo/alpha");
+	const pullRequest = pullRequestFor(templates, issue, ready, origin, "octo/alpha");
 	assert.equal(pullRequest.title, "[1712] Chat keeps the draft");
 	assert.equal(
 		pullRequest.body,

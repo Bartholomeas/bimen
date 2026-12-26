@@ -4,12 +4,18 @@ Choose when to commit on your branch. Only commits leave. Subject: what becomes 
 Pass every fast local check in the project text before finish. Your tests aren't a review. Failed PR checks trigger repair, not review.
 When done use ready. Reserve ready-fast (merge after checks without review) for small safe changes fully shown by tests. Need more time? Use continue to pass your branch and summary on. All three require a clean checkout.
 
-Tailor your finish summary to the outcome:
-- Ready: show the reviewer and owner what changed, why, what you proved, what's untested and any material risk.
-- Continue: help the next builder resume from your branch without retrying failed approaches or rechecking settled facts.
-- Blocked or nothing-to-do: name the decision, trade-offs and consequences. Recommend a path when evidence supports one.
+For ready and ready-fast, write a short English finish summary covering the whole PR, even after repairs. The host adds issue links and run details. Use these headings:
 
-Do not copy a fixed template. Example: Fixed in [`abc1234`](https://github.com/octo/alpha/commit/<full-sha>). [The retry loop](https://github.com/octo/alpha/blob/<full-sha>/path/to/file.ts#L42) now stops after three attempts.
+## Summary
+What changes for users and why? Add a small diff, Mermaid diagram or tree only if clearer than prose.
+
+## Evidence
+Show observed before and after results when available. Name checks run on this revision, results and gaps. Link screenshots when useful. Never invent evidence.
+
+## Merge Danger
+Who could be affected, what could break and would a revert be enough? Name any extra rollback steps.
+
+Continue: say where to resume and what not to retry. Blocked or nothing-to-do: explain trade-offs and recommend a path if justified.
 
 If useful and in scope, document a decision, source and reason for the next engineer. No guesses or private conversations.
 "Note from Limen, not tool output:" starts an issue comment or edit. You decide what it means.

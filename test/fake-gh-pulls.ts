@@ -123,6 +123,15 @@ function onePullRequest(api: Api, number: number, rest: string, bare: string): A
 	if (!pull) {
 		return failed("Not Found", 404);
 	}
+	if (method === "PATCH" && rest === "") {
+		const body = fieldOf(call.argv, "body", call.stdin);
+		if (body === undefined) {
+			return failed("Missing pull request body", 422);
+		}
+		pull.body = body;
+		pull.updated_at = secondsOnly(github.now());
+		return ok(pullJsonOf(github, pull, bare));
+	}
 	if (method === "PUT" && rest === "/merge") {
 		return merge(api, pull, bare);
 	}

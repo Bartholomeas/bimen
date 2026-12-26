@@ -88,12 +88,12 @@ test(
 			"main",
 			"Add hello.txt",
 		]);
-		assert.equal(
-			pullRequest?.body,
-			`Closes #7: [Add hello.txt](https://github.com/${REPOSITORY}/issues/7)\n\nThe result and what to check before you merge are in the comments below.\n\n---\n${ORIGIN(RUN)}`,
-		);
 		const head = world.gitIn(world.bare, "rev-parse", "run/7");
 		const summary = "Added hello.txt. The issue asked for it.\n\n- `git log` shows the commit.";
+		assert.ok(pullRequest);
+		assert.ok(pullRequest.body.startsWith(`Closes #7: [Add hello.txt](https://github.com/${REPOSITORY}/issues/7)`));
+		assert.ok(pullRequest.body.includes(summary));
+		assert.ok(pullRequest.body.endsWith(ORIGIN(RUN)));
 		const commit = `Commit: [\`${head.slice(0, 7)}\`](https://github.com/${REPOSITORY}/commit/${head})`;
 		assert.equal(pullRequest?.comments[0], `${summary}\n\n${commit}\n\n---\n${ORIGIN(RUN)}`);
 		const [report, ...noStatusComment] = bodiesOnIssue(world.github);

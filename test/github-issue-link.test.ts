@@ -55,13 +55,19 @@ test("a title mentions nobody, references no other issue, and holds no closing k
 	assert.match(text, /Fixes `#7`, closes `octo\/alpha#8`, `GH-9` and https:&#47;&#47;github\.com/);
 });
 
-test("the description of a pull request closes its issue by the keyword and number at the start of its first line, then names the issue; it holds no other model text", () => {
-	const body = pullRequestFor(templates, { number: 5, title: "Fixes #7 for @octo" }, origin, REPOSITORY).body;
+test("only the host's first line closes an issue, even with closing references in the title and report", () => {
+	const ready = {
+		role: "builder",
+		outcome: "ready",
+		summary: "Fixes #8 and resolves https://github.com/octo/demo/issues/9",
+	} as const;
+	const body = pullRequestFor(templates, { number: 5, title: "Fixes #7 for @octo" }, ready, origin, REPOSITORY).body;
+	assert.doesNotMatch(body, /resolves https:/i);
 	const [first = "", ...rest] = body.split("\n");
 	assert.match(first, /^Closes #5: \[Fixes `#7` for `@octo`\]\(https:\/\/github\.com\/octo\/demo\/issues\/5\)$/);
 	assert.doesNotMatch(outsideCode(rest.join("\n")), /#\d|@\w/);
 	assert.equal(
-		pullRequestFor(templates, { number: 5, title: "" }, origin, REPOSITORY).body.split("\n")[0],
+		pullRequestFor(templates, { number: 5, title: "" }, ready, origin, REPOSITORY).body.split("\n")[0],
 		"Closes #5",
 	);
 });

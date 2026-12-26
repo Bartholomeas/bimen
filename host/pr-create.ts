@@ -21,12 +21,13 @@ export function pullRequestsOf({ tick: { host }, lock, end }: Publication) {
 }
 
 function afterCreate(publication: Publication, alreadyClosed: readonly number[]) {
-	const { closed, openPullRequest } = pullRequestsOf(publication);
+	const pulls = pullRequestsOf(publication);
+	const { closed } = pulls;
 	const newlyClosed = closed.find((number) => !alreadyClosed.includes(number));
 	if (newlyClosed !== undefined) {
 		throw new Error(`pull request #${newlyClosed} was closed during publication`);
 	}
-	return openPullRequest;
+	return pulls;
 }
 
 function unfinishedIssue({ tick: { host }, lock }: Publication) {
@@ -48,20 +49,32 @@ function beforeRecoveryWrite(publication: Publication, alreadyClosed: readonly n
 	if (unfinishedIssue(publication).needsOwner) {
 		throw new Error("the issue now has the label needs-owner");
 	}
-	const number = afterCreate(publication, alreadyClosed);
+	const pulls = afterCreate(publication, alreadyClosed);
 	requirePushedHead(publication);
-	return number;
+	return pulls;
 }
 
 export function requireRecoveredPullRequest(
 	publication: Publication,
 	alreadyClosed: readonly number[],
 	expected: number,
+	previousBody?: string,
 ) {
-	const number = beforeRecoveryWrite(publication, alreadyClosed);
+	const {
+		openPullRequest: number,
+		previousBody: current,
+		conflict,
+		listedHead,
+	} = beforeRecoveryWrite(publication, alreadyClosed);
 	if (number !== expected) {
 		const found = number === undefined ? "no open pull request" : `#${number}`;
 		throw new Error(`expected pull request #${expected}, but found ${found}`);
+	}
+	if (
+		previousBody !== undefined &&
+		(conflict || listedHead !== publication.end.code.head || current !== previousBody)
+	) {
+		throw new Error(`pull request #${expected} changed before its description could be updated`);
 	}
 }
 
@@ -109,7 +122,7 @@ export function openForPublication(publication: Publication, create: Creation, a
 	if ("opened" in first) {
 		return { number: first.opened, recovered: false };
 	}
-	const found = afterCreate(publication, alreadyClosed);
+	const found = afterCreate(publication, alreadyClosed).openPullRequest;
 	if (found !== undefined) {
 		return { number: found, recovered: true };
 	}
@@ -117,12 +130,12 @@ export function openForPublication(publication: Publication, create: Creation, a
 		throw new Error(first.problem);
 	}
 	checkDefaultBase(host.gh, host.repository, code.base);
-	const late = beforeRecoveryWrite(publication, alreadyClosed);
+	const late = beforeRecoveryWrite(publication, alreadyClosed).openPullRequest;
 	if (late !== undefined) {
 		return { number: late, recovered: true };
 	}
 	const second = createPullRequest(host.gh, create);
-	const number = afterCreate(publication, alreadyClosed);
+	const number = afterCreate(publication, alreadyClosed).openPullRequest;
 	if (number === undefined) {
 		const problem = "problem" in second ? second.problem : "no open pull request after gh pr create";
 		throw new Error(`${problem}; no further create will be attempted`);

@@ -63,18 +63,34 @@ function publish(gh: Exec) {
 const issueComment = (calls: readonly Call[]) =>
 	calls.find((call) => call.argv[0] === "issue" && call.argv[1] === "comment")?.stdin ?? "";
 
-test("ready and ready-fast link to the only copy of the brief on new and updated PRs", () => {
+test("ready and ready-fast publish the current brief and link the issue to the per-run report", () => {
 	const url = "https://github.com/octo/alpha/pull/34#issuecomment-567";
 	for (const outcome of ["ready", "ready-fast"] as const) {
 		for (const existing of [false, true]) {
 			const mark = { ...run.mark, outcome };
-			const finished = existing ? { ...run, mark, openPullRequest: 34 } : { ...run, mark };
+			const finished = existing ? { ...run, mark, openPullRequest: 34, previousBody: "Owner note." } : { ...run, mark };
 			const plan = planPublication(templates, { ...ready, outcome }, finished);
 			const { gh, calls } = ghThatPublishes("", `${url}\n`);
 			const steps = plan.filter((step) => step.kind !== "open-pull-request");
 			assert.equal(runPublication(gh, run.repository, steps, 34), undefined);
-			assert.equal(calls.length, 2);
-			assert.ok(calls[0]?.stdin?.includes(ready.summary));
+			const description = plan[0];
+			assert.ok(description?.kind === "open-pull-request" || description?.kind === "update-pull-request");
+			assert.ok(description.body.includes(ready.summary));
+			if (existing) {
+				assert.deepEqual(calls[0]?.argv, [
+					"api",
+					"--method",
+					"PATCH",
+					"repos/octo/alpha/pulls/34",
+					"--field",
+					"body=@-",
+				]);
+				assert.ok(calls[0]?.stdin?.includes("Owner note."));
+				assert.equal(calls[0]?.stdin, description.body);
+			}
+			assert.ok(
+				calls.find((call) => call.argv[0] === "pr" && call.argv[1] === "comment")?.stdin?.includes(ready.summary),
+			);
 			const end = issueComment(calls);
 			assert.ok(!end.includes(ready.summary));
 			assert.ok(end.startsWith(`${named} is ${existing ? "updated" : "open"}`));
@@ -83,6 +99,29 @@ test("ready and ready-fast link to the only copy of the brief on new and updated
 			assert.deepEqual(runMarkOf(end), mark);
 		}
 	}
+});
+
+test("repairs replace only the marked report, migrate old descriptions and skip unchanged writes", () => {
+	const [created] = planPublication(templates, ready, run);
+	assert.ok(created?.kind === "open-pull-request");
+	const legacy = "The result and what to check before you merge are in the comments below.";
+	const revised = {
+		...ready,
+		summary:
+			"## Summary\n\nRestore drafts.\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n## Evidence\n\nTests passed.\n\n## Merge Danger\n\nRevert to undo.",
+	};
+	const repair = (previousBody: string) =>
+		planPublication(templates, revised, { ...run, openPullRequest: 34, previousBody });
+	for (const previous of [created.body, `Closes #1712\n\n${legacy}`]) {
+		const [updated] = repair(previous.replace("\n\n", "\n\nOwner note.\n\n"));
+		assert.ok(updated?.kind === "update-pull-request");
+		assert.ok(updated.body.includes(revised.summary));
+		assert.ok(updated.body.includes("Owner note."));
+		assert.ok(!updated.body.includes(legacy) && !updated.body.includes(ready.summary));
+		assert.equal(updated.body.match(/^Closes #1712/gm)?.length, 1);
+		assert.equal(repair(updated.body)[0]?.kind, "comment-on-pull-request");
+	}
+	assert.throws(() => repair(created.body.replace("<!-- limen-summary:end -->", "")), /Cannot safely replace/);
 });
 
 test("missing or mismatched handoff URLs link only to the PR that the publication opened", () => {

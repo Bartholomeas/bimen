@@ -89,11 +89,11 @@ test("handoffs, reviews and recovery comments never print a bare commit or guess
 	}
 });
 
-test("the description of the pull request holds facts only, and points to the comments", () => {
-	assert.equal(
-		pullRequestFor(templates, issue, originOf("builder"), "octo/alpha").body,
-		`Closes #4: [cache_matrix test is red](https://github.com/octo/alpha/issues/4)\n\nThe result and what to check before you merge are in the comments below.\n\n${end("builder")}`,
-	);
+test("the description shows the builder report between the issue link and the run origin", () => {
+	const { body } = pullRequestFor(templates, issue, ready, originOf("builder"), at.repository);
+	assert.ok(body.startsWith("Closes #4: [cache_matrix test is red](https://github.com/octo/alpha/issues/4)\n\n"));
+	assert.ok(body.includes(ready.summary));
+	assert.ok(body.endsWith(end("builder")));
 });
 
 const pull = { repository: at.repository, number: 34, updated: false, commentId: 56 };
@@ -127,10 +127,10 @@ test("the comment on the issue of a builder that ended ready-fast names the pull
 	assert.equal(commentFor(templates, readyFast, issue, originOf("builder")), `${unlinked}\n\n${end("builder")}`);
 });
 
-test("the PR description and ready issue templates receive facts only", () => {
+test("the PR title and ready issue templates receive facts only", () => {
 	const documents = new Map(templates.documents);
 	for (const name of [
-		"pull-request",
+		"pull-request.title",
 		"comment.builder.ready",
 		"comment.builder.ready-fast",
 		"comment.builder.ready.unlinked",
@@ -138,7 +138,7 @@ test("the PR description and ready issue templates receive facts only", () => {
 		documents.set(name, "{{summary}}");
 	}
 	const origin = originOf("builder");
-	assert.throws(() => pullRequestFor({ documents }, issue, origin, at.repository), /The fact "summary"/);
+	assert.throws(() => pullRequestFor({ documents }, issue, ready, origin, at.repository), /The fact "summary"/);
 	for (const outcome of ["ready", "ready-fast"] as const) {
 		for (const target of [pull, undefined]) {
 			assert.throws(
@@ -249,6 +249,7 @@ test("the templates of the package have no component, and the summary is the onl
 		"comment.builder.blocked",
 		"comment.builder.continue",
 		"comment.builder.nothing-to-do",
+		"pull-request",
 		"pull-request-comment",
 		"review.approve",
 		"review.request-changes",
