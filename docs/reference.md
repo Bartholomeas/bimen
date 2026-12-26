@@ -487,7 +487,7 @@ One gate decides the next step of each open pull request of a run, under each ru
 
 A passing result can be remembered while a PR waits. Immediately before a merge, the host confirms the clean head, rereads its check runs and commit statuses, then confirms the branch tip. A pending, failed or unreadable result stops the merge request. The request names the exact head. These reads and the write are not atomic; GitHub enforces its own protections when it receives the request.
 
-When the pull request has a conflict with the base branch, is behind the base, or has a failed check, code starts a builder run to fix it. No comment from you is necessary. The first message of that run holds what GitHub reports: the merge state, and the name, the conclusion and the link of each failed check. A review that asks for changes starts a builder run in the same way, with the text of the review. A request of a person pays for at most 8 runs on an issue, and then Limen sets `needs-owner`. A new head gets its checks and its review again before the merge. When a builder run dies, code merges nothing and starts no review until the next builder run ends ready. When the gate has nothing to fix, a review starts when one is due, and then code merges by the rule.
+When the pull request has a conflict with the base branch, is behind the base, or has a failed check, code starts a builder run to fix it. No comment from you is necessary. The first message of that run holds what GitHub reports: the merge state, and the name, the conclusion and the link of each failed check. A review that asks for changes starts a builder run in the same way, with the text of the review. A repair can end ready with no new commit, for example when only a person can fix the check. When the run that ended ready before it left the same head, and no new comment or review came between the two, code starts no other run for that blocker: it sets `needs-owner` and asks you. A request of a person pays for at most 8 runs on an issue, and then Limen sets `needs-owner`. A new head gets its checks and its review again before the merge. When a builder run dies, code merges nothing and starts no review until the next builder run ends ready. When the gate has nothing to fix, a review starts when one is due, and then code merges by the rule.
 
 ## Labels and stops
 
@@ -531,7 +531,7 @@ Limen sets `needs-owner` when:
 - a run ends blocked, or a builder finds nothing to do;
 - the request needs another run but has used its budget: 8 runs by default across all machines. Every run except `stopped` counts, including `continue` and a death before the first tool call. Your answer gives a fresh budget. While runs remain, a death delays the next attempt by 1, 3 and then 10 minutes, or not at all after another machine took over an expired lease;
 - the reviewer asked for changes more times than `mostReviewRounds`;
-- the pull request still conflicts with the base, is behind it, or has failed checks when the runs of the request are used up;
+- the pull request still conflicts with the base, is behind it, or has failed checks when the runs of the request are used up, or after a repair that made no new commit;
 - the pull request is ready, and it changes a file that code never merges: you merge it by hand;
 - the publication failed, for example because the push was refused;
 - the project text of the repository cannot be built.

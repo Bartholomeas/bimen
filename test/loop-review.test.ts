@@ -270,6 +270,8 @@ test("a builder run that no new input started and that ended ready with the head
 	const moved = [ready(1, "h1"), ready(2, "h2")];
 	assert.deepEqual(decided(issue({ runs: moved, landing: failing("h2") })), [fixStart(3, "checks-failed")]);
 	assert.deepEqual(decided(issue({ runs: noop, landing: failing("h3") })), [fixStart(3, "checks-failed")]);
+	const thenStopped = [...noop, run(3, "builder", "stopped", 5)];
+	assert.deepEqual(decided(issue({ runs: thenStopped, landing: failing("h1") })), [fixStart(4, "checks-failed")]);
 	const answer: Input = { id: "c9", kind: "answer", at: 9 };
 	const answered = [ready(1, "h1"), ready(2, "h1", 9)];
 	assert.deepEqual(decided(issue({ inputs: [request, answer], runs: answered, landing: failing("h1") })), [

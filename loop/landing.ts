@@ -102,6 +102,13 @@ function newestRunDiedOnAPullRequest(issue: IssueView): RunMark | undefined {
 	return newest?.outcome === OUTCOME_OF_A_DEAD_RUN && aRunEndedReady(issue) ? newest : undefined;
 }
 
+export function newestBuilderRunThatRepairedNothing(issue: IssueView, head: string): RunMark | undefined {
+	const [before, newest] = builderRunsOf(issue).filter(endedReady).slice(-2);
+	const headStayed = before?.commit === head && newest?.commit === head;
+	const noNewInput = newest?.sawUpTo === before?.sawUpTo;
+	return headStayed && noNewInput && newest === newestBuilderRun(issue) ? newest : undefined;
+}
+
 export function builderRunWhoseTaskGoesOn(issue: IssueView): RunMark | undefined {
 	const newestWithAHandoff = issue.runs.filter(handledInput).at(-1);
 	const goesOn = newestWithAHandoff !== undefined && endedWithContinue(newestWithAHandoff);

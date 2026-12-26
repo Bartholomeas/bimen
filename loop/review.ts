@@ -4,6 +4,7 @@ import {
 	builderRunThatDiedAndNoRunFollowed,
 	builderRunWhoseTaskGoesOn,
 	isAtTheGate,
+	newestBuilderRunThatRepairedNothing,
 	pullRequestThatAReviewIsDueFor,
 	stepOfTheGate,
 	theGateIsClear,
@@ -115,6 +116,19 @@ function questionAtTheGate(
 	return { ...question, reason: `${question.reason}, and ${blocker}` };
 }
 
+function questionAfterARepairThatChangedNothing(
+	issue: IssueView,
+	pullRequest: PullRequestView,
+	due: StartOfTheGate,
+): QuestionToTheOwner | undefined {
+	if (due === "review" || due === "builder-run-after-a-stop") {
+		return undefined;
+	}
+	const idle = newestBuilderRunThatRepairedNothing(issue, pullRequest.head);
+	const blocker = `the pull request #${pullRequest.number} has ${WHAT_A_BLOCKER_IS[due]}`;
+	return idle && { reason: `the builder run ${idle.run} ended ready with no new commit, and ${blocker}` };
+}
+
 function workOnThePullRequest(pullRequest: PullRequestView, due: StartOfTheGate): WorkOnAPullRequest {
 	if (due === "review") {
 		const { number, reconsider } = pullRequest;
@@ -140,7 +154,9 @@ function stepOrAsk(issue: IssueView, machine: MachineView, limits: Limits, now: 
 	if (!due) {
 		return NOTHING;
 	}
-	const question = questionAtTheGate(issue, limits, pullRequest, due);
+	const question =
+		questionAtTheGate(issue, limits, pullRequest, due) ??
+		questionAfterARepairThatChangedNothing(issue, pullRequest, due);
 	if (question) {
 		return { kind: "ask-owner", issue: issue.number, ...question };
 	}
