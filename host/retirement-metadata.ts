@@ -96,7 +96,14 @@ const CONFIG_VALUES: Record<string, readonly string[]> = {
 	"remote.origin.fetch": ["+refs/heads/*:refs/remotes/origin/*"],
 };
 
-export type Reason = "git-unsafe" | "dirty" | "remote" | "unrecoverable" | "inventory-limit" | "changed";
+export type Reason =
+	| "git-unsafe"
+	| "dirty"
+	| "remote"
+	| "unrecoverable"
+	| "inventory-limit"
+	| "changed"
+	| "artifact-tracked";
 
 export class CheckoutRefusal extends Error {}
 
@@ -125,7 +132,7 @@ export function boundedRead(path: string, info: BigIntStats, remaining: number) 
 	return data;
 }
 
-function hasControl(text: string, includingSpace = false) {
+export function hasControl(text: string, includingSpace = false) {
 	const minimum = includingSpace ? 33 : 32;
 	for (let i = 0; i < text.length; i++) {
 		const code = text.charCodeAt(i);

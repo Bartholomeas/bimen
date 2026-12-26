@@ -12,6 +12,7 @@ import {
 	EXACT,
 	forbiddenRef,
 	GIT_FLAGS,
+	hasControl,
 	inside,
 	LOCAL_ENV,
 	lines,
@@ -248,23 +249,30 @@ function sameMetadata(git: string, device: bigint, remainingMs: () => number, ex
 	}
 }
 
+type CheckoutInspection = {
+	readonly query: Query;
+	readonly metadata: string;
+	readonly cwd: string;
+	readonly remainingMs: () => number;
+};
+
 function inspectCheckout(
 	folder: RunFolder,
-	host: Host,
-	head: string,
+	host: Pick<Host, "git">,
 	cwd: string,
 	git: string,
 	device: bigint,
 	[config, configInfo]: Pin,
 	guard: () => void,
+	inspect: (checkout: CheckoutInspection) => string,
+	reflog?: Set<string>,
 ) {
 	const remainingMs = budget();
-	const reflog = new Set<string>();
 	const metadata = metadataOf(git, device, remainingMs, reflog);
 	const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
 		boundedRead(config, configInfo, MOST_CONFIG_BYTES),
 	);
-
+	// Git parses pinned bytes outside the checkout; even an include directive is just data here.
 	safeConfig(
 		run(
 			host.git,
@@ -295,37 +303,23 @@ function inspectCheckout(
 		guard();
 		return answer;
 	};
-	cleanHead(query, head);
-	const local = localRefs(query);
-	const remote = advertisedRefs(host, cwd, remainingMs);
-	const objects = recoveryObjects(query, head, reflog, local, remote);
-	const recovered = recoverCommits(
-		query,
-		objects,
-		remote.github ? (base, tip) => confirmsAncestry(host, cwd, base, tip, remainingMs) : undefined,
-	);
+	const proof = inspect({ query, metadata, cwd, remainingMs });
 	guard();
 	sameMetadata(git, device, remainingMs, metadata);
-	return hash(
-		"sha256",
-		JSON.stringify([
-			head,
-			metadata,
-			host.repository,
-			host.cloneUrl,
-			local,
-			[...remote.refs].sort(),
-			[...remote.peeled].sort(),
-			recovered,
-		]),
-	);
+	return proof;
 }
 
-export function checkoutProof(folder: RunFolder, host: Host, head: string): string {
+type LocalCheckout = Pick<Host, "git" | "runsRoot">;
+
+function withCheckout(
+	folder: RunFolder,
+	host: LocalCheckout,
+	inspect: (checkout: CheckoutInspection) => string,
+	reflog?: Set<string>,
+) {
 	try {
 		const cwd = realpathSync.native(host.runsRoot);
 		if (
-			!FULL_COMMIT.test(head) ||
 			folder.root === cwd ||
 			!inside(cwd, folder.root) ||
 			folder.work !== join(folder.root, "work") ||
@@ -351,11 +345,98 @@ export function checkoutProof(folder: RunFolder, host: Host, head: string): stri
 			[config, configInfo],
 			[index, indexInfo],
 		] as const;
-		return usingPins(pins, (guard) => inspectCheckout(folder, host, head, cwd, git, checkout.dev, pins[3], guard));
+		return usingPins(pins, (guard) =>
+			inspectCheckout(folder, host, cwd, git, checkout.dev, pins[3], guard, inspect, reflog),
+		);
 	} catch (error) {
 		if (error instanceof CheckoutRefusal) {
 			throw error;
 		}
 		return refuse("git-unsafe");
 	}
+}
+
+export function checkoutProof(folder: RunFolder, host: Host, head: string): string {
+	if (!FULL_COMMIT.test(head)) {
+		return refuse("git-unsafe");
+	}
+	const reflog = new Set<string>();
+	return withCheckout(
+		folder,
+		host,
+		({ query, metadata, cwd, remainingMs }) => {
+			cleanHead(query, head);
+			const local = localRefs(query);
+			const remote = advertisedRefs(host, cwd, remainingMs);
+			const objects = recoveryObjects(query, head, reflog, local, remote);
+			const recovered = recoverCommits(
+				query,
+				objects,
+				remote.github ? (base, tip) => confirmsAncestry(host, cwd, base, tip, remainingMs) : undefined,
+			);
+			return hash(
+				"sha256",
+				JSON.stringify([
+					head,
+					metadata,
+					host.repository,
+					host.cloneUrl,
+					local,
+					[...remote.refs].sort(),
+					[...remote.peeled].sort(),
+					recovered,
+				]),
+			);
+		},
+		reflog,
+	);
+}
+
+const pathKey = (path: string) => path.normalize("NFC").toUpperCase().normalize("NFC");
+
+function rejectTrackedArtifact(query: Query, head: string, target: string) {
+	const belowTarget = `${target}/`;
+	for (const [argv, format] of [
+		[["ls-files", "--stage", "--full-name", "-z"], /^(?:100644|100755|120000|160000) [0-9a-f]{40} [0-3]$/],
+		[
+			["ls-tree", "-r", "-t", "--full-tree", "-z", head],
+			/^(040000 tree|100644 blob|100755 blob|120000 blob|160000 commit) [0-9a-f]{40}$/,
+		],
+	] as const) {
+		for (const row of lines(query([...argv]).stdout, "git-unsafe", "\0")) {
+			const tab = row.indexOf("\t");
+			const name = row.slice(tab + 1);
+			if (tab < 0 || !name || name.includes("\uFFFD") || !format.test(row.slice(0, tab))) {
+				refuse("git-unsafe");
+			}
+			const key = pathKey(name);
+			if (
+				key === target ||
+				key.startsWith(belowTarget) ||
+				(!row.startsWith("040000 ") && target.startsWith(`${key}/`))
+			) {
+				refuse("artifact-tracked");
+			}
+		}
+	}
+}
+
+export function artifactCheckoutProof(folder: RunFolder, host: LocalCheckout, path: string): string {
+	const target = pathKey(path);
+	if (
+		hasControl(path) ||
+		path.split("/").some((part) => !part || part === "." || part === "..") ||
+		target === ".GIT" ||
+		target.startsWith(".GIT/")
+	) {
+		return refuse("git-unsafe");
+	}
+	return withCheckout(folder, host, ({ query, metadata }) => {
+		const [head, extra] = lines(query(["rev-parse", "--verify", "HEAD^{commit}"]).stdout, "git-unsafe");
+		if (!head || extra !== undefined || !FULL_COMMIT.test(head)) {
+			return refuse("git-unsafe");
+		}
+		rejectTrackedArtifact(query, head, target);
+		return hash("sha256", JSON.stringify([head, metadata]));
+	});
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs, {
 	closeSync,
+	constants,
 	existsSync,
 	linkSync,
 	lstatSync,
@@ -20,7 +21,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { retirementTree } from "../host/retirement-tree.ts";
+import { retirementSubtree, retirementTree } from "../host/retirement-tree.ts";
 import { runFolderOf } from "../host/run-folder.ts";
 import { workProcessPresence } from "../host/work-process.ts";
 
@@ -170,6 +171,31 @@ test("inventories 10,000 entries without opening or reading ordinary files", (t)
 		t.mock.restoreAll();
 		syncBuiltinESMExports();
 	}
+});
+
+test("a nested retirement ignores only its own pinned directory descriptor", {
+	skip: process.platform !== "darwin" && process.platform !== "linux",
+}, (t) => {
+	const { folder } = fixture(t);
+	const cache = join(folder.work, "cache");
+	mkdirSync(cache);
+	writeFileSync(join(cache, "object"), "disposable");
+	const tree = retirementSubtree(folder.work, "cache");
+	const other = openSync(folder.work, constants.O_DIRECTORY);
+	try {
+		assert.equal(
+			tree.remove(held, held, (pin) => workProcessPresence(folder.work, 2 ** 31 - 1, process.platform, pin) === "gone"),
+			"changed",
+		);
+		assert.equal(readFileSync(join(cache, "object"), "utf8"), "disposable");
+	} finally {
+		closeSync(other);
+	}
+	assert.equal(
+		tree.remove(held, held, (pin) => workProcessPresence(folder.work, 2 ** 31 - 1, process.platform, pin) === "gone"),
+		"removed",
+	);
+	assert.deepEqual(readdirSync(folder.work), []);
 });
 
 test("an open file in work counts as live even if the owner's cwd is outside work", {

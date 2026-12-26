@@ -1,0 +1,322 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { test } from "node:test";
+import { cleanupCommand } from "../bin/cleanup.ts";
+import { artifactInventory } from "../host/artifact-inventory.ts";
+import { performCleanup, requestWatchCleanup } from "../host/cleanup-control.ts";
+import { cleanupRequest, cleanupSocketPath, parseCleanupRequest } from "../host/cleanup-protocol.ts";
+import { execOf, succeeded } from "../host/exec.ts";
+import { takeWatchLock } from "../host/lock-file.ts";
+import { type CleanupScope, cleanupStatus, PROOF_MS } from "../host/retirement-record.ts";
+import { runFolderOf } from "../host/run-folder.ts";
+import type { Host } from "../host/tick-state.ts";
+import { theBuilderAppIn } from "./command-world.ts";
+import { TOKEN_OF_THE_BUILDER_OF_THE_WORLDS } from "./fake-gh.ts";
+import { putRun } from "./runs-world.ts";
+import { scriptedTerminal } from "./scripted-terminal.ts";
+import { tempFolderOfATest } from "./temp-folder.ts";
+
+const REPO = "octo/alpha";
+const TIMESTAMP = "2025-01-02T03:04:05Z";
+const TAG = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n";
+const now = Date.now();
+const git = execOf("git");
+const gitIn = (cwd: string, ...argv: string[]) =>
+	succeeded(
+		git({ cwd, argv, environment: { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } }),
+		argv[0] ?? "git",
+	).trim();
+
+function incremental(code: string, profile: string) {
+	const target = join(code, "target");
+	const crate = join(target, profile, "incremental", "sample-1234567890abc");
+	const session = join(crate, "s-aaa-bbb-ccc");
+	mkdirSync(session, { recursive: true });
+	writeFileSync(join(target, "CACHEDIR.TAG"), TAG);
+	writeFileSync(join(crate, "s-aaa-bbb.lock"), "");
+	for (const name of ["dep-graph.bin", "query-cache.bin", "work-products.bin"]) {
+		writeFileSync(join(session, name), "RSIC\x00\x00\x1e1.100.1 (fixture)\n");
+	}
+	return session;
+}
+
+const BUDGET = { timeout: 15_000 };
+
+function artifactWorld() {
+	const root = realpathSync(tempFolderOfATest("lac-", undefined, "/tmp"));
+	const id = putRun(root, { repository: REPO, issue: 7, started: now - 60_000, over: now - 30_000 }, "scoped");
+	const { code, record } = runFolderOf(root, id);
+	gitIn(code, "init", "--initial-branch=main", "--template=");
+	writeFileSync(join(code, "local.txt"), "original\n");
+	gitIn(code, "add", "local.txt");
+	gitIn(code, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "original");
+	const head = gitIn(code, "rev-parse", "HEAD");
+	writeFileSync(join(code, "local.txt"), "preserve this edit\n");
+	writeFileSync(join(code, "ignored-local-note"), "preserve this untracked file\n");
+	const debug = incremental(code, "debug");
+	const release = incremental(code, "release");
+	mkdirSync(join(record, "session"));
+	writeFileSync(join(record, "session", "saved.jsonl"), "session\n");
+	writeFileSync(join(record, "result.json"), "result\n");
+	const files = [
+		join(record, "local.json"),
+		join(record, "over"),
+		join(record, "result.json"),
+		join(record, "session", "saved.jsonl"),
+		join(code, "local.txt"),
+		join(code, "ignored-local-note"),
+		join(code, ".git", "index"),
+		join(code, ".git", "HEAD"),
+		join(release, "work-products.bin"),
+	];
+	const before = files.map((name) => readFileSync(name));
+	let merged = true;
+	const remote = { full_name: REPO, default_branch: "main" };
+	const pull = () => ({
+		number: 41,
+		state: "closed",
+		merged,
+		merged_at: merged ? TIMESTAMP : null,
+		merge_commit_sha: merged ? head : null,
+		head: { ref: "run/7", sha: head, repo: remote },
+		base: { ref: "main", sha: head, repo: remote },
+	});
+	const host = {
+		repository: REPO,
+		runsRoot: root,
+		git,
+		markAuthor: "builder",
+		gh: ({ argv }) => {
+			const path = argv.at(-1);
+			let body: unknown;
+			if (path === `repos/${REPO}`) {
+				body = remote;
+			} else if (path === `repos/${REPO}/pulls/41`) {
+				body = pull();
+			} else {
+				assert.ok(path?.startsWith(`repos/${REPO}/pulls?`), `unexpected API route: ${argv.join(" ")}`);
+				body = [pull()];
+			}
+			return { status: 0, stdout: JSON.stringify(body), stderr: "" };
+		},
+	} satisfies Pick<Host, "repository" | "runsRoot" | "git" | "gh" | "markAuthor">;
+	const scope: CleanupScope = {
+		root,
+		platform: process.platform,
+		key: "test-generation",
+		now: () => now,
+		held: () => true,
+		host: (repository) => (repository === REPO ? (host as Host) : undefined),
+	};
+	return {
+		root,
+		id,
+		code,
+		debug,
+		scope,
+		files,
+		before,
+		setMerged: (value: boolean) => {
+			merged = value;
+		},
+	};
+}
+
+test(
+	"expanded inventory separates local changes and unsafe paths from measured dependency and build data",
+	BUDGET,
+	() => {
+		const { root, code, scope, files, before } = artifactWorld();
+		const host = scope.host(REPO);
+		assert.ok(host);
+		mkdirSync(join(code, "target/debug/.fingerprint"));
+		mkdirSync(join(code, "node_modules/.pnpm"), { recursive: true });
+		writeFileSync(join(code, "package.json"), "{}");
+		writeFileSync(join(code, "pnpm-lock.yaml"), "lockfileVersion: '9.0'");
+		writeFileSync(join(code, "node_modules/.pnpm/lock.yaml"), "different");
+		mkdirSync(join(code, "../home/pnpm-store/v10/files"), { recursive: true });
+		mkdirSync(join(code, "../home/pnpm-store/v10/index"));
+		symlinkSync(code, join(code, "../home/.pnpm-store"));
+		const { rows } = artifactInventory(root, host.git, [REPO], () => host.gh);
+		assert.equal(rows.find((r) => r.group === "dependencies")?.reason, "different-pnpm-lock");
+		assert.equal(rows.find((r) => r.group === "rust")?.reason, "contents-unverified");
+		assert.equal(rows.find((r) => r.artifactPath === "work/home/pnpm-store")?.reason, "contents-unverified");
+		assert.equal(rows.find((r) => r.artifactPath === "work/home/.pnpm-store")?.workBytes, null);
+		assert.ok(rows.every((r) => !("proof" in r) && r.mergedPR === 41));
+		assert.deepEqual(
+			files.map((name) => readFileSync(name)),
+			before,
+		);
+	},
+);
+test(
+	"artifact preview proves only the exact incremental target; stale and mismatched requests preserve data",
+	BUDGET,
+	() => {
+		const { root, id, code, debug, scope, files, before, setMerged } = artifactWorld();
+		assert.equal(cleanupStatus(root).runs[0]?.state, "unverified");
+		const preview = () => performCleanup(scope, cleanupRequest("artifact-preview", false, [], []));
+		const candidate = `cargo-debug+${id}`;
+		const report = preview();
+		assert.equal(report.kind, "artifacts");
+		assert.equal(report.docker, undefined);
+		assert.deepEqual(
+			report.runs.map((r) => [r.id, r.state, r.reason, r.artifactPath, r.mergedPR]),
+			[
+				[candidate, "eligible", "verified-rust-cache", "work/code/target/debug/incremental", 41],
+				[`cargo-release+${id}`, "eligible", "verified-rust-cache", "work/code/target/release/incremental", 41],
+			],
+		);
+		const proof = report.runs[0]?.proof;
+		assert.ok(proof);
+		const apply = (target: string, givenProof: string, localScope = scope) =>
+			performCleanup(localScope, cleanupRequest("artifact-apply", false, [`${target}:${givenProof}`], [])).runs[0];
+		assert.equal(apply(`cargo-release+${id}`, proof)?.reason, "proof-changed");
+		assert.equal(apply(candidate, proof, { ...scope, key: "different-generation" })?.reason, "proof-changed");
+		assert.equal(
+			apply(candidate, proof, { ...scope, now: () => now + PROOF_MS })?.reason,
+			"request-expired-or-lock-lost",
+		);
+		assert.equal(apply(candidate, proof, { ...scope, held: () => false })?.reason, "request-expired-or-lock-lost");
+		setMerged(false);
+		assert.equal(apply(candidate, proof)?.reason, "no-verified-merge");
+		setMerged(true);
+		writeFileSync(join(debug, "unknown-notes.txt"), "keep this data\n");
+		assert.equal(apply(candidate, proof)?.reason, "unknown-artifact-data");
+		const quarantine = join(code, "target", "release", ".retiring-inspect-me");
+		mkdirSync(quarantine);
+		assert.equal(preview().runs.find((r) => r.id === `cargo-release+${id}`)?.state, "interrupted");
+		assert.deepEqual(
+			files.map((name) => readFileSync(name)),
+			before,
+		);
+		assert.equal(readFileSync(join(debug, "unknown-notes.txt"), "utf8"), "keep this data\n");
+	},
+);
+
+test(
+	"artifact commands use the configured builder App and remove only the selected fixture directory",
+	BUDGET,
+	async () => {
+		const { root, id, code, debug, scope, files, before } = artifactWorld();
+		const host = scope.host(REPO);
+		assert.ok(host);
+		const home = tempFolderOfATest("limen-artifact-home-");
+		const config = join(home, "cleanup.json");
+		writeFileSync(
+			config,
+			JSON.stringify({
+				repositories: [REPO],
+				models: { workhorse: { provider: "fake", model: "fake-model", thinking: "medium" } },
+				cleanup: { work: false },
+			}),
+		);
+		const watch = {
+			...theBuilderAppIn(home),
+			environment: { LIMEN_CONFIG: config, LIMEN_RUNS_DIR: root, GH_TOKEN: "never-use-this-token" },
+			home,
+			platform: process.platform,
+			hostName: "fixture.local",
+			build: "b0b0b0b",
+			now: scope.now,
+			git,
+			gh: (call: Parameters<Host["gh"]>[0]) => {
+				assert.equal(call.environment?.GH_TOKEN, TOKEN_OF_THE_BUILDER_OF_THE_WORLDS);
+				return host.gh(call);
+			},
+			print: () => undefined,
+			sleep: async () => undefined,
+		};
+		const invoke = async (mode: "artifact-preview" | "artifact-apply", ...args: string[]) => {
+			const output = scriptedTerminal();
+			const exit = await cleanupCommand(mode, ["--json", ...args], { terminal: output.terminal, watch });
+			const report = JSON.parse(output.raw());
+			assert.equal(exit, 0, output.raw());
+			return report;
+		};
+		const lock = takeWatchLock(root, process.pid, false);
+		assert.ok(typeof lock !== "string");
+		try {
+			const inventory = await invoke("artifact-preview", "--expanded", "--inventory-only");
+			assert.equal(inventory.kind, "artifact-inventory");
+			assert.equal(inventory.inventory.rows[0]?.mergedPR, 41);
+			assert.equal(inventory.runs, undefined);
+			assert.equal(lock.held(), true);
+			assert.ok(existsSync(debug));
+		} finally {
+			lock.release();
+		}
+
+		const preview = await invoke("artifact-preview");
+		assert.equal(preview.kind, "artifacts");
+		const candidate = preview.runs.find((run: { id: string }) => run.id === `cargo-debug+${id}`);
+		assert.equal(candidate?.state, "eligible");
+		assert.ok(candidate.proof);
+		const selection = `${candidate.id}:${candidate.proof}`;
+		const applied = await invoke("artifact-apply", "--candidate", selection);
+		assert.deepEqual(
+			applied.runs.map((run: { id: string; state: string }) => [run.id, run.state]),
+			[[candidate.id, "removed"]],
+		);
+		assert.equal(existsSync(debug), false);
+		assert.equal(existsSync(join(code, "target/debug")), true);
+		assert.deepEqual(
+			files.map((file) => readFileSync(file)),
+			before,
+		);
+		assert.equal((await invoke("artifact-apply", "--candidate", selection)).runs[0]?.state, "absent");
+	},
+);
+
+test("artifact request rejects mixed targets, duplicates and over-limit selection", () => {
+	const handshake = { version: 1 as const, root: "/fixture", scope: "scope", pid: 7, generation: "fixture" };
+	const proof = `${now + 60_000}.${"a".repeat(64)}`;
+	const target = `cargo-debug+alpha-7-builder-1:${proof}`;
+	const candidates = Array.from({ length: 65 }, (_, i) => `cargo-debug+alpha-${i + 1}-builder-1:${proof}`);
+	const request = (work: string[], projects: string[] = [], legacy = false) =>
+		parseCleanupRequest(
+			JSON.stringify({ handshake, mode: "artifact-apply", legacy, candidates: work, e2eCandidates: projects }),
+			handshake,
+		);
+	assert.equal(request(candidates.slice(0, 64)).candidates.length, 64);
+	assert.throws(() => request(candidates), /cleanup-candidate-count/);
+	assert.throws(() => request([]), /cleanup-candidate-count/);
+	assert.throws(() => request([target, target]), /invalid-or-duplicate-candidate/);
+	assert.throws(() => request([target, `alpha-7-builder-1:${proof}`]), /invalid-artifact-request/);
+	assert.throws(() => request([target], [`project:${proof}`]), /invalid-artifact-request/);
+	assert.throws(() => request([target], [], true), /invalid-artifact-request/);
+	assert.throws(() => cleanupRequest("apply", false, [target], []), /invalid-artifact-request/);
+});
+
+test("artifact preview does not accept a workspace reply or retry against an older watch", BUDGET, async () => {
+	const root = realpathSync(tempFolderOfATest("lac-", undefined, "/tmp"));
+	const handshake = { version: 1 as const, root, scope: "scope", pid: process.pid, generation: "old" };
+	const { dir, path } = cleanupSocketPath(root);
+	mkdirSync(dir, { mode: 0o700 });
+	const seen: string[] = [];
+	const server = createServer((socket) => {
+		let buffer = "";
+		socket.setEncoding("utf8");
+		socket.on("data", (text) => {
+			buffer += text;
+			if (buffer.endsWith("\n")) {
+				const request = JSON.parse(buffer);
+				seen.push(request.mode);
+				socket.end(
+					`${JSON.stringify(seen.length === 1 ? { error: "invalid-cleanup-request" } : { result: cleanupStatus(root) })}\n`,
+				);
+			}
+		});
+	});
+	await new Promise<void>((resolve, reject) => server.once("error", reject).listen(path, resolve));
+	try {
+		const request = cleanupRequest("artifact-preview", false, [], []);
+		await assert.rejects(requestWatchCleanup(handshake, request), /invalid-cleanup-request/);
+		await assert.rejects(requestWatchCleanup(handshake, request), /incompatible-or-unavailable-watch-socket/);
+		assert.deepEqual(seen, ["artifact-preview", "artifact-preview"]);
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});

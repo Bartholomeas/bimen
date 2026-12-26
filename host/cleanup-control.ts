@@ -2,9 +2,11 @@ import { lstatSync } from "node:fs";
 import { createConnection } from "node:net";
 import { Worker } from "node:worker_threads";
 import {
+	artifactMode,
 	type CleanupReply,
 	type CleanupRequest,
 	checkSocketDir,
+	cleanupApplies,
 	cleanupSocketPath,
 	type Handshake,
 	MAX_REPLY_BYTES,
@@ -14,7 +16,7 @@ import { previewDockerCache } from "./docker-cache.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import type { E2eProject } from "./e2e-state.ts";
-import { assessWork } from "./retirement.ts";
+import { artifactRefusal, assessArtifact, assessWork, previewArtifacts } from "./retirement.ts";
 import {
 	type CleanupReport,
 	type CleanupRun,
@@ -34,12 +36,24 @@ type Pending = Job & { readonly results: CleanupRun[]; readonly projects: E2ePro
 
 const projectRefusal = (id: string, reason: string): E2eProject => ({ id, run: null, state: "blocked", reason });
 
-function resultReport(scope: CleanupScope, results: readonly CleanupRun[], projects: readonly E2eProject[]) {
+function resultReport(
+	scope: CleanupScope,
+	results: readonly CleanupRun[],
+	projects: readonly E2eProject[],
+	mode: CleanupRequest["mode"],
+): CleanupReport {
+	if (artifactMode(mode)) {
+		return { ...cleanupReport(scope.root, results), kind: "artifacts" };
+	}
 	return cleanupReport(scope.root, results, scope.e2e ? { context: scope.e2e.pin.context, projects } : undefined);
 }
 
 function stopApply(scope: CleanupScope, { request, results, projects }: Pending, reason: string): CleanupReport {
 	for (const { id } of request.candidates.slice(results.length)) {
+		if (artifactMode(request.mode)) {
+			results.push(artifactRefusal(id, reason));
+			continue;
+		}
 		results.push({
 			id,
 			repository: null,
@@ -54,7 +68,7 @@ function stopApply(scope: CleanupScope, { request, results, projects }: Pending,
 	for (const { id } of request.e2eCandidates?.slice(projects.length) ?? []) {
 		projects.push(projectRefusal(id, reason));
 	}
-	return resultReport(scope, results, projects);
+	return resultReport(scope, results, projects, request.mode);
 }
 
 function assertConfigured(scope: CleanupScope, request: CleanupRequest) {
@@ -65,19 +79,27 @@ function assertConfigured(scope: CleanupScope, request: CleanupRequest) {
 
 export function performCleanup(scope: CleanupScope, request: CleanupRequest, active?: () => boolean): CleanupReport {
 	assertConfigured(scope, request);
-	const apply = request.mode === "apply";
+	if (artifactMode(request.mode)) {
+		const rows =
+			request.mode === "artifact-apply"
+				? request.candidates.map((candidate) => assessArtifact(scope, candidate.id, candidate.proof, active))
+				: previewArtifacts(scope, active);
+		return resultReport(scope, rows, [], request.mode);
+	}
+	const apply = cleanupApplies(request.mode);
 	const runs = apply
 		? request.candidates.map((candidate) => assessWork(scope, candidate.id, request.legacy, candidate, active))
 		: cleanupIds(scope.root).map((id) => assessWork(scope, id, request.legacy, "preview", active));
 	const e2e = scope.e2e;
 	if (!e2e) {
-		return resultReport(scope, runs, []);
+		return resultReport(scope, runs, [], request.mode);
 	}
 	if (apply) {
 		return resultReport(
 			scope,
 			runs,
 			(request.e2eCandidates ?? []).map((candidate) => assessE2e(e2e, candidate.id, candidate, active)),
+			request.mode,
 		);
 	}
 	const inventory =
@@ -104,12 +126,16 @@ function stepApply(scope: CleanupScope, { request, results, projects }: Pending,
 	const e2e = request.e2eCandidates ?? [];
 	const next = e2e[projects.length];
 	if (candidate) {
-		results.push(assessWork(scope, candidate.id, request.legacy, candidate, active));
+		results.push(
+			artifactMode(request.mode)
+				? assessArtifact(scope, candidate.id, candidate.proof, active)
+				: assessWork(scope, candidate.id, request.legacy, candidate, active),
+		);
 	} else if (next && scope.e2e) {
 		projects.push(assessE2e(scope.e2e, next.id, next, active));
 	}
 	return results.length === request.candidates.length && projects.length === e2e.length
-		? resultReport(scope, results, projects)
+		? resultReport(scope, results, projects, request.mode)
 		: undefined;
 }
 
@@ -164,8 +190,10 @@ export function watchCleanupControl(
 			try {
 				const reason = stoppedRequest(request.scope, scopeKey, active, held);
 				if (reason) {
-					finish(request.request.mode === "apply" ? { result: stopApply(scope, request, reason) } : { error: reason });
-				} else if (request.request.mode === "preview") {
+					finish(
+						cleanupApplies(request.request.mode) ? { result: stopApply(scope, request, reason) } : { error: reason },
+					);
+				} else if (!cleanupApplies(request.request.mode)) {
 					finish({ result: performCleanup(scope, request.request, active) });
 				} else {
 					const result = stepApply(scope, request, active);
@@ -192,6 +220,14 @@ export function watchCleanupControl(
 	};
 }
 
+function reportOf(answer: CleanupReply, mode: CleanupRequest["mode"]) {
+	const report = "result" in answer ? answer.result : undefined;
+	if (report?.version !== 1 || !Array.isArray(report.runs)) {
+		return undefined;
+	}
+	return (artifactMode(mode) ? report.kind === "artifacts" && !report.docker : !report.kind) ? report : undefined;
+}
+
 export async function requestWatchCleanup(handshake: Handshake, request: CleanupRequest): Promise<CleanupReport> {
 	const { dir, path } = cleanupSocketPath(handshake.root);
 	checkSocketDir(handshake.root, dir);
@@ -209,7 +245,7 @@ export async function requestWatchCleanup(handshake: Handshake, request: Cleanup
 			socket.destroy();
 			reject(
 				Error(
-					sent && request.mode === "apply"
+					sent && cleanupApplies(request.mode)
 						? "apply-result-unknown-see-cleanup-status"
 						: "incompatible-or-unavailable-watch-socket",
 				),
@@ -242,8 +278,9 @@ export async function requestWatchCleanup(handshake: Handshake, request: Cleanup
 			}
 			try {
 				const answer: CleanupReply = JSON.parse(buffer);
-				if ("result" in answer && answer.result?.version === 1 && Array.isArray(answer.result.runs)) {
-					resolve(answer.result);
+				const report = reportOf(answer, request.mode);
+				if (report) {
+					resolve(report);
 				} else if ("error" in answer && /^[a-z-]+$/.test(answer.error)) {
 					reject(Error(answer.error));
 				} else {

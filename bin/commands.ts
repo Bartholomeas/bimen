@@ -80,6 +80,20 @@ export const COMMANDS: readonly Command[] = [
 		run: (args, parts) => cleanupCommand("apply", args, parts),
 	},
 	{
+		name: "cleanup",
+		subcommand: "artifact-preview",
+		arguments: "--json [--expanded [--inventory-only]]",
+		summary: "Check Rust incremental caches and optionally inventory Cargo targets, pnpm data and node_modules.",
+		run: (args, parts) => cleanupCommand("artifact-preview", args, parts),
+	},
+	{
+		name: "cleanup",
+		subcommand: "artifact-apply",
+		arguments: "--json --candidate <id>:<proof>",
+		summary: "Remove only explicitly confirmed, freshly revalidated incremental caches.",
+		run: (args, parts) => cleanupCommand("artifact-apply", args, parts),
+	},
+	{
 		name: "apps",
 		subcommand: "create",
 		arguments: "--owner <login>",

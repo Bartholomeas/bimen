@@ -14,12 +14,23 @@ import { join } from "node:path";
 import { inPrivateRecord, OVER_FILE } from "../extension/record.ts";
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { fieldsOf } from "../github/api-json.ts";
+import { type MergeEvidence, mergedRunPull } from "../github/pull-requests.ts";
 import { CLEANUP_SCAFFOLD } from "./cleanup-closure.ts";
+import {
+	type ArtifactTarget,
+	artifactKinds,
+	artifactPath,
+	artifactTarget,
+	inspectIncremental,
+} from "./incremental-cache.ts";
 import { privateFolder } from "./private-inventory.ts";
+import { artifactCheckoutProof } from "./retirement-git.ts";
 import {
 	type CleanupCandidate,
 	type CleanupRun,
 	type CleanupScope,
+	type CleanupState,
+	cleanupIds,
 	digest,
 	EXACT,
 	endTime,
@@ -40,8 +51,10 @@ import {
 	STATUS,
 } from "./retirement-record.ts";
 import { remoteProof } from "./retirement-remote.ts";
-import { retirementTree } from "./retirement-tree.ts";
+import { type RetirementTree, retirementTree } from "./retirement-tree.ts";
 import type { RunFolder } from "./run-folder.ts";
+import type { Host } from "./tick-state.ts";
+
 import { workProcessPresence } from "./work-process.ts";
 
 function checkScaffold(
@@ -124,9 +137,19 @@ export function knownReason(error: unknown) {
 		return error.message;
 	}
 	const reason = error instanceof Error ? error.message : "";
-	return ["git-unsafe", "dirty", "remote", "unrecoverable", "inventory-limit", "changed", "unsafe-tree"].includes(
-		reason,
-	)
+	return [
+		"git-unsafe",
+		"dirty",
+		"remote",
+		"unrecoverable",
+		"inventory-limit",
+		"changed",
+		"unsafe-tree",
+		"artifact-tracked",
+		"quarantined",
+		"unknown-artifact-data",
+		"unverified-cargo-cache",
+	].includes(reason)
 		? reason
 		: "unverified";
 }
@@ -198,6 +221,28 @@ function inspectWork(
 	if (typeof mode === "object" && fingerprint !== mode.proof) {
 		refuse("proof-changed");
 	}
+	const [state, reason] = detachVerified(
+		tree,
+		owns,
+		current,
+		() => remoteProof(host, run, evidence) === remote,
+		() => {
+			if (!processesGone()) {
+				refuse("process");
+			}
+			return sameRecords();
+		},
+	);
+	return row(id, run, state, reason, bytes);
+}
+
+function detachVerified(
+	tree: RetirementTree,
+	held: () => boolean,
+	current: () => boolean,
+	prepare: () => boolean,
+	ready: (pin: { fd: number; path: string }) => boolean,
+): [CleanupState, string] {
 	let reason = "changed";
 	const guarded = (check: () => boolean) => {
 		try {
@@ -209,17 +254,11 @@ function inspectWork(
 		}
 	};
 	const outcome = tree.remove(
-		owns,
-		() => guarded(() => remoteProof(host, run, evidence) === remote),
-		() =>
-			guarded(() => {
-				if (!processesGone()) {
-					refuse("process");
-				}
-				return sameRecords() && requireCurrent(current);
-			}),
+		held,
+		() => guarded(prepare),
+		(pin) => guarded(() => ready(pin) && requireCurrent(current)),
 	);
-	return outcome === "changed" ? row(id, run, "blocked", reason, bytes) : row(id, run, outcome, outcome, bytes);
+	return outcome === "changed" ? ["blocked", reason] : [outcome, outcome];
 }
 
 function requireCurrent(current: () => boolean) {
@@ -293,4 +332,209 @@ export function assessWork(
 		} catch {}
 	}
 	return result;
+}
+
+type ObserveMerge = (host: Host, issue: number) => MergeEvidence | undefined;
+
+function requiredArtifact(id: string) {
+	const target = artifactTarget(id);
+	if (!target) {
+		refuse("invalid-artifact-request");
+	}
+	return target;
+}
+
+function artifactRow(
+	id: string,
+	target: ArtifactTarget,
+	run: Run | undefined,
+	state: CleanupState,
+	reason: string,
+	bytes: string | null = null,
+	mergedPR?: number,
+): CleanupRun {
+	return {
+		...row(id, run, state, reason, bytes),
+		run: target.run,
+		artifactPath: artifactPath(target.kind),
+		...(mergedPR === undefined ? {} : { mergedPR }),
+	};
+}
+
+export function artifactRefusal(id: string, reason: string): CleanupRun {
+	return artifactRow(id, requiredArtifact(id), undefined, "blocked", reason);
+}
+
+function observeMerge(host: Host, issue: number) {
+	try {
+		return mergedRunPull(host.gh, host.repository, issue);
+	} catch {
+		refuse("merge-unverified");
+	}
+}
+
+export function assessArtifact(
+	scope: CleanupScope,
+	id: string,
+	proof: string,
+	requestActive: () => boolean = () => true,
+) {
+	return inspectArtifact(scope, id, requiredArtifact(id), requestActive, { proof });
+}
+
+type ArtifactInspection = { readonly proof: string } | { readonly run: Run; readonly observe: ObserveMerge };
+
+function lockArtifactRun(run: Run, scope: CleanupScope, apply: boolean) {
+	const endStamp = digest(endTime(run, scope.now).overFile.stamp);
+	const { folder, facts } = run;
+	if (facts.pushing) {
+		refuse("pending");
+	}
+	const host = scope.host(facts.repository);
+	if (!host || host.repository !== facts.repository || host.runsRoot !== scope.root) {
+		refuse("repository-unavailable");
+	}
+	const lock = join(folder.record, ".retirement");
+	if (lstatSync(lock, { throwIfNoEntry: false })) {
+		refuse("retirement-busy");
+	}
+	return { host, endStamp, lease: retirementLease(run, scope, lock, apply) };
+}
+
+function inspectArtifact(
+	scope: CleanupScope,
+	id: string,
+	target: ArtifactTarget,
+	requestActive: () => boolean,
+	inspection: ArtifactInspection,
+): CleanupRun {
+	const apply = "proof" in inspection;
+	let run = apply ? undefined : inspection.run;
+	let bytes: string | null = null;
+	let mergedPR: number | undefined;
+	const result = (state: CleanupState, reason: string) => artifactRow(id, target, run, state, reason, bytes, mergedPR);
+	try {
+		const expires = apply ? Number(PROOF.exec(inspection.proof)?.[1]) : scope.now() + PROOF_MS;
+		const current = () => requestActive() && scope.held() && scope.now() < expires;
+		requireCurrent(current);
+		run ??= runAt(scope.root, target.run);
+		const { folder, facts, localStamp } = run;
+		if (quarantined(folder)) {
+			refuse("quarantined");
+		}
+		const inventory = inspectIncremental(folder, target.kind);
+		if (!inventory) {
+			return result("absent", "no-artifact");
+		}
+		bytes = String(inventory.tree.bytes);
+		const { host, endStamp, lease } = lockArtifactRun(run, scope, apply);
+		try {
+			const merge = (apply ? observeMerge : inspection.observe)(host, facts.issue);
+			if (!merge) {
+				refuse("no-verified-merge");
+			}
+			mergedPR = merge.number;
+			const gitPath = artifactPath(target.kind).slice("work/code/".length);
+			const git = () => artifactCheckoutProof(folder, host, gitPath);
+			const checkout = git();
+			const sameRecords = () => {
+				const latest = runAt(scope.root, target.run);
+				return latest.localStamp === localStamp && digest(endTime(latest, scope.now).overFile.stamp) === endStamp;
+			};
+			const gone = (pin?: { fd: number; path: string }) =>
+				workProcessPresence(folder.work, facts.pid, scope.platform, pin) === "gone";
+			const held = () => lease.owns() && inventory.current();
+			const fingerprint = `${expires}.${digest([
+				"artifact",
+				scope.root,
+				scope.key,
+				expires,
+				id,
+				localStamp,
+				endStamp,
+				inventory.stamp,
+				inventory.tree.stamp,
+				checkout,
+				merge.stamp,
+			])}`;
+			if (!apply) {
+				if (!gone()) {
+					refuse("process");
+				}
+				if (!inventory.tree.unchanged() || !sameRecords() || !held() || !requireCurrent(current)) {
+					refuse("changed");
+				}
+				return { ...result("eligible", "verified-rust-cache"), proof: fingerprint };
+			}
+			if (inspection.proof !== fingerprint) {
+				refuse("proof-changed");
+			}
+			const [state, reason] = detachVerified(
+				inventory.tree,
+				held,
+				current,
+				() => observeMerge(host, facts.issue)?.stamp === merge.stamp,
+				(pin) => {
+					if (git() !== checkout) {
+						refuse("proof-changed");
+					}
+					if (!gone(pin)) {
+						refuse("process");
+					}
+					return sameRecords();
+				},
+			);
+			return result(state, reason);
+		} finally {
+			lease.close();
+		}
+	} catch (error) {
+		const reason = knownReason(error);
+		const state = reason === "not-over" ? "active" : "blocked";
+		return result(reason === "quarantined" ? "interrupted" : state, reason);
+	}
+}
+
+export function previewArtifacts(scope: CleanupScope, active: () => boolean = () => true): CleanupRun[] {
+	const results: CleanupRun[] = [];
+	const observations = new Map<string, MergeEvidence | Error | undefined>();
+	const observe: ObserveMerge = (host, issue) => {
+		const key = `${host.repository}#${issue}`;
+		if (!observations.has(key)) {
+			try {
+				observations.set(key, observeMerge(host, issue));
+			} catch (error) {
+				if (!(error instanceof Error)) {
+					throw error;
+				}
+				observations.set(key, error);
+			}
+		}
+		const observation = observations.get(key);
+		if (observation instanceof Error) {
+			throw observation;
+		}
+		return observation;
+	};
+	for (const runId of cleanupIds(scope.root)) {
+		requireCurrent(() => active() && scope.held());
+		let run: Run;
+		try {
+			run = runAt(scope.root, runId);
+		} catch {
+			continue;
+		}
+		for (const kind of artifactKinds) {
+			const id = `${kind}+${runId}`;
+			const target = artifactTarget(id);
+			if (!target) {
+				continue;
+			}
+			const candidate = inspectArtifact(scope, id, target, active, { run, observe });
+			if (candidate.state !== "absent") {
+				results.push(candidate);
+			}
+		}
+	}
+	return results;
 }

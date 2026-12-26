@@ -22,12 +22,13 @@ const MOST_DEPTH = 48;
 const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const LIMIT = "inventory-limit";
 const UNSAFE = "unsafe-tree";
+const UNKNOWN_ARTIFACT = "unknown-artifact-data";
 
 const identity = (entry: BigIntStats) => `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
 const content = (entry: BigIntStats) => `${identity(entry)}:${entry.mode}:${entry.mtimeNs}:${entry.size}`;
 const version = (entry: BigIntStats) => `${content(entry)}:${entry.ctimeNs}:${entry.nlink}`;
 
-function mountOf(fd: number): string {
+export function retirementMountOf(fd: number): string {
 	if (process.platform !== "linux") {
 		return "";
 	}
@@ -72,7 +73,7 @@ export type RetirementTree = {
 	readonly remove: (
 		held: () => boolean,
 		prepare: () => boolean,
-		ready?: () => boolean,
+		ready?: (pin: { readonly fd: number; readonly path: string }) => boolean,
 	) => "changed" | "removed" | "interrupted";
 };
 
@@ -89,7 +90,9 @@ function entryKind(info: BigIntStats): Entry["kind"] {
 	throw Error(UNSAFE);
 }
 
-function walk(root: string, device: bigint, mount: string): Inventory {
+type ValidateEntry = (path: string, relative: string, info: BigIntStats, mount: string) => boolean;
+
+function walk(root: string, device: bigint, mount: string, validateEntry?: ValidateEntry): Inventory {
 	const entries = new Map<string, Entry>();
 	const hardlinks = new Set<string>();
 	let remaining = MOST_ENTRIES;
@@ -98,6 +101,9 @@ function walk(root: string, device: bigint, mount: string): Inventory {
 		const current = lstatSync(path, EXACT);
 		if (current.dev !== device) {
 			throw Error(UNSAFE);
+		}
+		if (validateEntry && !validateEntry(path, relative, current, mount)) {
+			throw Error(UNKNOWN_ARTIFACT);
 		}
 		const kind = entryKind(current);
 		entries.set(relative, { kind, size: current.size, info: current });
@@ -123,7 +129,7 @@ function walk(root: string, device: bigint, mount: string): Inventory {
 			throw Error(UNSAFE);
 		}
 		pinnedPrivateEntry(path, info, (fd) => {
-			if (mountOf(fd) !== mount) {
+			if (retirementMountOf(fd) !== mount) {
 				throw Error(UNSAFE);
 			}
 			const parent = pinnedPrivateFolder(fd, info);
@@ -191,7 +197,7 @@ function removeTree(root: string, tree: Inventory, mount: string, attached: () =
 		}
 		pin(path, info, (parent, fd) => {
 			const stillAttached = () => parentAttached() && identity(lstatSync(path, EXACT)) === id;
-			if (mountOf(fd) !== mount || !held() || !stillAttached()) {
+			if (retirementMountOf(fd) !== mount || !held() || !stillAttached()) {
 				throw Error(UNSAFE);
 			}
 			const dir = opendirSync(parent);
@@ -215,22 +221,40 @@ function removeTree(root: string, tree: Inventory, mount: string, attached: () =
 }
 
 export function retirementTree(folder: RunFolder): RetirementTree {
+	if (folder.work !== join(folder.root, WORK_FOLDER)) {
+		throw Error(UNSAFE);
+	}
+	return retirementSubtree(folder.root, WORK_FOLDER);
+}
+
+export function retirementSubtree(
+	directory: string,
+	name: string,
+	expected?: (info: BigIntStats) => boolean,
+	validateEntry?: ValidateEntry,
+): RetirementTree {
 	let root: BigIntStats;
 	let tree: Inventory;
 	try {
-		if (folder.work !== join(folder.root, WORK_FOLDER)) {
+		if (!/^[a-zA-Z0-9._-]+$/.test(name) || name === "." || name === "..") {
 			throw Error(UNSAFE);
 		}
-		root = privateFolder(folder.root);
-		tree = pin(folder.root, root, (parent, fd) => walk(join(parent, WORK_FOLDER), root.dev, mountOf(fd)));
-		if (identity(privateFolder(folder.root)) !== identity(root)) {
+		root = privateFolder(directory);
+		tree = pin(directory, root, (parent, fd) =>
+			walk(join(parent, name), root.dev, retirementMountOf(fd), validateEntry),
+		);
+		if ((expected && !expected(tree.base)) || identity(privateFolder(directory)) !== identity(root)) {
 			throw Error(UNSAFE);
 		}
 	} catch (error) {
-		throw Error(error instanceof Error && error.message === LIMIT ? LIMIT : UNSAFE);
+		throw Error(
+			error instanceof Error && (error.message === LIMIT || error.message === UNKNOWN_ARTIFACT)
+				? error.message
+				: UNSAFE,
+		);
 	}
 	const { stamp, bytes, entries } = tree;
-	const attached = () => identity(privateFolder(folder.root)) === identity(root);
+	const attached = () => identity(privateFolder(directory)) === identity(root);
 	return {
 		stamp,
 		bytes,
@@ -238,9 +262,10 @@ export function retirementTree(folder: RunFolder): RetirementTree {
 		unchanged() {
 			try {
 				return pin(
-					folder.root,
+					directory,
 					root,
-					(parent, fd) => walk(join(parent, WORK_FOLDER), root.dev, mountOf(fd)).stamp === stamp && attached(),
+					(parent, fd) =>
+						walk(join(parent, name), root.dev, retirementMountOf(fd), validateEntry).stamp === stamp && attached(),
 				);
 			} catch {
 				return false;
@@ -252,15 +277,15 @@ export function retirementTree(folder: RunFolder): RetirementTree {
 				if (!held()) {
 					return "changed";
 				}
-				return pin(folder.root, root, (parent, fd) => {
-					const mount = mountOf(fd);
-					const path = join(parent, WORK_FOLDER);
+				return pin(directory, root, (parent, fd) => {
+					const mount = retirementMountOf(fd);
+					const path = join(parent, name);
 					const quarantine = join(parent, `.retiring-${randomUUID()}`);
 					if (!prepare() || !held()) {
 						return "changed";
 					}
-					const latest = walk(path, root.dev, mount);
-					if (latest.stamp !== stamp || !ready() || !held() || !attached()) {
+					const latest = walk(path, root.dev, mount, validateEntry);
+					if (latest.stamp !== stamp || !ready({ fd, path: directory }) || !held() || !attached()) {
 						return "changed";
 					}
 					if (version(lstatSync(path, EXACT)) !== version(latest.base)) {
@@ -271,7 +296,7 @@ export function retirementTree(folder: RunFolder): RetirementTree {
 					if (!held()) {
 						return "interrupted";
 					}
-					const detached = walk(quarantine, root.dev, mount);
+					const detached = walk(quarantine, root.dev, mount, validateEntry);
 					if (detached.stamp !== stamp) {
 						return "interrupted";
 					}

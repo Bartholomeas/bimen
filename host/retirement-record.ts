@@ -59,10 +59,15 @@ export type CleanupRun = {
 	readonly reason: string;
 	readonly workBytes: string | null;
 	readonly proof?: string;
+	readonly run?: string;
+	readonly artifactPath?: string;
+	readonly mergedPR?: number;
 };
 
 export type CleanupReport = {
 	readonly version: 1;
+	readonly kind?: "artifacts";
+
 	readonly availableBytes: string | null;
 	readonly runs: readonly CleanupRun[];
 	readonly docker?: {

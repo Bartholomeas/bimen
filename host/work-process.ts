@@ -14,11 +14,10 @@ import {
 } from "./process.ts";
 
 type WorkPresence = "gone" | "live" | "unknown";
-
+type DirectoryPin = { readonly fd: number; readonly path: string };
+type WorkDescriptor = (pid: number, fd: string, path: string) => boolean;
 const DECIMAL = /^[1-9]\d*$/;
-
 const NO_PATH_FILE_TYPES = /^(?:CHAN|FIFO|IPv4|IPv6|KQUEUE|NEXUS|NPOLICY|PIPE|rte|systm|unix)$/;
-
 const LINUX_NON_PATH = /^(?:(?:socket|pipe):\[\d+\]|anon_inode:.+)$/;
 
 function usesWork(path: string, work: string) {
@@ -26,6 +25,9 @@ function usesWork(path: string, work: string) {
 }
 
 function darwinCensus(uid: number, enough: () => boolean) {
+	// lsof doesn't report processes it couldn't inspect. Compare its cwd coverage
+	// with an independent census of the same effective UID before treating
+	// missing output as proof.
 	const census = execOf("/bin/ps")({
 		argv: ["-ax", "-o", "uid=", "-o", "pid=", "-o", "state="],
 		environment: { LC_ALL: "C" },
@@ -53,7 +55,7 @@ function darwinFile(fields: string[]) {
 	if (fields.length !== 3 || !head?.startsWith("f") || !type?.startsWith("t") || !name?.startsWith("n")) {
 		return undefined;
 	}
-	return { cwd: head === "fcwd", type: type.slice(1), path: name.slice(1) };
+	return { fd: head.slice(1), cwd: head === "fcwd", type: type.slice(1), path: name.slice(1) };
 }
 
 function darwinPid(fields: string[]) {
@@ -87,7 +89,7 @@ function allProcessesGone(pids: Iterable<number>, enough: () => boolean) {
 
 function darwinDescriptors(
 	output: string,
-	work: string,
+	usesDescriptor: WorkDescriptor,
 	awaiting: Set<number>,
 	enough: () => boolean,
 ): WorkPresence | "incomplete" {
@@ -116,8 +118,8 @@ function darwinDescriptors(
 			incomplete = true;
 			continue;
 		}
-		const { path, cwd } = file;
-		if (insideWorkPath(path, work)) {
+		const { path, cwd, fd } = file;
+		if (usesDescriptor(pid, fd, path)) {
 			return "live";
 		}
 		incomplete ||= invalidDarwinPath(file, gotCwd);
@@ -132,7 +134,11 @@ function darwinDescriptors(
 	return allProcessesGone(awaiting, enough) ? "gone" : "unknown";
 }
 
-function darwinSnapshot(work: string, uid: number, enough: () => boolean): WorkPresence | "incomplete" {
+function darwinSnapshot(
+	usesDescriptor: WorkDescriptor,
+	uid: number,
+	enough: () => boolean,
+): WorkPresence | "incomplete" {
 	const awaiting = darwinCensus(uid, enough);
 	if (!awaiting) {
 		return "unknown";
@@ -146,16 +152,16 @@ function darwinSnapshot(work: string, uid: number, enough: () => boolean): WorkP
 	if (answer.status !== 0 || answer.stderr || !answer.stdout.endsWith("\0\n") || !enough()) {
 		return "unknown";
 	}
-	return darwinDescriptors(answer.stdout, work, awaiting, enough);
+	return darwinDescriptors(answer.stdout, usesDescriptor, awaiting, enough);
 }
 
-function withDarwinDescriptors(work: string, uid: number, enough: () => boolean): WorkPresence {
-	const snapshot = darwinSnapshot(work, uid, enough);
+function withDarwinDescriptors(usesDescriptor: WorkDescriptor, uid: number, enough: () => boolean): WorkPresence {
+	const snapshot = darwinSnapshot(usesDescriptor, uid, enough);
 	if (snapshot !== "incomplete") {
 		return snapshot;
 	}
-
-	const observed = darwinSnapshot(work, uid, enough);
+	// A descriptor can disappear while lsof names it. Require a fresh, complete census.
+	const observed = darwinSnapshot(usesDescriptor, uid, enough);
 	return observed === "incomplete" ? "unknown" : observed;
 }
 
@@ -172,7 +178,14 @@ function linuxProcessStat(folder: string) {
 	return { start, state: fields[0] };
 }
 
-function linuxDescriptorsOf(folder: string, work: string, selfMounts: string, enough: () => boolean): WorkPresence {
+function linuxDescriptorsOf(
+	folder: string,
+	pid: number,
+	work: string,
+	selfMounts: string,
+	enough: () => boolean,
+	usesDescriptor: WorkDescriptor,
+): WorkPresence {
 	const cwd = readlinkSync(`${folder}/cwd`);
 	if (!cwd.startsWith("/") || cwd.includes("\uFFFD")) {
 		return "unknown";
@@ -180,7 +193,7 @@ function linuxDescriptorsOf(folder: string, work: string, selfMounts: string, en
 	if (usesWork(cwd, work)) {
 		return "live";
 	}
-
+	// Paths from another mount namespace aren't evidence of absence on the host.
 	if (readlinkSync(`${folder}/ns/mnt`) !== selfMounts) {
 		return "unknown";
 	}
@@ -194,7 +207,7 @@ function linuxDescriptorsOf(folder: string, work: string, selfMounts: string, en
 			if (path.includes("\uFFFD") || (!path.startsWith("/") && !LINUX_NON_PATH.test(path))) {
 				return "unknown";
 			}
-			if (usesWork(path, work)) {
+			if (usesDescriptor(pid, fd.name, path)) {
 				return "live";
 			}
 		}
@@ -210,11 +223,13 @@ function linuxOwnerDescriptors(
 	uid: number,
 	mounts: string,
 	enough: () => boolean,
+	usesDescriptor: WorkDescriptor,
 ): WorkPresence {
 	const folder = `${FOLDER_OF_THE_PROCESSES}/${name}`;
+	const pid = Number(name);
 	try {
 		const before = linuxProcessStat(folder);
-
+		// /proc/<pid>'s owner can be root for a nondumpable process of this user.
 		const ids = /^Uid:[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)$/m.exec(readFileSync(`${folder}/status`, "utf8"));
 		if (!ids) {
 			return "unknown";
@@ -223,18 +238,23 @@ function linuxOwnerDescriptors(
 			return "gone";
 		}
 		if (before.state !== STATE_OF_AN_ENDED_PROCESS_THAT_ITS_PARENT_DID_NOT_COLLECT) {
-			const found = linuxDescriptorsOf(folder, work, mounts, enough);
+			const found = linuxDescriptorsOf(folder, pid, work, mounts, enough, usesDescriptor);
 			if (found !== "gone") {
 				return found;
 			}
 		}
 		return linuxProcessStat(folder).start === before.start ? "gone" : "unknown";
 	} catch {
-		return processPresence(Number(name)) === "gone" ? "gone" : "unknown";
+		return processPresence(pid) === "gone" ? "gone" : "unknown";
 	}
 }
 
-function withLinuxDescriptors(work: string, uid: number, enough: () => boolean): WorkPresence {
+function withLinuxDescriptors(
+	work: string,
+	uid: number,
+	enough: () => boolean,
+	usesDescriptor: WorkDescriptor,
+): WorkPresence {
 	const selfMounts = readlinkSync("/proc/self/ns/mnt");
 	const processes = opendirSync(FOLDER_OF_THE_PROCESSES);
 	try {
@@ -245,7 +265,7 @@ function withLinuxDescriptors(work: string, uid: number, enough: () => boolean):
 			if (!DECIMAL.test(process.name)) {
 				continue;
 			}
-			const found = linuxOwnerDescriptors(process.name, work, uid, selfMounts, enough);
+			const found = linuxOwnerDescriptors(process.name, work, uid, selfMounts, enough, usesDescriptor);
 			if (found !== "gone") {
 				return found;
 			}
@@ -256,7 +276,7 @@ function withLinuxDescriptors(work: string, uid: number, enough: () => boolean):
 	}
 }
 
-export function workProcessPresence(work: string, pid: number, platform: string): WorkPresence {
+export function workProcessPresence(work: string, pid: number, platform: string, pin?: DirectoryPin): WorkPresence {
 	const uid = process.geteuid?.();
 	if (
 		uid === undefined ||
@@ -290,8 +310,15 @@ export function workProcessPresence(work: string, pid: number, platform: string)
 		if (platform !== "darwin" && platform !== "linux") {
 			return "unknown";
 		}
+		// During retirement, the caller holds this exact directory open until detachment.
+		// Count every other descriptor, including other opens by this process.
+		const ownFd = pin === undefined ? undefined : String(pin.fd);
+		const usesDescriptor: WorkDescriptor = (owner, fd, path) =>
+			insideWorkPath(path, work) && !(owner === process.pid && fd === ownFd && path === pin?.path);
 		const result =
-			platform === "darwin" ? withDarwinDescriptors(work, uid, enough) : withLinuxDescriptors(work, uid, enough);
+			platform === "darwin"
+				? withDarwinDescriptors(usesDescriptor, uid, enough)
+				: withLinuxDescriptors(work, uid, enough, usesDescriptor);
 		if (!enough() || processPresence(pid) !== "gone" || (result === "gone" && !list.processes)) {
 			return "unknown";
 		}

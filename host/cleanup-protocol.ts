@@ -2,6 +2,7 @@ import { hash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import type { MachineConfig } from "./config.ts";
+import { artifactTarget } from "./incremental-cache.ts";
 import { WATCH_LOCK_FILE } from "./lock-file.ts";
 import { privateFolder } from "./private-inventory.ts";
 import { CANDIDATE, type CleanupCandidate, type CleanupReport } from "./retirement-record.ts";
@@ -13,7 +14,7 @@ export const MAX_REPLY_BYTES = 8 * 1024 * 1024;
 export const REQUEST_MS = 15 * 60_000;
 
 export type CleanupRequest = {
-	readonly mode: "preview" | "apply";
+	readonly mode: "preview" | "apply" | "artifact-preview" | "artifact-apply";
 	readonly legacy: boolean;
 	readonly candidates: readonly CleanupCandidate[];
 	readonly e2eCandidates?: readonly CleanupCandidate[];
@@ -26,6 +27,9 @@ export type Handshake = {
 	readonly generation: string;
 };
 export type CleanupReply = { readonly result: CleanupReport } | { readonly error: string };
+
+export const artifactMode = (mode: CleanupRequest["mode"]) => mode === "artifact-preview" || mode === "artifact-apply";
+export const cleanupApplies = (mode: CleanupRequest["mode"]) => mode === "apply" || mode === "artifact-apply";
 
 function orderedFields(_key: string, value: unknown) {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -107,10 +111,17 @@ export function cleanupRequest(
 	e2e: readonly string[],
 ): CleanupRequest {
 	const count = work.length + e2e.length;
-	if ((mode === "apply" && (count === 0 || count > MAX_CANDIDATES)) || (mode === "preview" && count !== 0)) {
+	if (cleanupApplies(mode) ? count === 0 || count > MAX_CANDIDATES : count !== 0) {
 		throw Error("cleanup-candidate-count");
 	}
 	const candidates = candidateList(work, work.length !== 0);
+	if (artifactMode(mode)) {
+		if (legacy || e2e.length || candidates.some(({ id }) => !artifactTarget(id))) {
+			throw Error("invalid-artifact-request");
+		}
+	} else if (candidates.some(({ id }) => artifactTarget(id))) {
+		throw Error("invalid-artifact-request");
+	}
 	const e2eCandidates = candidateList(e2e, e2e.length !== 0);
 	return { mode, legacy, candidates, ...(e2eCandidates.length ? { e2eCandidates } : {}) };
 }
@@ -127,7 +138,7 @@ export function parseCleanupRequest(text: string, expected: Handshake): CleanupR
 		throw Error("incompatible-watch-scope-or-generation");
 	}
 	if (
-		(mode !== "preview" && mode !== "apply") ||
+		(mode !== "preview" && mode !== "apply" && !artifactMode(mode)) ||
 		typeof legacy !== "boolean" ||
 		!Array.isArray(candidates) ||
 		candidates.some((candidate) => typeof candidate !== "string") ||
