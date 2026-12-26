@@ -257,6 +257,26 @@ test("checks that failed on the head start a builder run with that blocker and n
 	assert.deepEqual(decided(issue({ runs, landing: landing({ head: "h2" }) })), [reviewerStart(3)]);
 });
 
+test("a builder run that no new input started and that ended ready with the head as it was asks the owner and starts no second repair; a moved head, a push of another writer and a new input each allow a repair", () => {
+	const ready = (attempt: number, commit: string, sawUpTo = 5) => ({
+		...run(attempt, "builder", "ready", sawUpTo),
+		commit,
+	});
+	const failing = (head: string) => landing({ head, requiredChecks: "failed" });
+	const reason =
+		"the builder run alpha-7-builder-2 ended ready with no new commit, and the pull request #12 has checks that failed on its head commit";
+	const noop = [ready(1, "h1"), ready(2, "h1")];
+	assert.deepEqual(decided(issue({ runs: noop, landing: failing("h1") })), [{ kind: "ask-owner", issue: 7, reason }]);
+	const moved = [ready(1, "h1"), ready(2, "h2")];
+	assert.deepEqual(decided(issue({ runs: moved, landing: failing("h2") })), [fixStart(3, "checks-failed")]);
+	assert.deepEqual(decided(issue({ runs: noop, landing: failing("h3") })), [fixStart(3, "checks-failed")]);
+	const answer: Input = { id: "c9", kind: "answer", at: 9 };
+	const answered = [ready(1, "h1"), ready(2, "h1", 9)];
+	assert.deepEqual(decided(issue({ inputs: [request, answer], runs: answered, landing: failing("h1") })), [
+		fixStart(3, "checks-failed"),
+	]);
+});
+
 test("needs-owner parks the issue: code never removes the label when the checks pass later, so no reviewer run, no fix run and no merge start until a person removes it or answers", () => {
 	const runs = [run(1, "builder", "ready", 5), run(2, "builder", "ready", 5)];
 	const parked = (fields: Partial<PullRequestView>) => issue({ runs, landing: landing(fields), needsOwner: true });
