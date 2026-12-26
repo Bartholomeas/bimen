@@ -43,7 +43,7 @@ function resultReport(
 	mode: CleanupRequest["mode"],
 ): CleanupReport {
 	if (artifactMode(mode)) {
-		return { ...cleanupReport(scope.root, results), kind: "artifacts" };
+		return { ...cleanupReport(scope.root, results), kind: "artifacts", dependencyVerification: 1 };
 	}
 	return cleanupReport(scope.root, results, scope.e2e ? { context: scope.e2e.pin.context, projects } : undefined);
 }

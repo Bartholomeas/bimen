@@ -67,6 +67,7 @@ export type CleanupRun = {
 export type CleanupReport = {
 	readonly version: 1;
 	readonly kind?: "artifacts";
+	readonly dependencyVerification?: 1;
 
 	readonly availableBytes: string | null;
 	readonly runs: readonly CleanupRun[];
@@ -79,6 +80,7 @@ export type CleanupReport = {
 };
 
 export type CleanupScope = {
+	readonly referenceRoot?: string;
 	readonly root: string;
 	readonly platform: string;
 	readonly key: string;

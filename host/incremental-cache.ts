@@ -17,10 +17,22 @@ import { pinnedPrivateEntry, pinnedPrivateFolder, privateFolder } from "./privat
 import { type RetirementTree, retirementMountOf, retirementSubtree } from "./retirement-tree.ts";
 import { type RunFolder, WORK_FOLDER } from "./run-folder.ts";
 
-export const artifactKinds = ["cargo-debug", "cargo-release", "tauri-debug", "tauri-release"] as const;
+const paths = {
+	"cargo-debug": "work/code/target/debug/incremental",
+	"cargo-release": "work/code/target/release/incremental",
+	"tauri-debug": "work/code/src-tauri/target/debug/incremental",
+	"tauri-release": "work/code/src-tauri/target/release/incremental",
+	"node-modules": "work/code/node_modules",
+	"pnpm-mac-store": "work/home/Library/pnpm/store",
+	"pnpm-store": "work/home/pnpm-store",
+	"pnpm-dot-store": "work/home/.pnpm-store",
+	"pnpm-linux-store": "work/home/.local/share/pnpm/store",
+	"pnpm-mac-cache": "work/home/Library/Caches/pnpm",
+	"pnpm-linux-cache": "work/home/.cache/pnpm",
+} as const;
+export const artifactKinds = Object.keys(paths) as (keyof typeof paths)[];
 type ArtifactKind = (typeof artifactKinds)[number];
 
-const CACHE = "incremental";
 const EXACT = { bigint: true } as const;
 const DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const TAG_SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55";
@@ -39,8 +51,7 @@ const UNKNOWN = "unknown-artifact-data";
 const BAD_TAG = "unverified-cargo-cache";
 
 export function artifactPath(kind: ArtifactKind): string {
-	const code = checkoutOf(WORK_FOLDER);
-	return join(kind.startsWith("tauri-") ? join(code, "src-tauri") : code, "target", kind.slice(6), CACHE);
+	return paths[kind];
 }
 
 export type ArtifactTarget = { readonly kind: ArtifactKind; readonly run: string };
@@ -343,11 +354,13 @@ function proveLayout({ entries }: RetirementTree) {
 	}
 }
 
-export function inspectIncremental(folder: RunFolder, kind: ArtifactKind) {
+export function inspectArtifactTree(folder: RunFolder, kind: ArtifactKind, dependency?: (source: string) => string) {
+	const name = basename(artifactPath(kind));
+	const parentStamp = (profile: Profile) => (dependency ? JSON.stringify(profile.ancestry) : evidence(profile));
 	try {
 		const result = withProfile(folder, kind, (profile) => {
 			noQuarantine(profile);
-			const base = lstatSync(join(profile.pinned, CACHE), { ...EXACT, throwIfNoEntry: false });
+			const base = lstatSync(join(profile.pinned, name), { ...EXACT, throwIfNoEntry: false });
 			if (!base) {
 				return undefined;
 			}
@@ -357,26 +370,34 @@ export function inspectIncremental(folder: RunFolder, kind: ArtifactKind) {
 			if (!base.isDirectory()) {
 				throw Error(base.isSymbolicLink() ? UNSAFE : UNKNOWN);
 			}
-			const canonical = join(profile.canonical, CACHE);
+			const canonical = join(profile.canonical, name);
 			if (realpathSync.native(canonical) !== canonical) {
 				throw Error(UNSAFE);
 			}
-			const stamp = evidence(profile);
+			const parent = parentStamp(profile);
+			const content = dependency?.(canonical);
 			const tree = retirementSubtree(
 				profile.canonical,
-				CACHE,
+				name,
 				(entry) => identity(entry) === identity(base),
-				validateEntry(),
+				dependency ? undefined : validateEntry(),
 			);
-			proveLayout(tree);
-			return { tree, stamp };
+			if (!dependency) {
+				proveLayout(tree);
+			}
+			return {
+				tree,
+				parent,
+				stamp: JSON.stringify([parent, content]),
+				recheck: () => dependency?.(canonical) === content,
+			};
 		});
 		if (!result) {
 			return undefined;
 		}
 		const current = () => {
 			try {
-				return withProfile(folder, kind, evidence) === result.stamp;
+				return withProfile(folder, kind, parentStamp) === result.parent;
 			} catch {
 				return false;
 			}
@@ -386,7 +407,19 @@ export function inspectIncremental(folder: RunFolder, kind: ArtifactKind) {
 		}
 		return { ...result, current };
 	} catch (error) {
-		if (error instanceof Error && ["quarantined", "inventory-limit", UNKNOWN, BAD_TAG].includes(error.message)) {
+		if (
+			error instanceof Error &&
+			[
+				"quarantined",
+				"inventory-limit",
+				UNKNOWN,
+				BAD_TAG,
+				"missing-dependency-reference",
+				"dependency-input-mismatch",
+				"dependency-content-mismatch",
+				"invalid-dependency-layout",
+			].includes(error.message)
+		) {
 			throw error;
 		}
 		throw Error(UNSAFE);

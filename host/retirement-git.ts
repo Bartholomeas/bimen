@@ -421,13 +421,19 @@ function rejectTrackedArtifact(query: Query, head: string, target: string) {
 	}
 }
 
-export function artifactCheckoutProof(folder: RunFolder, host: LocalCheckout, path: string): string {
-	const target = pathKey(path);
+export function artifactCheckoutProof(
+	folder: RunFolder,
+	host: LocalCheckout,
+	path: string | null,
+	inputs?: ReadonlyMap<string, string>,
+): string {
+	const target = path === null ? null : pathKey(path);
 	if (
-		hasControl(path) ||
-		path.split("/").some((part) => !part || part === "." || part === "..") ||
-		target === ".GIT" ||
-		target.startsWith(".GIT/")
+		path !== null &&
+		(hasControl(path) ||
+			path.split("/").some((part) => !part || part === "." || part === "..") ||
+			target === ".GIT" ||
+			target?.startsWith(".GIT/"))
 	) {
 		return refuse("git-unsafe");
 	}
@@ -436,7 +442,14 @@ export function artifactCheckoutProof(folder: RunFolder, host: LocalCheckout, pa
 		if (!head || extra !== undefined || !FULL_COMMIT.test(head)) {
 			return refuse("git-unsafe");
 		}
-		rejectTrackedArtifact(query, head, target);
-		return hash("sha256", JSON.stringify([head, metadata]));
+		if (target !== null) {
+			rejectTrackedArtifact(query, head, target);
+		}
+		for (const [name, text] of inputs ?? []) {
+			if (query(["cat-file", "blob", `${head}:${name}`]).stdout !== text) {
+				return refuse("git-unsafe");
+			}
+		}
+		return hash("sha256", JSON.stringify([head, metadata, inputs && [...inputs]]));
 	});
 }

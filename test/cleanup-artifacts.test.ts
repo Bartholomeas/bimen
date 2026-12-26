@@ -124,6 +124,60 @@ function artifactWorld() {
 	};
 }
 
+test("only independently reproduced dependencies qualify and apply rechecks both trees", BUDGET, () => {
+	const { root, id, scope, code, files, before } = artifactWorld();
+	const referenceRoot = realpathSync(tempFolderOfATest("reference-"));
+	const trusted = join(referenceRoot, REPO, "work/code");
+	const local = { ...scope, referenceRoot };
+	const preview = () => performCleanup(local, cleanupRequest("artifact-preview", false, [], []));
+	const apply = (kind: string, proof: string) =>
+		performCleanup(local, cleanupRequest("artifact-apply", false, [`${kind}+${id}:${proof}`], [])).runs[0];
+	const module = "node_modules/.pnpm/sample@1.0.0/node_modules/sample";
+	const lock = "lockfileVersion: '9.0'\n";
+	const cache = "../home/.cache/pnpm/metadata-v1.3/registry.npmjs.org";
+	for (const dir of [code, trusted]) {
+		mkdirSync(join(dir, module), { recursive: true });
+		mkdirSync(join(dir, cache), { recursive: true });
+		writeFileSync(join(dir, cache, "sample.json"), '{"name":"sample"}');
+		writeFileSync(join(dir, "package.json"), '{"dependencies":{"sample":"1.0.0"}}');
+		writeFileSync(join(dir, "pnpm-lock.yaml"), lock);
+		writeFileSync(join(dir, "node_modules/.pnpm/lock.yaml"), lock);
+		writeFileSync(join(dir, module, "package.json"), '{"name":"sample","version":"1.0.0"}');
+		if (dir === code) {
+			const missing = preview().runs.find((r) => r.id === `node-modules+${id}`);
+			assert.equal(missing?.reason, "missing-dependency-reference");
+			assert.equal(missing?.proof, undefined);
+		}
+	}
+	gitIn(code, "add", "package.json", "pnpm-lock.yaml");
+	gitIn(code, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "dependencies");
+	const report = preview();
+	assert.equal(report.dependencyVerification, 1);
+	const node = report.runs.find((r) => r.id === `node-modules+${id}`);
+	const pnpm = report.runs.find((r) => r.id === `pnpm-linux-cache+${id}`);
+	assert.ok(node?.proof && pnpm?.proof, JSON.stringify(report.runs.map((r) => r.reason)));
+	assert.equal(apply("pnpm-linux-cache", node.proof)?.state, "blocked");
+	writeFileSync(join(code, "pnpm-lock.yaml"), `${lock}# changed`);
+	assert.equal(apply("node-modules", node.proof)?.reason, "dependency-input-mismatch");
+	writeFileSync(join(code, "pnpm-lock.yaml"), lock);
+	writeFileSync(join(trusted, cache, "sample.json"), "{}");
+	assert.equal(apply("pnpm-linux-cache", pnpm.proof)?.reason, "dependency-content-mismatch");
+	assert.equal(apply("node-modules", node.proof)?.state, "removed");
+	assert.equal(existsSync(join(code, "node_modules")), false);
+	assert.equal(existsSync(join(code, cache, "sample.json")), true);
+	assert.equal(existsSync(join(trusted, module, "package.json")), true);
+	assert.equal(apply("node-modules", node.proof)?.state, "absent");
+	writeFileSync(join(trusted, cache, "sample.json"), '{"name":"sample"}');
+	assert.equal(apply("pnpm-linux-cache", pnpm.proof)?.state, "removed");
+	assert.equal(existsSync(join(code, cache, "sample.json")), false);
+	for (const [i, name] of files.entries()) {
+		if (!name.endsWith("/index")) {
+			assert.deepEqual(readFileSync(name), before[i]);
+		}
+	}
+	assert.ok(existsSync(join(root, id, "work/code/.git/index")));
+});
+
 test(
 	"expanded inventory separates local changes and unsafe paths from measured dependency and build data",
 	BUDGET,

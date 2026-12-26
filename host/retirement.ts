@@ -16,12 +16,13 @@ import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { fieldsOf } from "../github/api-json.ts";
 import { type MergeEvidence, mergedRunPull } from "../github/pull-requests.ts";
 import { CLEANUP_SCAFFOLD } from "./cleanup-closure.ts";
+import { dependencyReference } from "./dependency-reference.ts";
 import {
 	type ArtifactTarget,
 	artifactKinds,
 	artifactPath,
 	artifactTarget,
-	inspectIncremental,
+	inspectArtifactTree,
 } from "./incremental-cache.ts";
 import { privateFolder } from "./private-inventory.ts";
 import { artifactCheckoutProof } from "./retirement-git.ts";
@@ -149,6 +150,10 @@ export function knownReason(error: unknown) {
 		"quarantined",
 		"unknown-artifact-data",
 		"unverified-cargo-cache",
+		"missing-dependency-reference",
+		"dependency-input-mismatch",
+		"dependency-content-mismatch",
+		"invalid-dependency-layout",
 	].includes(reason)
 		? reason
 		: "unverified";
@@ -401,6 +406,15 @@ function lockArtifactRun(run: Run, scope: CleanupScope, apply: boolean) {
 	return { host, endStamp, lease: retirementLease(run, scope, lock, apply) };
 }
 
+function inspectTarget(scope: CleanupScope, run: Run, target: ArtifactTarget) {
+	const path = artifactPath(target.kind);
+	const dependency = path.endsWith("/incremental") ? undefined : dependencyReference(scope, run, target.kind, path);
+	const inventory = inspectArtifactTree(run.folder, target.kind, dependency?.verify);
+	const gitPath = path.startsWith("work/code/") ? path.slice("work/code/".length) : null;
+	const git = (host: Host) => artifactCheckoutProof(run.folder, host, gitPath, dependency?.inputs());
+	return { inventory, git, reason: dependency ? "verified-dependency" : "verified-rust-cache" };
+}
+
 function inspectArtifact(
 	scope: CleanupScope,
 	id: string,
@@ -422,7 +436,7 @@ function inspectArtifact(
 		if (quarantined(folder)) {
 			refuse("quarantined");
 		}
-		const inventory = inspectIncremental(folder, target.kind);
+		const { inventory, git, reason: verified } = inspectTarget(scope, run, target);
 		if (!inventory) {
 			return result("absent", "no-artifact");
 		}
@@ -434,9 +448,7 @@ function inspectArtifact(
 				refuse("no-verified-merge");
 			}
 			mergedPR = merge.number;
-			const gitPath = artifactPath(target.kind).slice("work/code/".length);
-			const git = () => artifactCheckoutProof(folder, host, gitPath);
-			const checkout = git();
+			const checkout = git(host);
 			const sameRecords = () => {
 				const latest = runAt(scope.root, target.run);
 				return latest.localStamp === localStamp && digest(endTime(latest, scope.now).overFile.stamp) === endStamp;
@@ -464,7 +476,7 @@ function inspectArtifact(
 				if (!inventory.tree.unchanged() || !sameRecords() || !held() || !requireCurrent(current)) {
 					refuse("changed");
 				}
-				return { ...result("eligible", "verified-rust-cache"), proof: fingerprint };
+				return { ...result("eligible", verified), proof: fingerprint };
 			}
 			if (inspection.proof !== fingerprint) {
 				refuse("proof-changed");
@@ -475,7 +487,7 @@ function inspectArtifact(
 				current,
 				() => observeMerge(host, facts.issue)?.stamp === merge.stamp,
 				(pin) => {
-					if (git() !== checkout) {
+					if (!inventory.recheck() || git(host) !== checkout) {
 						refuse("proof-changed");
 					}
 					if (!gone(pin)) {
