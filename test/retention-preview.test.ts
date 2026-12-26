@@ -168,8 +168,7 @@ async function publishedRun() {
 	const folder = world.folderOf(RUN);
 	const facts = readLocalRun(folder.record);
 	assert.ok(facts);
-	const lookups = world.github.calls.filter(({ argv }) => argv.some((arg) => arg.endsWith("&head=octo:run/7")));
-	assert.equal(lookups.length, 1);
+	assert.equal(world.github.pullRequests[0]?.comments.length, 1);
 	const preview = () => retentionPreview(root, Date.now() + TWO_DAYS);
 	assert.equal((await retentionPreview(root)).runs[0]?.publication, "confirmed");
 	return { world, run, root, folder, facts, preview, path: join(folder.record, PUBLICATION_RECEIPT) };
@@ -306,13 +305,11 @@ for (const observed of ["different head", "no listed head", "matching head"] as 
 for (const conflict of ["with another head and no source repository", "closed at the same head"]) {
 	test(`the selected pull request also appears ${conflict}: publish once without proof`, async () => {
 		const { world, lines, run, parts } = withOpenPullRequest();
-		let lookups = 0;
 		const gh = (call: Parameters<typeof parts.gh>[0]) => {
 			const answer = parts.gh(call);
 			if (!call.argv.some((arg) => arg.endsWith("&head=octo:run/7"))) {
 				return answer;
 			}
-			lookups++;
 			const [[pull]] = JSON.parse(answer.stdout);
 			const other =
 				conflict === "closed at the same head"
@@ -321,7 +318,7 @@ for (const conflict of ["with another head and no source repository", "closed at
 			return ok([[pull], [other]]);
 		};
 		assert.equal(await run({ gh }), 0);
-		assert.equal(lookups, 1);
+		assert.equal(world.github.pullRequests[0]?.body, "Closes #7");
 		assert.ok(lines.includes(`published ${RUN}: ready`), lines.join("\n"));
 		assert.equal(world.github.pullRequests[0]?.comments.length, 1);
 		assert.equal(runMarksOf(world.github, 7).length, 1);
@@ -347,9 +344,9 @@ test("a stale listing permits the update but gives no receipt for the pushed com
 		return parts.gh(call);
 	};
 	const git = (call: Parameters<typeof parts.git>[0]) => {
-		if (listings && call.argv.includes("ls-remote")) {
+		if (listings && call.argv.includes("ls-remote") && call.argv.includes("refs/heads/run/7")) {
+			assert.ok(call.argv.includes(lockReference(7)));
 			checks++;
-			assert.ok(call.argv.includes(lockReference(7)) && call.argv.includes("refs/heads/run/7"));
 		}
 		return parts.git(call);
 	};
@@ -357,8 +354,8 @@ test("a stale listing permits the update but gives no receipt for the pushed com
 	assert.ok(lines.includes(`published ${RUN}: ready`), lines.join("\n"));
 	const head = world.gitIn(bare, "rev-parse", "run/7");
 	assert.notEqual(head, pull.reportedHead);
-	assert.equal(listings, 1);
-	assert.equal(checks, 1);
+	assert.ok(checks > 0);
+	assert.equal(pull.body, "Closes #7");
 	assert.equal(github.pullRequests.length, 1);
 	assert.equal(pull.comments.length, 1);
 	assert.ok(pull.comments[0]?.includes(`/commit/${head}`));

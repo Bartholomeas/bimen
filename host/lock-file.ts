@@ -79,7 +79,7 @@ function watchOwnerIsGone({ text }: NonNullable<ReturnType<typeof watchEntry>>) 
 		Number.isSafeInteger(pid) &&
 		pid <= 2_147_483_647 &&
 		(!match?.[2] || Number.isSafeInteger(boot)) &&
-		processPresence(pid) === "gone"
+		((boot < bootTimeMs() && !sameBoot(boot)) || processPresence(pid) === "gone")
 	);
 }
 
@@ -107,8 +107,14 @@ export function takeWatchLock(runsRoot: string, pid = process.pid, makeRoot = tr
 		try {
 			const prior = watchEntry(file);
 			if (prior) {
+				if (!watchOwnerIsGone(prior)) {
+					const owner = liveWatchOf(runsRoot);
+					return owner
+						? `Another ${COMMAND_NAME} watch (process ${owner}) runs on ${runsRoot}, so this one does not start.`
+						: refusal;
+				}
 				const current = lstatSync(file, EXACT);
-				if (!watchOwnerIsGone(prior) || !sameInode(prior.info, current) || prior.info.ctimeNs !== current.ctimeNs) {
+				if (!sameInode(prior.info, current) || prior.info.ctimeNs !== current.ctimeNs) {
 					return refusal;
 				}
 				rmSync(file);

@@ -68,7 +68,10 @@ function factsOfThePlan(publication: Publication, handoff: Handoff): FactsOfTheP
 	if (!opensAPullRequest(handoff)) {
 		return {};
 	}
-	return pullRequestsOf(publication);
+	const { previousBody, ...listing } = pullRequestsOf(publication);
+	return !listing.conflict && listing.listedHead === end.code.head && previousBody !== undefined
+		? { ...listing, previousBody }
+		: listing;
 }
 
 function reviewedBy(tick: TickState, pullRequest: number, run: string): boolean {
@@ -200,7 +203,11 @@ function writeTheDocuments(publication: Publication, integrated?: FactsOfThePlan
 	} catch (error) {
 		return prepareFailure(publication, `the publication stopped: ${messageOf(error)}`).write();
 	}
-	if (facts.openPullRequest !== undefined && facts.listedHead !== end.code.head && !local.facts.prCreateAttempted) {
+	if (
+		facts.openPullRequest !== undefined &&
+		(facts.conflict || facts.listedHead !== end.code.head) &&
+		!local.facts.prCreateAttempted
+	) {
 		const failure = prepareFailure(publication, `the publication stopped: ${WRONG_TIP}`);
 		if (failure.head !== end.code.head) {
 			return failure.write();
