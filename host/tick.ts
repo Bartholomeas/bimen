@@ -2,6 +2,7 @@ import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
 import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
+import { queuePriority } from "../loop/start.ts";
 import type { Action, MachineView } from "../loop/world.ts";
 import { endRun, sayStop } from "./act-end.ts";
 import { closeLanded, merge } from "./act-merge.ts";
@@ -83,7 +84,7 @@ type Start = {
 	readonly order: number;
 	readonly oldestUnseen: number;
 	readonly state: TickState;
-	readonly action: Action;
+	readonly action: Extract<Action, { kind: "claim-and-start" }>;
 };
 type Decided = {
 	readonly starts: Start[];
@@ -185,17 +186,49 @@ const sayWithTheIssue =
 	(state, action, line) =>
 		print(`${state.host.repository}#${action.issue}: ${line}`);
 
-const oldestInputFirst = (a: Start, b: Start) =>
-	a.oldestUnseen - b.oldestUnseen || a.order - b.order || a.action.issue - b.action.issue;
+export function queueRounds<T extends Pick<Start, "order" | "action" | "oldestUnseen">>(
+	starts: readonly T[],
+	lastOrder?: number,
+) {
+	const result: T[] = [];
+	for (const priority of [0, 1]) {
+		const groups = Map.groupBy(
+			starts.filter((s) => queuePriority(s.action) === priority),
+			(s) => s.order,
+		);
+		const orders = [...groups.keys()];
+		if (lastOrder === undefined) {
+			orders.sort((a, b) => (groups.get(a)?.[0]?.oldestUnseen ?? 0) - (groups.get(b)?.[0]?.oldestUnseen ?? 0) || a - b);
+		} else {
+			const last = lastOrder;
+			orders.sort((a, b) => Number(a <= last) - Number(b <= last) || a - b);
+		}
+		for (let round = 0; ; round++) {
+			const before = result.length;
+			for (const order of orders) {
+				const item = groups.get(order)?.[round];
+				if (item) {
+					result.push(item);
+					lastOrder = order;
+				}
+			}
+			if (result.length === before) {
+				break;
+			}
+		}
+	}
+	return result;
+}
 
 export function startWhileThereIsRoom(
 	starts: readonly Start[],
 	settings: Settings,
 	say: Say,
 	hasSpace?: () => boolean,
+	cursor?: { lastOrder?: number },
 ): number {
 	let applied = 0;
-	for (const start of [...starts].sort(oldestInputFirst)) {
+	for (const start of queueRounds(starts, cursor?.lastOrder)) {
 		const { runsRoot, outage, now } = start.state.host;
 		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
 		const noStartOnThisMachine = outage.pausedAt(now()) || drainsIn(runsRoot);
@@ -203,6 +236,9 @@ export function startWhileThereIsRoom(
 			return applied;
 		}
 		say(start.state, start.action, applyOne(start.state, start.action));
+		if (cursor) {
+			cursor.lastOrder = start.order;
+		}
 		applied += 1;
 	}
 	return applied;
@@ -281,7 +317,7 @@ export function watchTick(
 	const read = new Set(repositories.filter((_, index) => ofEachRepository[index] !== NOT_READ));
 	forgetUnpolledHeads(memory, read);
 	const starts = ofEachRepository.flatMap((each) => each.starts);
-	const started = startWhileThereIsRoom(starts, settings, sayWithTheIssue(print), hasSpace);
+	const started = startWhileThereIsRoom(starts, settings, sayWithTheIssue(print), hasSpace, memory);
 	const idle = started === 0 && ofEachRepository.every((each) => each.activity === "idle");
 	return idle ? "idle" : "active";
 }

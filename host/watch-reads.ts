@@ -190,7 +190,7 @@ type OfARepository = ReadIdentity & {
 	costOfAPoll: string | undefined;
 	dashboard?: DashboardMark | undefined;
 };
-export type WatchMemory = Map<string, OfARepository>;
+export type WatchMemory = Map<string, OfARepository> & { lastOrder?: number };
 
 export function memoryOf(
 	memory: WatchMemory,

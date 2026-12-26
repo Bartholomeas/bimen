@@ -29,7 +29,7 @@ export function dashboardMark(
 	const hash = createHash("sha256");
 	hash.update(JSON.stringify([host.repository, poll.repositoryId, host.taskOwnerId]));
 	for (const issue of poll.issues) {
-		hash.update(JSON.stringify([issue.number, issue.change]));
+		hash.update(JSON.stringify([issue.number, issue.change, issue.graph]));
 	}
 	for (const pull of poll.pullRequests) {
 		hash.update(JSON.stringify([pull.number, pull.change, pull.branch, pull.branchTip]));

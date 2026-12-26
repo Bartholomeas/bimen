@@ -498,12 +498,12 @@ test("rule 4: a machine starts no more runs than its room: its most runs at one 
 	);
 });
 
-test("rule 4: the issue with the oldest unseen input starts first", () => {
+test("rule 4: the lowest eligible issue numbers start first even when labelled later", () => {
 	const newer = issue({ number: 1, inputs: [{ ...request, at: 50 }] });
 	const older = issue({ number: 2, inputs: [{ ...request, at: 10 }] });
 	const oldest = issue({ number: 3, inputs: [{ ...request, at: 3 }] });
 	assert.deepEqual(decide([newer, older, oldest], machine(), limits, NOW), [
-		{ kind: "claim-and-start", issue: 3, attempt: 1 },
+		{ kind: "claim-and-start", issue: 1, attempt: 1 },
 		{ kind: "claim-and-start", issue: 2, attempt: 1 },
 	]);
 });
