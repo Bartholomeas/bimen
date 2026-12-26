@@ -89,6 +89,7 @@ export function commentInputs(gh: Exec, repository: string, comments: readonly C
 
 export type IssueRead = {
 	readonly graph?: IssueGraph;
+	readonly draftScope?: readonly IssueText[];
 	readonly specification?: IssueText;
 	readonly reviewScope?: readonly string[];
 	readonly view: IssueView;

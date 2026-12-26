@@ -81,12 +81,21 @@ function databaseId(row: Fields) {
 
 type Source = { readonly gh: Exec; readonly repository: string; readonly markAuthor: string };
 type Target =
-	| { readonly number: number; readonly pin: number; readonly field: "comments"; readonly parent: number | undefined }
+	| {
+			readonly number: number;
+			readonly field: "comments";
+			readonly task?: { readonly pin: number; readonly parent: number | undefined };
+	  }
 	| { readonly number: number; readonly issue: number; readonly field: "comments" | "reviews" };
 
 function queryOf(subject: string, target: Target) {
 	const { field } = target;
-	const details = "pin" in target ? `${TASK} ${target.parent === undefined ? "" : LINK}` : PULL;
+	let details = "";
+	if ("issue" in target) {
+		details = PULL;
+	} else if (target.task) {
+		details = target.task.parent === undefined ? TASK : `${TASK} ${LINK}`;
+	}
 	const fields = field === "comments" ? "createdAt" : "state submittedAt commit { oid }";
 	return `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -106,7 +115,7 @@ function readPage(source: Source, target: Target, cursor?: string) {
 	const { gh, repository, markAuthor } = source;
 	const { number, field } = target;
 	const [login, name] = repository.split("/");
-	const subject = "pin" in target ? "issue" : "pullRequest";
+	const subject = "issue" in target ? "pullRequest" : "issue";
 	const argv = [
 		"api",
 		"graphql",
@@ -129,14 +138,7 @@ function readPage(source: Source, target: Target, cursor?: string) {
 	if (typeof repo.databaseId !== "number" || !Number.isSafeInteger(repo.databaseId) || repo.databaseId <= 0) {
 		throw refused();
 	}
-	if ("pin" in target) {
-		if (target.parent !== undefined) {
-			verifyLink(item, repo, target.parent, target.pin);
-		}
-		if (!owner(part(item, "author"), target.pin) || (item.state !== "OPEN" && item.state !== "CLOSED")) {
-			throw refused();
-		}
-	} else {
+	if ("issue" in target) {
 		const { issue } = target;
 		const head = part(item, "headRepository");
 		if (
@@ -147,6 +149,14 @@ function readPage(source: Source, target: Target, cursor?: string) {
 			item.baseRefName !== text(part(repo, "defaultBranchRef"), "name")
 		) {
 			throw new Error(`Cannot verify the builder pull request #${number} for #${issue}`);
+		}
+	} else if (target.task) {
+		const { parent, pin } = target.task;
+		if (parent !== undefined) {
+			verifyLink(item, repo, parent, pin);
+		}
+		if (!owner(part(item, "author"), pin) || (item.state !== "OPEN" && item.state !== "CLOSED")) {
+			throw refused();
 		}
 	}
 	return { item, connection: fieldsOf(connection, WHAT), repositoryId: repo.databaseId };
@@ -326,7 +336,7 @@ function commentsOf(rows: Map<number, Fields>, writer: string, pin?: number) {
 }
 
 export function ownerTask(source: Source, number: number, pin: number, parent?: number) {
-	const { item, rows } = completeRead(source, { number, pin, parent, field: "comments" });
+	const { item, rows } = completeRead(source, { number, task: { pin, parent }, field: "comments" });
 	verifyBody(item, pin);
 	const author = text(part(item, "author"), "login");
 	const labels = assignedLabels(item, pin, source.markAuthor);
@@ -343,6 +353,11 @@ export function ownerTask(source: Source, number: number, pin: number, parent?: 
 		issue: { number, labels, title: text(item, "title"), body: text(item, "body"), at: time(item, "createdAt") },
 		comments: commentsOf(rows, source.markAuthor, pin),
 	};
+}
+
+export function taskBuilderComments(source: Source, number: number) {
+	const { rows } = completeRead(source, { number, field: "comments" });
+	return commentsOf(rows, source.markAuthor);
 }
 
 export function builderComments(source: Source, issue: number, number: number) {

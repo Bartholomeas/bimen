@@ -1,14 +1,17 @@
 import { whatTheOutcomeDoes } from "../extension/roles.ts";
 import { readObject } from "../github/api-json.ts";
 import { checksOrNoCheckOf, repositoryHasWorkflows } from "../github/checks.ts";
+import { shaOfLock } from "../github/claim.ts";
 import { permissionsLookedUpOnce } from "../github/comments.ts";
 import { hasLabel, REVIEW_LABEL } from "../github/names.ts";
 import type { IssueRead } from "../github/read.ts";
 import { readRepositoryRule } from "../github/repository-rule.ts";
 import { type ReviewFacts, reviewFactsOf } from "../github/reviews.ts";
 import { readSpecDraft, type SpecDraft } from "../github/spec-draft.ts";
+import { readIssueGraph } from "../github/spec-graph.ts";
 import { inputsNoRunHandled } from "../loop/start.ts";
 import { currentRunOf } from "../loop/world.ts";
+import { readIssueAtMerge, readIssueForTick } from "./issue-read.ts";
 import { pullReviews } from "./pull-inputs.ts";
 import type { Host } from "./tick-state.ts";
 
@@ -63,7 +66,7 @@ function contains(host: Host, draft: SpecDraft, read: IssueRead): boolean {
 const MAX_CACHED_COMPARISONS = 4096;
 const ancestry = new Set<string>();
 
-function includesCommit(host: Host, head: string, commit: string) {
+export function includesCommit(host: Host, head: string, commit: string) {
 	const path = `repos/${host.repository}/compare/${commit}...${head}?per_page=1`;
 	if (commit === head || ancestry.has(path)) {
 		return true;
@@ -79,7 +82,12 @@ function includesCommit(host: Host, head: string, commit: string) {
 	return true;
 }
 
-function gateOf(host: Host, parent: IssueRead, draft: SpecDraft): Pick<Progress, "gate" | "feedback"> {
+function gateOf(
+	host: Host,
+	parent: IssueRead,
+	draft: SpecDraft,
+	childNeedsReview: () => boolean,
+): Pick<Progress, "gate" | "feedback"> {
 	const { gh, repository } = host;
 	const checks = checksOrNoCheckOf(gh, repository, draft.head);
 	if (checks === "failed") {
@@ -112,18 +120,35 @@ function gateOf(host: Host, parent: IssueRead, draft: SpecDraft): Pick<Progress,
 		host.taskOwnerId ||
 		policy.rule.review === "always" ||
 		(policy.rule.review === "label" &&
-			(hasLabel(parent.issue.labels, REVIEW_LABEL) || hasLabel(draft.labels, REVIEW_LABEL)));
-	if (required && host.whyNoReviewerRun !== undefined) {
-		throw new Error(host.whyNoReviewerRun);
-	}
+			(hasLabel(parent.issue.labels, REVIEW_LABEL) || hasLabel(draft.labels, REVIEW_LABEL) || childNeedsReview()));
 	return { gate: required ? "review" : "open" };
+}
+
+function freshReviewChildren(host: Host, parent: number, draft: SpecDraft, known: readonly IssueRead[]) {
+	const reads = new Map(known.map((child) => [child.issue.number, child]));
+	for (const number of draft.tickets) {
+		if (reads.has(number)) {
+			continue;
+		}
+		const graph = readIssueGraph(host.gh, host.repository, number);
+		if (graph.incomplete) {
+			if (readIssueAtMerge(host, number).open) {
+				throw new Error(`Cannot verify integrated ticket #${number} for review`);
+			}
+			continue;
+		}
+		if (graph.parent === parent && !graph.total && !shaOfLock(host.locks, number)) {
+			reads.set(number, { ...readIssueForTick(host, number, true, parent), graph });
+		}
+	}
+	return [...reads.values()];
 }
 
 export function specProgress(
 	host: Host,
 	parent: IssueRead,
 	children: readonly IssueRead[],
-	publishing?: string,
+	options?: { readonly publishing?: string | undefined; readonly freshReview?: boolean },
 ): Progress {
 	let draft = readSpecDraft(host.gh, host.repository, host.markAuthor, parent.issue.number);
 	if (!draft) {
@@ -133,6 +158,7 @@ export function specProgress(
 		return { draft, integrated: new Set(), gate: "merged" };
 	}
 	if (draft.recordedHead !== draft.head) {
+		const publishing = options?.publishing;
 		if (
 			!publishing ||
 			!includesCommit(host, draft.head, publishing) ||
@@ -154,5 +180,14 @@ export function specProgress(
 			}
 		}
 	}
-	return { draft, integrated, latest, ...gateOf(host, parent, draft) };
+	const head = draft;
+	const review = gateOf(host, parent, head, () => {
+		const scope = options?.freshReview ? freshReviewChildren(host, parent.issue.number, head, children) : children;
+		if (!scope.some((child) => hasLabel(child.issue.labels, REVIEW_LABEL))) {
+			return false;
+		}
+		const done = options?.freshReview ? verifiedTickets(host, head, scope) : integrated;
+		return scope.some((child) => done.has(child.issue.number) && hasLabel(child.issue.labels, REVIEW_LABEL));
+	});
+	return { draft, integrated, latest, ...review };
 }

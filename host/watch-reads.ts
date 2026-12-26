@@ -11,6 +11,7 @@ import type { Settings } from "./settings.ts";
 import { scheduleIssues, specCandidates } from "./spec-schedule.ts";
 import { SPEC_LOCK } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
+import { stopWithdrawnTickets } from "./ticket-cancellation.ts";
 import { emptyLandingMemory, type LandingMemory, observePullRequests, withLandings } from "./watch-landing.ts";
 
 type Matter = {
@@ -265,6 +266,7 @@ export function readsOfRepository(
 	const onTheReads = locksOnTheReads(host, locks);
 	const memoryOfTheReads = { remembered: remembered.issues, failed: remembered.failedReads, locks: onTheReads };
 	const { issues, anIssueChanged } = readIssuesThatMatter(host, memoryOfTheReads, poll.issues, machine, print);
+	stopWithdrawnTickets(host, runsHere, poll.issues, issues, locks.ofARun, print);
 	scheduleIssues(host, issues, poll.issues, runsHere, print);
 	const gotNotes = issuesWhoseRunGotNotes(host, runsHere);
 	return {

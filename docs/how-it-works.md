@@ -21,7 +21,11 @@ Use GitHub's **Blocked by** relationship. An open blocker outside the specificat
 
 Builders have separate branches and runs. A new ticket starts from the combined work so far. The host serializes integration on `run/<parent>` and records each ticket in the same Draft PR. On restart it checks the branch, draft and published handoffs again. Leave the managed block intact. Resolve conflicts on the affected ticket. `needs-owner` there does not block independent work. `stop` on the parent stops active tickets and prevents new starts.
 
-Keep the PR in draft until the parent comment names the revision ready for acceptance. Check the original example against that revision. Only the owner marks it ready and merges, even under an automatic merge policy. The closing lines target the tickets, not the specification. Once all children close, the host posts a completion comment and removes the parent placement. Check what actually shipped, including any children closed without implementation, then close the parent yourself.
+The draft shows how many open tickets are integrated and lists the remaining work. A check means the code reached the shared branch, not that it passed review or shipped. With `review: label`, a `review` label on an integrated ticket requests review of the shared revision. Leave the checklist to Limen. Detaching a ticket removes its closing line on the next sync, but does not undo its code.
+
+Before pushing, the builder App records the planned revision on the specification. If the machine disappears after the push, another watcher can complete the draft update after the lease expires. It checks the recorded revision against Git before crediting the ticket. An unexpected branch change needs investigation.
+
+Keep the PR in draft until the parent comment names the revision ready for acceptance. Check the original example against that revision. Only the owner marks it ready and merges, even under an automatic merge policy. Merge closes the integrated tickets still listed in the draft, not the specification. Once all children close, the host posts a completion comment and removes the parent placement. Check what actually shipped, including any children closed without implementation, then close the parent yourself.
 
 ## What reaches the first turn?
 

@@ -21,7 +21,14 @@ function fetchParent(git: Exec, code: string, head: string): void {
 	}
 }
 
-export function integrateTicket(git: Exec, code: string, parent: number, head: string, base: string): string {
+export function integrateTicket(
+	git: Exec,
+	code: string,
+	parent: number,
+	head: string,
+	base: string,
+	beforePush?: (previous: string, integrated: string) => void,
+): string {
 	const branch = branchName(parent);
 	const plumbing = workspacePlumbing(git);
 	let current = parentHead(plumbing, code, branch);
@@ -30,6 +37,7 @@ export function integrateTicket(git: Exec, code: string, parent: number, head: s
 			fetchParent(plumbing, code, current);
 		}
 		const integrated = mergeWorkspaceHeads(git, code, current || base, head);
+		beforePush?.(current, integrated);
 		if (integrated === current) {
 			return integrated;
 		}

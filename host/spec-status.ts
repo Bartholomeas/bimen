@@ -4,13 +4,14 @@ import { hiddenLine } from "../github/hidden-line.ts";
 import { placeLabel, runId, sameName } from "../github/names.ts";
 import { pollRepository } from "../github/poll.ts";
 import type { IssueRead } from "../github/read.ts";
-import { readSpecDraft } from "../github/spec-draft.ts";
+import { ensureSpecDraft, matchesSpecScope, readSpecDraft, type SpecDraft } from "../github/spec-draft.ts";
 import { readIssueGraph } from "../github/spec-graph.ts";
 import type { IssueView } from "../loop/world.ts";
 import { personToMention } from "./act-owner.ts";
 import { requireLiveLock } from "./end-of-a-run.ts";
 import { readIssueForTick } from "./issue-read.ts";
 import { specProgress } from "./spec-progress.ts";
+import { integrationOf } from "./spec-receipt.ts";
 import { type Host, repositoryName, type TickState } from "./tick-state.ts";
 
 export const SPEC_LOCK = { role: "reviewer", attempt: 0 } as const;
@@ -34,6 +35,43 @@ export function withSpecLock<T>(host: Host, issue: number, write: (lock: Lock) =
 	} finally {
 		deleteLock(host.locks, issue, lock.sha);
 	}
+}
+
+export function hasSpecHistory(host: Host, read: IssueRead) {
+	return read.comments.some((row) => integrationOf(host, row, read.issue.number) !== undefined);
+}
+
+export function currentScope(host: Host, parent: number, titles: readonly IssueRead["issue"][]) {
+	const rows = pollRepository(host.gh, host.repository).issues;
+	const graph = rows.find((row) => row.number === parent)?.graph;
+	const children = rows.filter((row) => row.graph?.parent === parent);
+	if (!graph || graph.incomplete || graph.total - graph.closed !== children.length) {
+		throw new Error(`Cannot confirm the scope of specification #${parent}.`);
+	}
+	const known = new Map(titles.map((issue) => [issue.number, issue.title]));
+	return children.map(({ number }) => ({ number, title: known.get(number) ?? "" }));
+}
+
+export function syncSpecScope(host: Host, parent: IssueRead, children: IssueRead[], draft: SpecDraft | undefined) {
+	if (!draft?.editable || draft.head !== draft.recordedHead) {
+		return;
+	}
+	const titles = children.map((child) => child.issue);
+	if (parent.graph && titles.length === parent.graph.total - parent.graph.closed && matchesSpecScope(draft, titles)) {
+		return;
+	}
+	const number = parent.issue.number;
+	withSpecLock(host, number, (lock) => {
+		const fresh = readIssueForTick(host, number, true);
+		if (!fresh.view.open || fresh.view.place !== parent.view.place) {
+			return;
+		}
+		const scope = currentScope(host, number, titles);
+		if (!matchesSpecScope(draft, scope)) {
+			requireLiveLock(host, lock);
+			ensureSpecDraft(host.gh, host.repository, host.markAuthor, fresh.issue, draft.base, draft.head, [], scope);
+		}
+	});
 }
 
 type Step = NonNullable<IssueView["schedule"]>;
@@ -65,7 +103,16 @@ function stillReady(
 		children.push({ ...readIssueForTick(host, row.number, true, read.issue.number), graph: row.graph });
 	}
 	const { integrated, draft, gate } = specProgress(host, read, children);
-	return gate === "open" && draft?.head === step.head && draft.number === step.ready && integrated.size === count;
+	return (
+		gate === "open" &&
+		draft?.head === step.head &&
+		draft.number === step.ready &&
+		integrated.size === count &&
+		matchesSpecScope(
+			draft,
+			children.map((child) => child.issue),
+		)
+	);
 }
 
 function remaining(host: Host, fresh: IssueRead, place: string | undefined) {

@@ -14,7 +14,7 @@ import {
 	planPublication,
 	runPublication,
 } from "../github/publication.ts";
-import { ensureSpecDraft } from "../github/spec-draft.ts";
+import { ensureSpecDraft, readSpecDraft } from "../github/spec-draft.ts";
 import { partsThatAskTheOwner } from "./act-owner.ts";
 import {
 	commentOfFailedPublication,
@@ -28,6 +28,7 @@ import {
 	requireLiveLock,
 } from "./end-of-a-run.ts";
 import { messageOf } from "./error-facts.ts";
+import { readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
 import {
 	headBeforeFailureComment,
@@ -42,8 +43,9 @@ import { type PublicationSource, recheckPublicationSource, recordPublication } f
 import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
 import { integrateTicket } from "./spec-git.ts";
+import { integrationOf, recordIntegration } from "./spec-receipt.ts";
 import { freshAssignment } from "./spec-schedule.ts";
-import { withSpecLock } from "./spec-status.ts";
+import { currentScope, withSpecLock } from "./spec-status.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
 type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "questionToTheOwner"> & {
@@ -226,6 +228,39 @@ function listedAfterCreation(publication: Publication, number: number) {
 	}
 }
 
+function integrate(publication: Publication, spec: number, fence: () => void) {
+	const { tick, local, end, lock } = publication;
+	const { host } = tick;
+	const draft = readSpecDraft(host.gh, host.repository, host.markAuthor, spec);
+	const parent = readIssueForTick(host, spec, true);
+	const prior = parent.comments
+		.map((row) => integrationOf(host, row, spec))
+		.findLast((entry) => entry?.run === lock.data.run);
+	let prepared = false;
+	const prepare = (previous: string, head: string) => {
+		prepared = true;
+		if (prior?.head === head && prior.commit === end.code.head && previous === head) {
+			fence();
+			return;
+		}
+		if (previous !== (draft?.recordedHead ?? "") || (draft && !draft.editable)) {
+			throw new Error(`The branch of specification #${spec} moved outside this publication.`);
+		}
+		fence();
+		recordIntegration(publication, spec, previous, head);
+		fence();
+	};
+	try {
+		return integrateTicket(host.git, local.folder.code, spec, end.code.head, local.facts.base, prepare);
+	} catch (error) {
+		if (prepared) {
+			throw error;
+		}
+		fence();
+		return prepareFailure(publication, messageOf(error)).write();
+	}
+}
+
 function publishDocuments(publication: Publication) {
 	const { tick, local, end, lock } = publication;
 	const { host, read } = tick;
@@ -247,12 +282,13 @@ function publishDocuments(publication: Publication) {
 			requireLiveLock(host, parentLock);
 		};
 		fence();
-		let merged: string;
-		try {
-			merged = integrateTicket(host.git, local.folder.code, spec, head, local.facts.base);
-		} catch (error) {
-			fence();
-			return prepareFailure(publication, messageOf(error)).write();
+		const merged = integrate(publication, spec, fence);
+		if (typeof merged !== "string") {
+			return merged;
+		}
+		const scope = currentScope(host, spec, read.draftScope ?? []);
+		if (!scope.some((ticket) => ticket.number === lock.issue)) {
+			return undefined;
 		}
 		fence();
 		const openPullRequest = ensureSpecDraft(
@@ -263,6 +299,7 @@ function publishDocuments(publication: Publication) {
 			base,
 			merged,
 			[lock.issue],
+			scope,
 		);
 		fence();
 		return writeTheDocuments(publication, { openPullRequest, listedHead: head });

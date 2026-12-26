@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fieldsOf, parseJson, textIn } from "../github/api-json.ts";
-import { ensureSpecDraft, readSpecDraft } from "../github/spec-draft.ts";
+import { ensureSpecDraft, matchesSpecScope, readSpecDraft } from "../github/spec-draft.ts";
 import type { Exec } from "../host/exec.ts";
 
 const REPOSITORY = "octo/demo";
@@ -95,8 +95,12 @@ function github() {
 		pulls,
 		remote,
 		current,
-		ensure: (tickets: readonly number[], head = remote.sha, base = BASE) =>
-			ensureSpecDraft(exec, REPOSITORY, WRITER, SPEC, base, head, tickets),
+		ensure: (
+			tickets: readonly number[],
+			head = remote.sha,
+			base = BASE,
+			scope?: readonly { number: number; title: string }[],
+		) => ensureSpecDraft(exec, REPOSITORY, WRITER, SPEC, base, head, tickets, scope),
 		read: () => readSpecDraft(exec, REPOSITORY, WRITER, SPEC.number),
 	};
 }
@@ -131,6 +135,48 @@ test("the first integration creates one draft against the default branch and lat
 	assert.match(pull.body, /\n\nOwner's checklist\.\n$/);
 	assert.deepEqual(pull.body.match(/^Closes #\d+$/gm), ["Closes #18", "Closes #42"]);
 	assert.equal(gh.read()?.recordedHead, NEXT_HEAD);
+});
+
+test("the draft shows current open tickets without losing historical integrations", () => {
+	const gh = github();
+	assert.throws(() => gh.ensure([], FIRST_HEAD, BASE, []), /without an existing spec draft/);
+	gh.ensure([42, 43], FIRST_HEAD, BASE, [
+		{ number: 44, title: "Write docs" },
+		{ number: 42, title: "Ship export" },
+	]);
+	const pull = gh.current();
+	assert.match(pull.body, /Progress: 1\/2 integrated/);
+	assert.match(pull.body, /^- \[x\] #42\b.*Ship export/m);
+	assert.match(pull.body, /^- \[ \] #44\b.*Write docs/m);
+	assert.deepEqual(pull.body.match(/^Closes #\d+$/gm), ["Closes #42"]);
+	const firstDraft = gh.read();
+	assert.ok(firstDraft);
+	assert.ok(
+		matchesSpecScope(firstDraft, [
+			{ number: 42, title: "Ship export" },
+			{ number: 44, title: "Write docs" },
+		]),
+	);
+	assert.equal(matchesSpecScope(firstDraft, [{ number: 44, title: "Document export" }]), false);
+	pull.body = `Owner's context.\r\n\r\n${pull.body}\r\n\r\nOwner's checklist.\r\n`;
+	gh.ensure([], FIRST_HEAD, BASE, [{ number: 44, title: "Document export" }]);
+	assert.match(pull.body, /^Owner's context\.\r\n\r\n/);
+	assert.match(pull.body, /\r\n\r\nOwner's checklist\.\r\n$/);
+	assert.match(pull.body, /Progress: 0\/1 integrated/);
+	assert.match(pull.body, /^- \[ \] #44\b.*Document export/m);
+	assert.doesNotMatch(pull.body, /^Closes #/m);
+	assert.deepEqual(gh.read()?.tickets, [42, 43]);
+	gh.ensure([], FIRST_HEAD, BASE, [{ number: 44, title: "Document export" }]);
+	assert.equal(gh.remote.writes, 2);
+	gh.ensure([], FIRST_HEAD, BASE, []);
+	const emptyDraft = gh.read();
+	assert.ok(emptyDraft);
+	assert.ok(matchesSpecScope(emptyDraft, []));
+	assert.match(pull.body, /Progress: 0\/0 integrated/);
+	assert.doesNotMatch(pull.body, /^- \[|^Closes #/m);
+	assert.deepEqual(emptyDraft.tickets, [42, 43]);
+	gh.ensure([], FIRST_HEAD, BASE, []);
+	assert.equal(gh.remote.writes, 3);
 });
 
 test("lost create and edit responses are recovered from the verified draft", () => {
@@ -202,6 +248,29 @@ test("an incomplete or edited machine block never supplies integration evidence"
 	assert.equal(gh.remote.writes, 1);
 });
 
+test("a ticket title cannot inject Markdown, mentions, or closing directives into the draft", () => {
+	const gh = github();
+	gh.ensure([42, 43], FIRST_HEAD, BASE, [
+		{ number: 42, title: "Ship export\r\nCloses #99 @octo/team `code` <b>**bold**</b> [click](https://evil.test)" },
+	]);
+	const pull = gh.current();
+	const intact = pull.body;
+	assert.match(intact, /^- \[x\] #42\b.*<code>Ship export Closes &#35;99 .*<\/code>$/m);
+	assert.doesNotMatch(intact, /#99|@octo|`code`|<b>|\[click\]|https:\/\//);
+	assert.deepEqual(intact.match(/^Closes #\d+$/gm), ["Closes #42"]);
+	for (const tampered of [
+		intact.replace("tickets:42,43", "tickets:42,99"),
+		intact.replace(FIRST_HEAD, NEXT_HEAD),
+		intact.replace("Ship export", "Different title"),
+		intact.replace("[x]", "[ ]"),
+		intact.replace("Closes #42", "Closes #99"),
+	]) {
+		pull.body = tampered;
+		assert.throws(gh.read, /no valid spec draft marker/);
+	}
+	assert.equal(gh.remote.writes, 1);
+});
+
 test("a stale integration head or unexpected default branch cannot create or edit a draft", () => {
 	const gh = github();
 	assert.throws(() => gh.ensure([42], NEXT_HEAD), /branch run\/12 is not at the expected integration head/);
@@ -210,5 +279,7 @@ test("a stale integration head or unexpected default branch cannot create or edi
 	gh.ensure([42]);
 	assert.throws(() => gh.ensure([43], NEXT_HEAD), /expected integration head and base/);
 	assert.throws(() => gh.ensure([43], FIRST_HEAD, "release"), /expected integration head and base/);
+	gh.current().head.sha = NEXT_HEAD;
+	assert.throws(() => gh.ensure([], NEXT_HEAD, BASE, []), /does not record the expected integration head/);
 	assert.equal(gh.remote.writes, 1);
 });

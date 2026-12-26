@@ -262,6 +262,47 @@ test(
 	},
 );
 
+test(
+	"a review label on an integrated ticket gates its dependent and readiness",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "", { labels: ["run:mac"] });
+		const { world, github } = review;
+		github.addIssue({ number: 8, parent: 7, labels: ["review"] });
+		github.addIssue({ number: 9, parent: 7, blockers: [8] });
+		const ready = () => github.comments.some((row) => row.issue === 7 && row.body.includes("<!-- limen-spec "));
+		let firstHead: string | undefined;
+		world.afterEachTick.push(({ number }) => {
+			const pull = github.pullRequests[0];
+			if (pull && !pull.body.includes("Closes #9")) {
+				firstHead ??= review.headOfTheBranch();
+			}
+			if (number > 40) {
+				world.controller.abort();
+			}
+		});
+		review.stopWhen(ready);
+		try {
+			assert.equal(await world.watch(), 0);
+			assert.deepEqual(
+				review.marks(),
+				["alpha-7-reviewer-1 approve", "alpha-7-reviewer-2 approve"],
+				world.lines.join("\n"),
+			);
+			assert.ok(firstHead);
+			assert.notEqual(review.headOfTheBranch(), firstHead);
+			assert.deepEqual(
+				review.reviewsByTheReviewer().map((entry) => entry.commit_id),
+				[firstHead, review.headOfTheBranch()],
+			);
+			assert.ok(ready());
+			assert.equal(github.pullRequests[0]?.state, "open");
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
+
 test("required review is on the combined head and never auto-merges", TEST_THAT_STARTS_PROCESSES, async () => {
 	const review = reviewWorld(api, "Fake reviewer: request-changes 1");
 	const { world, github } = review;

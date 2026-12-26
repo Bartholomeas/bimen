@@ -3,13 +3,14 @@ import { shaOfLock } from "../github/claim.ts";
 import { hasLabel, hasPlaceLabel, STOP_LABEL } from "../github/names.ts";
 import type { ListedIssue } from "../github/poll.ts";
 import { type IssueRead, issueRequest } from "../github/read.ts";
+import { readSpecDraft } from "../github/spec-draft.ts";
 import { type IssueGraph, readIssueGraph } from "../github/spec-graph.ts";
 import type { IssueView } from "../loop/world.ts";
 import { messageOf } from "./error-facts.ts";
 import { readIssueAtMerge, readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { type Progress, specProgress } from "./spec-progress.ts";
-import { alreadyReported } from "./spec-status.ts";
+import { alreadyReported, hasSpecHistory, syncSpecScope } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
 import type { IssuesOfThisTick } from "./watch-reads.ts";
 
@@ -99,17 +100,33 @@ function asTicket(child: IssueRead, parent: IssueRead, progress: Progress): Issu
 	return ticketWithFeedback(ticket, progress);
 }
 
-function planSpec(host: Host, issues: IssuesOfThisTick, parent: IssueRead, children: IssueRead[]) {
+function planSpec(
+	host: Host,
+	issues: IssuesOfThisTick,
+	parent: IssueRead,
+	children: IssueRead[],
+	print: (line: string) => void,
+) {
 	const graph = parent.graph;
-	if (!graph || blocked(graph) || !parent.view.place || parent.view.needsOwner || parent.view.stop) {
+	if (!graph || graph.incomplete || !parent.view.place) {
 		return;
 	}
+	if (!graph.total || blocked(graph) || parent.view.needsOwner || parent.view.stop) {
+		const draft = readSpecDraft(host.gh, host.repository, host.markAuthor, parent.issue.number);
+		syncSpecScope(host, parent, children, draft);
+		return;
+	}
+	const draftScope = children.map((child) => child.issue);
 	for (const child of children) {
-		issues.set(child.issue.number, waiting({ ...child, specification: parent.issue }));
+		issues.set(child.issue.number, waiting({ ...child, specification: parent.issue, draftScope }));
 	}
 	const progress = specProgress(host, parent, children);
+	syncSpecScope(host, parent, children, progress.draft);
 	const step = parentStep(graph, progress);
-	if (step && !alreadyReported(host, parent, step)) {
+	const reviewUnavailable = progress.gate === "review" ? host.whyNoReviewerRun : undefined;
+	if (reviewUnavailable !== undefined) {
+		print(`${host.repository}#${parent.issue.number}: specification review waits: ${reviewUnavailable}`);
+	} else if (step && !alreadyReported(host, parent, step)) {
 		const context =
 			typeof step === "object" && "review" in step
 				? {
@@ -121,7 +138,7 @@ function planSpec(host: Host, issues: IssuesOfThisTick, parent: IssueRead, child
 		issues.set(parent.issue.number, { ...parent, ...context, view: { ...parent.view, schedule: step } });
 	}
 	for (const child of children) {
-		issues.set(child.issue.number, asTicket(child, parent, progress));
+		issues.set(child.issue.number, asTicket({ ...child, draftScope }, parent, progress));
 	}
 }
 
@@ -141,12 +158,13 @@ function planGroups(
 ) {
 	for (const [number, children] of groups) {
 		const parent = issues.get(number);
-		if (parent?.graph?.total) {
-			try {
-				planSpec(host, issues, parent, children);
-			} catch (error) {
-				print(`${host.repository}#${number}: specification waits: ${messageOf(error)}`);
-			}
+		if (!parent?.graph) {
+			continue;
+		}
+		try {
+			planSpec(host, issues, parent, children, print);
+		} catch (error) {
+			print(`${host.repository}#${number}: specification waits: ${messageOf(error)}`);
 		}
 	}
 }
@@ -181,8 +199,18 @@ export function scheduleIssues(
 		const parent = graph.parent ? index.get(graph.parent) : undefined;
 		const grouped = parent !== undefined && assigned(parent);
 		const local = runs.find((run) => run.facts.repository === host.repository && run.facts.issue === number);
-		if (assignmentEnded(local, graph, grouped) || (parent && hasLabel(parent.labels, STOP_LABEL))) {
+		if (parent && hasLabel(parent.labels, STOP_LABEL)) {
+			groupTicket(groups, read, graph, grouped);
 			issues.set(number, stopped(read));
+			continue;
+		}
+		if (assignmentEnded(local, graph, grouped)) {
+			issues.set(number, stopped(read));
+			continue;
+		}
+		if (!graph.total && !graph.incomplete && read.view.place && hasSpecHistory(host, read)) {
+			issues.set(number, waiting(read));
+			groups.set(number, []);
 			continue;
 		}
 		groupTicket(groups, read, graph, grouped);
@@ -211,7 +239,7 @@ function verifiedBlockers(host: Host, parent: IssueRead, graph: IssueGraph, publ
 			pending.add(dependency);
 		}
 	}
-	return specProgress(host, parent, reads, publishing);
+	return specProgress(host, parent, reads, { publishing, freshReview: reads.length > 0 });
 }
 
 export function freshAssignment(host: Host, prior: IssueRead, publishing?: string): IssueRead | undefined {
@@ -226,19 +254,27 @@ export function freshAssignment(host: Host, prior: IssueRead, publishing?: strin
 		if (blocked(graph) || typeof step !== "object" || !("review" in step)) {
 			return undefined;
 		}
-		const { draft, gate } = specProgress(host, read, []);
-		return gate === "review" && draft?.head === step.head && draft.number === step.review ? read : undefined;
+		const { draft, gate } = specProgress(host, read, [], { freshReview: true });
+		return gate === "review" &&
+			draft?.head === step.head &&
+			draft.number === step.review &&
+			host.whyNoReviewerRun === undefined
+			? read
+			: undefined;
 	}
-	if (!prior.specification) {
-		if (graph.parent) {
-			const fields = readIssueAtMerge(host, graph.parent);
-			if (hasLabel(fields.labels, STOP_LABEL) || hasPlaceLabel(fields.labels)) {
-				return undefined;
-			}
+	if (prior.specification) {
+		return freshTicket(host, prior.specification, read, graph, publishing);
+	}
+	if (blocked(graph) || hasSpecHistory(host, read)) {
+		return undefined;
+	}
+	if (graph.parent) {
+		const fields = readIssueAtMerge(host, graph.parent);
+		if (hasLabel(fields.labels, STOP_LABEL) || hasPlaceLabel(fields.labels)) {
+			return undefined;
 		}
-		return blocked(graph) ? undefined : read;
 	}
-	return freshTicket(host, prior.specification, read, graph, publishing);
+	return read;
 }
 
 function freshTicket(
