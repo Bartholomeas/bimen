@@ -62,7 +62,7 @@ function stillReady(
 		if (!row.graph || row.graph.incomplete || row.graph.total || shaOfLock(host.locks, row.number)) {
 			return false;
 		}
-		children.push({ ...readIssueForTick(host, row.number, true), graph: row.graph });
+		children.push({ ...readIssueForTick(host, row.number, true, read.issue.number), graph: row.graph });
 	}
 	const { integrated, draft, gate } = specProgress(host, read, children);
 	return gate === "open" && draft?.head === step.head && draft.number === step.ready && integrated.size === count;

@@ -263,7 +263,11 @@ test("a fork, wrong App, edited verdict or truncated review page cannot supply r
 
 type ReviewWorld = ReturnType<typeof reviewWorld>;
 
-function publicGitHub({ world, github, issue }: ReviewWorld, edit: () => object): Exec {
+const parent = { number: ISSUE, id: "I_spec", repository: repo };
+const attached = { __typename: "ParentIssueAddedEvent", actor: owner, parent };
+const ticket = { parent, links: page([attached]), labels: page([]), timelineItems: page([]) };
+
+function publicGitHub({ world, github }: ReviewWorld, edit: (number: number) => object): Exec {
 	return (call) => {
 		if (apiPathOf(call.argv) !== "graphql" || fieldOf(call.argv, "query", call.stdin)?.includes("query IssueGraph(")) {
 			return world.parts.gh(call);
@@ -285,16 +289,18 @@ function publicGitHub({ world, github, issue }: ReviewWorld, edit: () => object)
 					createdAt: comment.created_at,
 				})),
 		);
-		const current = issue();
-		if (number === ISSUE && current) {
+		const current = github.issues.get(number);
+		if (current && fieldOf(call.argv, "query", call.stdin)?.includes("issue(number:")) {
 			return ok(
 				response({
 					...task,
+					...(number === ISSUE ? {} : ticket),
+					number,
 					body: current.body,
 					title: current.title,
 					createdAt: current.created_at,
 					comments,
-					...edit(),
+					...edit(number),
 				}),
 			);
 		}
@@ -327,6 +333,133 @@ function watchUntil(review: ReviewWorld, gh: Exec, done: (tick: number) => boole
 	});
 	return watchCommand([], { ...world.parts, gh }, controller.signal);
 }
+
+test(
+	"one pinned assignment builds dependent tickets and requires App approval on each head",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "Fake reviewer: approve", {
+			labels: [label.name],
+			rule: '{"review":"never","merge":"ready"}',
+		});
+		const { github, world } = review;
+		world.writeConfig(pinned);
+		github.addIssue({ number: 9, parent: ISSUE, labels: [] });
+		github.addIssue({ number: 8, parent: ISSUE, labels: [] }).blockers = [9];
+		github.addComment(9, "visitor text", { user: visitor });
+		const ready = () => github.comments.some((row) => row.issue === ISSUE && row.body.includes("<!-- limen-spec "));
+		try {
+			await watchUntil(
+				review,
+				publicGitHub(review, () => ({})),
+				ready,
+			);
+			assert.ok(ready(), world.lines.join("\n"));
+			assert.equal(github.pullRequests.length, 1);
+			const draft = github.pullRequests[0];
+			assert.equal(draft?.head, "run/7");
+			assert.equal(draft?.draft, true);
+			assert.equal(draft?.state, "open");
+			assert.match(draft.body, /Closes #9/);
+			assert.match(draft.body, /Closes #8/);
+			assert.doesNotMatch(review.task("alpha-9-builder-1"), /visitor text/);
+			assert.match(review.task("alpha-8-builder-1"), /Specification #7/);
+			const approvals = review.reviewsByTheReviewer();
+			assert.deepEqual(
+				approvals.map((row) => row.state),
+				["APPROVED", "APPROVED"],
+			);
+			assert.notEqual(approvals[0]?.commit_id, approvals[1]?.commit_id);
+			assert.equal(approvals[1]?.commit_id, review.headOfTheBranch());
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
+
+test(
+	"a pinned specification rejects untrusted tickets and rechecks the latest attachment under lock",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });
+		const { github, world, bare } = review;
+		world.writeConfig(pinned);
+		const foreign = { ...attached, actor: outsider };
+		const invalid = [
+			{ author: outsider },
+			{ editor: outsider },
+			{ lastEditedAt: createdAt },
+			{ links: page([foreign]) },
+			{ links: page([{ ...attached, actor: null }]) },
+			{ links: page([{ __typename: "ParentIssueRemovedEvent" }]) },
+			{ links: page([]) },
+			{ links: { nodes: [attached], pageInfo: next } },
+			{ links: page([{ ...attached, parent: { id: "I_other" } }]) },
+			{ parent: { ...parent, number: 42 } },
+			{ parent: { ...parent, repository: { ...repo, databaseId: 99 } } },
+			{ labels: page([label]), timelineItems: page([{ ...assigned, actor: outsider }]) },
+		];
+		for (const [index] of invalid.entries()) {
+			github.addIssue({ number: 10 + index, parent: ISSUE, labels: [] });
+		}
+		github.addIssue({ number: 8, parent: ISSUE, labels: [] });
+		let reattached = false;
+		const gh = publicGitHub(review, (number) => {
+			if (number === ISSUE) {
+				return {};
+			}
+			if (number !== 8) {
+				return invalid[number - 10] ?? {};
+			}
+			reattached = lockIn(bare, number) !== undefined;
+			return reattached ? { links: page([foreign]) } : {};
+		});
+		try {
+			await watchUntil(review, gh, () => true);
+			assert.ok(reattached, world.lines.join("\n"));
+			assert.equal(lockIn(bare, 8), undefined);
+			assert.deepEqual(localRunsHere(world.runsRoot), []);
+			assert.deepEqual(github.pullRequests, []);
+			for (const [index] of invalid.entries()) {
+				assert.ok(
+					world.lines.some((line) => line.includes(`#${10 + index}: the read failed`)),
+					world.lines.join("\n"),
+				);
+			}
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
+
+test(
+	"an explicit ticket cannot enter the draft after an outsider replaces its link",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });
+		const { github, world, bare } = review;
+		world.writeConfig(pinned);
+		github.addIssue({ number: 8, parent: ISSUE, labels: [label.name] });
+		let replaced = false;
+		const gh = publicGitHub(review, (number) => {
+			if (number === ISSUE) {
+				return {};
+			}
+			replaced ||= lockIn(bare, ISSUE) !== undefined;
+			const actor = replaced ? outsider : owner;
+			return { labels: page([label]), timelineItems: page([assigned]), links: page([{ ...attached, actor }]) };
+		});
+		try {
+			await watchUntil(review, gh, () => replaced || github.pullRequests.length > 0);
+			assert.ok(replaced, world.lines.join("\n"));
+			assert.equal(review.headOfTheBranch(), undefined);
+			assert.deepEqual(github.pullRequests, []);
+			assert.equal(lockIn(bare, ISSUE), undefined);
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);
 
 test("the watch checks the owner again under the claim and releases a stale lock", async () => {
 	const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });

@@ -141,7 +141,9 @@ function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last:
 		return `a lock holds #${issue}, so this machine asks nothing`;
 	}
 	try {
-		const read = readIssueForTick(host, issue, true);
+		const { specification } = tick.read;
+		const fresh = readIssueForTick(host, issue, true, specification?.number);
+		const read = specification ? { ...fresh, specification } : fresh;
 		const { view } = read;
 		const stillExhausted = runsAtTheLimit(view, host.limits)?.at(-1)?.run === run;
 		const changed = `#${issue} changed since this tick read it, so this machine asks nothing`;

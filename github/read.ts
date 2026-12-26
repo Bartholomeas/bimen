@@ -112,7 +112,12 @@ export function issueAndCommentsUnchanged(
 ): boolean {
 	const { number } = read.issue;
 	const pinned = source?.taskOwnerId
-		? ownerTask({ gh, repository, markAuthor: source.markAuthor }, number, source.taskOwnerId)
+		? ownerTask(
+				{ gh, repository, markAuthor: source.markAuthor },
+				number,
+				source.taskOwnerId,
+				read.specification?.number,
+			)
 		: undefined;
 	const { issue, open } = pinned ?? issueFrom(gh, repository, number);
 	if (open !== read.view.open || !isDeepStrictEqual(issue, read.issue)) {
@@ -142,8 +147,9 @@ export function readIssue(
 	markAuthor: string,
 	aLockHoldsIt = false,
 	taskOwnerId?: number,
+	parent?: number,
 ): IssueRead {
-	const pinned = taskOwnerId ? ownerTask({ gh, repository, markAuthor }, number, taskOwnerId) : undefined;
+	const pinned = taskOwnerId ? ownerTask({ gh, repository, markAuthor }, number, taskOwnerId, parent) : undefined;
 	const { issue, open, author, authorIsABot } = pinned ?? issueFrom(gh, repository, number);
 	const comments = pinned?.comments ?? readComments(gh, repository, number);
 	const labels = readLabels(issue.labels);

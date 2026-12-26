@@ -15,6 +15,7 @@ import { emptyLandingMemory, type LandingMemory, observePullRequests, withLandin
 
 type Matter = {
 	readonly issues: readonly number[];
+	readonly tickets: ReadonlyMap<number, number>;
 	readonly changeOf: ReadonlyMap<number, string>;
 	readonly labelsOf: ReadonlyMap<number, readonly string[]>;
 };
@@ -25,9 +26,9 @@ export function whatMatters(listed: readonly ListedIssue[], machine: ThisMachine
 	const labels = machine.places.map(placeLabel);
 	const labelled = listed.filter((issue) => issue.labels.some((label) => hasLabel(labels, label)));
 	const all = new Set([...labelled.map((issue) => issue.number), ...machine.localIssues]);
-	specCandidates(listed, all);
+	const tickets = specCandidates(listed, all);
 	const labelsOf = new Map(listed.map((issue) => [issue.number, issue.labels]));
-	return { issues: [...all].sort((a, b) => a - b), changeOf, labelsOf };
+	return { issues: [...all].sort((a, b) => a - b), changeOf, labelsOf, tickets };
 }
 
 export type LocksOfThisTick = {
@@ -112,10 +113,11 @@ function sayOnce(host: Host, failed: SaidOfAnIssue, issue: number, line: string,
 	}
 }
 
-function readInFull(host: Host, memory: Memory, issue: number, change: string | undefined, print: Print) {
+function readInFull(host: Host, memory: Memory, issue: number, matter: Matter, print: Print) {
 	const { remembered, failed, locks } = memory;
+	const change = matter.changeOf.get(issue);
 	try {
-		const read = readIssueForTick(host, issue, locks.holds(issue));
+		const read = readIssueForTick(host, issue, locks.holds(issue), matter.tickets.get(issue));
 		failed.delete(issue);
 		if (change === undefined) {
 			remembered.delete(issue);
@@ -167,7 +169,7 @@ function readIssuesThatMatter(
 			continue;
 		}
 		anIssueChanged ||= !unchanged;
-		const read = readInFull(host, memory, issue, change, print);
+		const read = readInFull(host, memory, issue, matter, print);
 		if (read) {
 			issues.set(issue, read);
 		}

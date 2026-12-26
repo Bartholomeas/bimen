@@ -31,6 +31,14 @@ const TASK = `title body state createdAt lastEditedAt editor { __typename } auth
           ... on ReopenedEvent { actor { ${ACTOR} } }
         }
       }`;
+const LINK = `parent { id number repository { databaseId nameWithOwner } }
+      links: timelineItems(last: 1, itemTypes: [PARENT_ISSUE_ADDED_EVENT PARENT_ISSUE_REMOVED_EVENT]) {
+        pageInfo { hasNextPage }
+        nodes {
+          __typename
+          ... on ParentIssueAddedEvent { actor { ${ACTOR} } parent { id } }
+        }
+      }`;
 const PULL = `author { ${ACTOR} } headRefName headRepository { nameWithOwner databaseId } baseRefName`;
 const WHAT = "the pinned task";
 const refused = () => new Error("Cannot verify an unedited task assigned by its pinned owner; triage reports by hand");
@@ -67,11 +75,12 @@ function databaseId(row: Fields) {
 
 type Source = { readonly gh: Exec; readonly repository: string; readonly markAuthor: string };
 type Target =
-	| { readonly number: number; readonly pin: number; readonly field: "comments" }
+	| { readonly number: number; readonly pin: number; readonly field: "comments"; readonly parent: number | undefined }
 	| { readonly number: number; readonly issue: number; readonly field: "comments" | "reviews" };
 
-function queryOf(subject: string, field: string) {
-	const details = subject === "issue" ? TASK : PULL;
+function queryOf(subject: string, target: Target) {
+	const { field } = target;
+	const details = "pin" in target ? `${TASK} ${target.parent === undefined ? "" : LINK}` : PULL;
 	const fields = field === "comments" ? "createdAt" : "state submittedAt commit { oid }";
 	return `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -96,7 +105,7 @@ function readPage(source: Source, target: Target, cursor?: string) {
 		"api",
 		"graphql",
 		"-f",
-		`query=${queryOf(subject, field)}`,
+		`query=${queryOf(subject, target)}`,
 		"-f",
 		`owner=${login}`,
 		"-f",
@@ -115,6 +124,9 @@ function readPage(source: Source, target: Target, cursor?: string) {
 		throw refused();
 	}
 	if ("pin" in target) {
+		if (target.parent !== undefined) {
+			verifyLink(item, repo, target.parent, target.pin);
+		}
 		if (
 			!owner(part(item, "author"), target.pin) ||
 			!original(item) ||
@@ -185,6 +197,28 @@ function completePage(page: Fields) {
 	return items;
 }
 
+function verifyLink(item: Fields, repo: Fields, expected: number, pin: number) {
+	const parent = part(item, "parent");
+	const repository = part(parent, "repository");
+	const links = part(item, "links");
+	const events = nodes(links);
+	const latest = events[0];
+	if (
+		parent.number !== expected ||
+		parent.number === item.number ||
+		repository.databaseId !== repo.databaseId ||
+		!sameName(text(repository, "nameWithOwner"), text(repo, "nameWithOwner")) ||
+		part(links, "pageInfo").hasNextPage !== false ||
+		events.length !== 1 ||
+		latest?.__typename !== "ParentIssueAddedEvent" ||
+		!owner(part(latest, "actor"), pin) ||
+		!text(parent, "id") ||
+		text(part(latest, "parent"), "id") !== parent.id
+	) {
+		throw refused();
+	}
+}
+
 const controlled = (name: string) =>
 	name.startsWith(PLACE_PREFIX) ||
 	name.startsWith(ROLE_PREFIX) ||
@@ -216,11 +250,7 @@ function assignedLabels(task: Fields, id: number, writer: string) {
 			applied.delete(name);
 		}
 	}
-	if (
-		!readLabels(labels).place ||
-		labels.length !== applied.size ||
-		labels.some((label) => !applied.has(label.toLowerCase()))
-	) {
+	if (labels.length !== applied.size || labels.some((label) => !applied.has(label.toLowerCase()))) {
 		throw refused();
 	}
 	return labels;
@@ -247,10 +277,13 @@ function commentsOf(rows: Map<number, Fields>, writer: string, pin?: number) {
 	return comments;
 }
 
-export function ownerTask(source: Source, number: number, pin: number) {
-	const { item, rows } = completeRead(source, { number, pin, field: "comments" });
+export function ownerTask(source: Source, number: number, pin: number, parent?: number) {
+	const { item, rows } = completeRead(source, { number, pin, parent, field: "comments" });
 	const author = text(part(item, "author"), "login");
 	const labels = assignedLabels(item, pin, source.markAuthor);
+	if (parent === undefined && !readLabels(labels).place) {
+		throw refused();
+	}
 	if (!mayWrite(permissionsLookedUpOnce(source.gh, source.repository)(author))) {
 		throw refused();
 	}

@@ -12,9 +12,9 @@ function observeIssue<T>(host: Host, read: () => T): T {
 	}
 }
 
-export function readIssueForTick(host: Host, issue: number, aLockHoldsIt: boolean): IssueRead {
+export function readIssueForTick(host: Host, issue: number, aLockHoldsIt: boolean, parent?: number): IssueRead {
 	return observeIssue(host, () =>
-		readIssue(host.gh, host.repository, issue, host.markAuthor, aLockHoldsIt, host.taskOwnerId),
+		readIssue(host.gh, host.repository, issue, host.markAuthor, aLockHoldsIt, host.taskOwnerId, parent),
 	);
 }
 

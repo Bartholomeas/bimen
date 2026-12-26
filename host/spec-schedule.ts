@@ -17,6 +17,7 @@ const assigned = (row: ListedIssue) => hasPlaceLabel(row.labels);
 
 export function specCandidates(listed: readonly ListedIssue[], selected: Set<number>) {
 	const parents = new Set(listed.filter(assigned).map((row) => row.number));
+	const tickets = new Map<number, number>();
 	for (const row of listed) {
 		const parent = row.graph?.parent;
 		if (parent && parents.has(parent) && selected.has(row.number)) {
@@ -27,8 +28,10 @@ export function specCandidates(listed: readonly ListedIssue[], selected: Set<num
 		const parent = row.graph?.parent;
 		if (parent && selected.has(parent) && parents.has(parent) && !row.graph?.total) {
 			selected.add(row.number);
+			tickets.set(row.number, parent);
 		}
 	}
+	return tickets;
 }
 
 const blocked = (graph: IssueGraph, done?: ReadonlySet<number>) =>
@@ -199,7 +202,7 @@ function verifiedBlockers(host: Host, parent: IssueRead, graph: IssueGraph, publ
 		if (relation.incomplete || relation.parent !== parent.issue.number || relation.total) {
 			throw new Error(`Cannot verify blocker #${number} in this specification`);
 		}
-		const blocker = readIssueForTick(host, number, true);
+		const blocker = readIssueForTick(host, number, true, parent.issue.number);
 		if (shaOfLock(host.locks, number)) {
 			throw new Error(`Blocker #${number} is still locked`);
 		}
@@ -213,7 +216,7 @@ function verifiedBlockers(host: Host, parent: IssueRead, graph: IssueGraph, publ
 
 export function freshAssignment(host: Host, prior: IssueRead, publishing?: string): IssueRead | undefined {
 	const number = prior.issue.number;
-	const read = readIssueForTick(host, number, true);
+	const read = readIssueForTick(host, number, true, prior.specification?.number);
 	const graph = readIssueGraph(host.gh, host.repository, number);
 	if (graph.incomplete || graph.externalBlocker || (prior.graph && !isDeepStrictEqual(graph, prior.graph))) {
 		return undefined;

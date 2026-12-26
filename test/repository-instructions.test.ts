@@ -110,6 +110,7 @@ test("each fact of the instruction file is the fact of the code: the rule file, 
 
 test("the current instructions describe shared drafts and upgrade the previous version", () => {
 	assert.match(text, /Direct GitHub sub-issues inherit the place/);
+	assert.match(text, /A pinned owner must create the unedited issues, link each ticket and label the specification/);
 	assert.ok(text.includes("`limen repo add <owner/name>`"));
 	const ofTheVersionBefore = versionOf(text.replace("Version 18 of this file.", "Version 17 of this file."));
 	assert.equal(ofTheVersionBefore, 17);

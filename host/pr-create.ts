@@ -29,8 +29,8 @@ function afterCreate(publication: Publication, alreadyClosed: readonly number[])
 	return openPullRequest;
 }
 
-function unfinishedIssue({ tick: { host }, lock }: Publication) {
-	const read = readIssueForTick(host, lock.issue, true);
+function unfinishedIssue({ tick: { host }, lock, local }: Publication) {
+	const read = readIssueForTick(host, lock.issue, true, local.facts.specification);
 	if (!read.view.open || read.stop || read.marks.some(({ mark }) => mark.run === lock.data.run)) {
 		throw new Error(
 			`issue #${lock.issue} closed, stopped or already holds the end of ${lock.data.run}; the next tick reads it again`,
