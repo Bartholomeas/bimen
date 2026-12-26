@@ -3,6 +3,7 @@ import { renameSync } from "node:fs";
 import { test } from "node:test";
 import type { Exec } from "../host/exec.ts";
 import { branchHead, failed, runMarksOf } from "./fake-gh.ts";
+import { lockIn } from "./locks-in-a-remote.ts";
 import { gitIn } from "./project-repository.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { ALPHA, FAKE_MODEL, watchWorld } from "./watch-world.ts";
@@ -25,7 +26,7 @@ function chain(count: number) {
 	return { world, github, children, ready, bare: world.repositories[0]?.bare ?? "" };
 }
 
-for (const stage of ["create", "update", "handoff", "foreign head"]) {
+for (const stage of ["create", "update", "handoff", "stopped parent", "stopped ticket", "foreign head"]) {
 	test(`lost publishing host after push: ${stage}`, TEST_THAT_STARTS_PROCESSES, async () => {
 		const { world, github, ready, bare } = chain(2);
 		const exec = world.parts.gh;
@@ -43,16 +44,27 @@ for (const stage of ["create", "update", "handoff", "foreign head"]) {
 		};
 		Object.assign(world.parts, { gh });
 		let lostAt = 0;
+		const held = stage.startsWith("stopped") ? github.issues.get(stage === "stopped parent" ? 7 : 9) : undefined;
+		let expiresAt = 0;
+		let resumed = false;
 		world.afterEachTick.push(({ number }) => {
 			if (lost && !lostAt) {
 				lostAt = number;
 				const folder = world.folderOf(`alpha-${stage === "create" ? 8 : 9}-builder-1`);
 				renameSync(folder.root, `${world.runsRoot}.lost`);
+				held?.labels.push("stop");
+				expiresAt = lockIn(bare, 9)?.expiresAt ?? 0;
 				if (stage === "foreign head") {
 					gitIn(bare, "update-ref", "refs/heads/run/7", "main");
 				}
 			}
-			if (ready() || (lostAt && number > lostAt + 28)) {
+			if (held && lostAt && !resumed && (lockIn(bare, 9)?.expiresAt ?? 0) > expiresAt) {
+				assert.deepEqual(runMarksOf(github, 9), []);
+				assert.doesNotMatch(github.pullRequests[0]?.body ?? "", /Closes #9/);
+				held.labels = held.labels.filter((label) => label !== "stop");
+				resumed = true;
+			}
+			if (ready() || (lostAt && !held && number > lostAt + 28)) {
 				world.controller.abort();
 			}
 		});
@@ -65,6 +77,9 @@ for (const stage of ["create", "update", "handoff", "foreign head"]) {
 			assert.doesNotMatch(body, /Closes #9/);
 			assert.equal(branchHead(bare, "run/7"), branchHead(bare, "main"));
 			return;
+		}
+		if (held) {
+			assert.ok(resumed, world.lines.join("\n"));
 		}
 		assert.ok(ready(), world.lines.join("\n"));
 		assert.deepEqual(body.match(/^Closes #\d+$/gm), ["Closes #8", "Closes #9"]);

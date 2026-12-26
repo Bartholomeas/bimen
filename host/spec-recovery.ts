@@ -1,7 +1,10 @@
 import { type Lock, lockAndBranch } from "../github/claim.ts";
+import { readComments } from "../github/comments.ts";
 import { commentOnIssue } from "../github/gh.ts";
+import { taskBuilderComments } from "../github/owner-task.ts";
 import { endedMarkLine } from "../github/run-mark.ts";
 import { ensureSpecDraft, readSpecDraft } from "../github/spec-draft.ts";
+import { readIssueGraph } from "../github/spec-graph.ts";
 import type { RunMark } from "../loop/world.ts";
 import { endedAs, labelAndReleaseTheLock, lineOf, requireLiveLock } from "./end-of-a-run.ts";
 import { readIssueForTick } from "./issue-read.ts";
@@ -50,18 +53,28 @@ function recoverDraft(tick: TickState, lock: Lock, entry: Receipt, head: string,
 
 export function recoverIntegration(tick: TickState, lock: Lock, current: RunMark): string | undefined {
 	const { host, read } = tick;
-	const spec = read.specification?.number;
-	if (!spec || current.role !== "builder" || !read.view.open || read.view.stop) {
+	if (current.role !== "builder" || !read.view.open) {
 		return undefined;
 	}
-	const parent = readIssueForTick(host, spec, true);
-	const entry = parent.comments
-		.map((row) => integrationOf(host, row, spec))
-		.findLast((item) => item?.run === current.run);
+	const graph =
+		read.graph && !read.graph.incomplete ? read.graph : readIssueGraph(host.gh, host.repository, lock.issue);
+	if (graph.incomplete) {
+		return `Waiting to confirm the assignment of ${current.run}`;
+	}
+	const spec = graph.parent;
+	if (!spec) {
+		return undefined;
+	}
+	const comments = host.taskOwnerId ? taskBuilderComments(host, spec) : readComments(host.gh, host.repository, spec);
+	const entry = comments.map((row) => integrationOf(host, row, spec)).findLast((item) => item?.run === current.run);
 	if (!entry) {
 		return undefined;
 	}
 	const waiting = `Waiting to recover ${current.run} on specification #${spec}`;
+	if (read.specification?.number !== spec || read.view.stop || read.view.needsOwner) {
+		return waiting;
+	}
+	const parent = readIssueForTick(host, spec, true);
 	const result = withSpecLock(host, spec, (parentLock) => {
 		const branch = lockAndBranch(host.locks, spec);
 		requireLiveLock(host, parentLock, undefined, branch.lock);

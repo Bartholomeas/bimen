@@ -49,7 +49,10 @@ export function currentScope(host: Host, parent: number, titles: readonly IssueR
 		throw new Error(`Cannot confirm the scope of specification #${parent}.`);
 	}
 	const known = new Map(titles.map((issue) => [issue.number, issue.title]));
-	return children.map(({ number }) => ({ number, title: known.get(number) ?? "" }));
+	return children.map(({ number }) => {
+		const title = known.get(number) ?? readIssueForTick(host, number, true, parent).issue.title;
+		return { number, title };
+	});
 }
 
 export function syncSpecScope(host: Host, parent: IssueRead, children: IssueRead[], draft: SpecDraft | undefined) {
