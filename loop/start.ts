@@ -44,11 +44,21 @@ export function startOrAsk(issue: IssueView, machine: MachineView, limits: Limit
 	return { kind: "wants-a-start", issue: issue.number, attempt, oldestUnseen };
 }
 
-const oldestInputFirst = (a: WantsAStart, b: WantsAStart) => a.oldestUnseen - b.oldestUnseen || a.issue - b.issue;
+export function queuePriority(start: Pick<WantsAStart, "attempt" | "review" | "fix">) {
+	return start.review || start.fix || start.attempt > 1 ? 0 : 1;
+}
+
+function withinRepository(a: WantsAStart, b: WantsAStart) {
+	return (
+		queuePriority(a) - queuePriority(b) ||
+		(queuePriority(a) === 0 ? a.oldestUnseen - b.oldestUnseen : 0) ||
+		a.issue - b.issue
+	);
+}
 
 export function claimsWithinRoom(starts: readonly WantsAStart[], room: number): Action[] {
 	return [...starts]
-		.sort(oldestInputFirst)
+		.sort(withinRepository)
 		.slice(0, room)
 		.map((start) => ({
 			kind: "claim-and-start",

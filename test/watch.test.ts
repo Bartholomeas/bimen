@@ -285,3 +285,45 @@ test(
 		}
 	},
 );
+
+test(
+	"standalone queue skips blockers, rechecks completion and resumes with the smallest eligible issue",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const world = watchWorld([ALPHA], { realPauseMs: 20 });
+		world.writeConfig({
+			repositories: [ALPHA],
+			places: ["mac"],
+			limits: { mostRunsAtOneTime: 1, ...TIMES_LONGER_THAN_A_TEST },
+			engine: FAKE_MODEL,
+		});
+		const github = world.githubOf(ALPHA);
+		github.addIssue({ number: 134 });
+		github.addIssue({ number: 135 });
+		closeIssue(github, 135, "not_planned", undefined);
+		for (const [number, blockers] of [
+			[152, []],
+			[140, []],
+			[139, [134]],
+			[138, [135]],
+			[137, [136]],
+			[136, [137]],
+		] as const) {
+			github.addIssue({ number, labels: ["run:mac"], blockers, created_at: minutesAgo(number - 130) });
+		}
+		world.afterEachTick.push(({ number }) => {
+			if (github.issues.get(134)?.state === "open" && lockIn(world.repositories[0]?.bare ?? "", 140)) {
+				closeIssue(github, 134, "completed", undefined);
+			}
+			if (github.pullRequests.length === 3 || number > 55) {
+				world.controller.abort();
+			}
+		});
+		assert.equal(await world.watch(), 0);
+		assert.deepEqual(
+			github.pullRequests.map((p) => p.title),
+			["Issue 140", "Issue 139", "Issue 152"],
+			world.lines.join("\n"),
+		);
+	},
+);

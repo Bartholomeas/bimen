@@ -21,7 +21,9 @@ function issueNodeOf(github: FakeGitHub, issue: FakeIssue, children: readonly Fa
 	const blockers = issue.blockers ?? [];
 	const blockersFound = blockers.flatMap((number) => {
 		const blocker = github.issues.get(number);
-		return blocker ? [{ number, repository, state: stateOf(blocker) }] : [];
+		return blocker
+			? [{ number, repository, state: stateOf(blocker), stateReason: blocker.state_reason?.toUpperCase() ?? null }]
+			: [];
 	});
 	return {
 		number: issue.number,

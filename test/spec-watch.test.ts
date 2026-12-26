@@ -150,6 +150,7 @@ test("new dependencies and owner holds invalidate integrated work", TEST_THAT_ST
 			first.blockers = [20];
 			if (++stage === 3) {
 				external.state = "closed";
+				external.state_reason = "completed";
 			}
 		} else if (stage === 3 && pull.body.includes("Closes #9")) {
 			first.labels.push("needs-owner");

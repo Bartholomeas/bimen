@@ -8,7 +8,11 @@ import { failed, fieldOf, ok, okText } from "./fake-gh.ts";
 import { gitHubWith, issue, R } from "./poll-world.ts";
 
 const relation = (number: number, nameWithOwner = R) => ({ number, repository: { nameWithOwner } });
-const blocker = (number: number, state: string, repository = R) => ({ ...relation(number, repository), state });
+const blocker = (number: number, state: string, repository = R) => ({
+	...relation(number, repository),
+	state,
+	stateReason: state === "CLOSED" ? "COMPLETED" : null,
+});
 const connection = (...nodes: readonly unknown[]) => ({
 	totalCount: nodes.length,
 	pageInfo: { hasNextPage: false },
@@ -152,5 +156,20 @@ test("claim-time and publish-time reads query the named issue again and reject i
 		() => ok({ ...issueResponse(related), errors: [{ message: "blocked", path: ["repository", "issue", "labels"] }] }),
 	]) {
 		assert.equal(readIssueGraph(fetch, R, 7).incomplete, true);
+	}
+});
+
+test("only explicit completion satisfies local and external closed dependencies", () => {
+	for (const repo of [R, "octo/other"]) {
+		for (const stateReason of ["NOT_PLANNED", "DUPLICATE", null, undefined, "COMPLETED"]) {
+			const row = {
+				...issue(9),
+				issueDependenciesSummary: { blockedBy: 0, totalBlockedBy: 1 },
+				blockedBy: connection({ ...blocker(3, "CLOSED", repo), stateReason }),
+			};
+			const result = pollRepository(gitHubWith([row], []).gh, R, watch());
+			assert.equal(result.issues[0]?.graph?.incomplete, stateReason !== "COMPLETED");
+			assert.equal(readIssueGraph(() => ok(issueResponse(row)), R, 9).incomplete, stateReason !== "COMPLETED");
+		}
 	}
 });

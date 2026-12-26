@@ -27,7 +27,7 @@ export const ISSUE_GRAPH_FIELDS = `
   subIssues(first: 1) { totalCount }
   issueDependenciesSummary { blockedBy totalBlockedBy }
   blockedBy(first: ${MOST_BLOCKERS}) {
-    totalCount pageInfo { hasNextPage } nodes { number state repository { nameWithOwner } }
+    totalCount pageInfo { hasNextPage } nodes { number state stateReason repository { nameWithOwner } }
   }
   labels(first: ${ISSUE_LABELS_IN_THE_POLL}) { totalCount pageInfo { hasNextPage } nodes { name } }`;
 
@@ -129,6 +129,9 @@ function blockersOf(issue: Fields, repository: string, number: number) {
 			throw new Error(`Unconfirmed blocker in ${WHAT}`);
 		}
 		seen.add(key);
+		if (fields.state === "CLOSED" && fields.stateReason !== "COMPLETED") {
+			throw new Error("Prerequisite not completed");
+		}
 		if (fields.state === "OPEN") {
 			open += 1;
 			if (local) {

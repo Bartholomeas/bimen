@@ -9,6 +9,12 @@ Suppose two machines both see `run:linux` on issue 42 in a [trusted private repo
 5. **Review.** When required, a separate run judges the assigned commit. Limen matches a published builder report to its attempt and identifies whether the reported commit matches the checkout. Two attempts can end on the same commit. A matching report tells the reviewer what to verify, not whether the checks passed.
 6. **Land.** A repository rule sets who can merge. I start with manual merge. A new head needs new evidence. Some changes, including changes to the rules or protected project instructions, always need a person. A merge closes the linked issue; it doesn't deploy the result.
 
+## Queue order
+
+Watch checks native GitHub dependencies before assigning slots. For standalone work, only a blocker closed as completed satisfies the dependency, including across repositories. A cancelled, duplicate, hidden or unverifiable prerequisite holds the dependent issue. Correct the relationship on GitHub if the prerequisite no longer applies. Watch reads the graph again on each poll and checks the assignment before starting.
+
+Reviews, repairs and follow-up attempts take precedence over first builds. Within a repository, new builds start in increasing issue number order among eligible issues. Busy or blocked issues consume no additional slots. The watch rotates among eligible repositories within each priority, remembering the last offered slot until restart. A newly eligible issue can take the next free slot without interrupting an active run.
+
 ## One draft for a specification
 
 Create native GitHub sub-issues in the same repository. Put `run:mac` (or another served place) on the parent once. Direct tickets inherit that place, including tickets added while the specification is active. Put `stop` on a ticket before attaching it if it must wait. A ticket's own `run:` overrides the place. A container never gets a builder, and placement does not cascade to grandchildren.
@@ -17,7 +23,7 @@ With `taskOwnerIds`, the pinned owner must create the specification and its tick
 
 The pinned owner can revise issue titles and descriptions before or after assignment. Limen checks every title change and every version of the description. An edit by someone else still blocks the task after the owner edits it again. Limen also waits if a version was deleted or the history is incomplete. It checks up to 100 description versions including the original and 100 relevant timeline events per issue. An edit alone does not request another run.
 
-Use GitHub's **Blocked by** relationship. An open blocker outside the specification waits for closure, even with explicit placement. Within the specification, a dependent can start while its predecessor is open, but only after its published commit is in the combined draft and the current head passes applicable checks and review. A cycle waits for you to correct the links. Missing or contradictory data, or more than 100 blockers or labels on one issue, prevents a start.
+Use GitHub's **Blocked by** relationship. An open blocker outside the specification waits for completion, even with explicit placement. Within the specification, a dependent can start while its predecessor is open, but only after its published commit is in the combined draft and the current head passes applicable checks and review. A cycle waits for you to correct the links. Missing or contradictory data, or more than 100 blockers or labels on one issue, prevents a start.
 
 Builders have separate branches and runs. A new ticket starts from the combined work so far. The host serializes integration on `run/<parent>` and records each ticket in the same Draft PR. On restart it checks the branch, draft and published handoffs again. Leave the managed block intact. Resolve conflicts on the affected ticket. `needs-owner` there does not block independent work. `stop` on the parent stops active tickets and prevents new starts.
 
