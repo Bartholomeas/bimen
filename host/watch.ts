@@ -26,6 +26,7 @@ import { type CleanupScope, cleanupIds, optedInRunIsOver } from "./retirement-re
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
 import { watchTick } from "./tick.ts";
 import { setWatchBuild } from "./watch-build.ts";
+import { publishDashboard } from "./watch-dashboard.ts";
 import {
 	type FailingWriters,
 	type HeldWriters,
@@ -219,6 +220,7 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 				parts.print(`The tick failed: ${messageOf(error)}`);
 			}
 			indexes.endTick();
+			publishDashboard(runsRoot, lock, memory);
 			endOfTick();
 			if (!stop.aborted) {
 				await sleep.untilTheNextTick(tick, settings.tickMs, stop);

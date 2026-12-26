@@ -1,6 +1,7 @@
 import { type BadLock, deleteLock, type LockOfARun, readLocks, withTheRunOfTheLock } from "../github/claim.ts";
 import { faultOfTheLabels, hasLabel, placeLabel } from "../github/names.ts";
 import { type ListedIssue, pollRepository } from "../github/poll.ts";
+import { incomplete } from "../github/poll-issues.ts";
 import type { IssueRead } from "../github/read.ts";
 import { checkWatchPage } from "../github/watch-page.ts";
 import { messageOf } from "./error-facts.ts";
@@ -12,6 +13,7 @@ import { scheduleIssues, specCandidates } from "./spec-schedule.ts";
 import { SPEC_LOCK } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
 import { stopWithdrawnTickets } from "./ticket-cancellation.ts";
+import { type DashboardMark, dashboardMark } from "./watch-dashboard.ts";
 import { emptyLandingMemory, type LandingMemory, observePullRequests, withLandings } from "./watch-landing.ts";
 
 type Matter = {
@@ -186,6 +188,7 @@ type OfARepository = ReadIdentity & {
 	readonly badLocks: SaidOfAnIssue;
 	landing: LandingMemory;
 	costOfAPoll: string | undefined;
+	dashboard?: DashboardMark | undefined;
 };
 export type WatchMemory = Map<string, OfARepository>;
 
@@ -214,9 +217,10 @@ export function memoryOf(
 }
 
 export function forgetUnpolledHeads(memory: WatchMemory, read?: ReadonlySet<string>): void {
-	for (const [repository, { landing, markAuthor }] of memory) {
+	for (const [repository, entry] of memory) {
 		if (!read?.has(repository)) {
-			observePullRequests(landing, [], markAuthor);
+			entry.dashboard = undefined;
+			observePullRequests(entry.landing, [], entry.markAuthor);
 		}
 	}
 }
@@ -246,7 +250,14 @@ export function readsOfRepository(
 ) {
 	const remembered = memoryOf(memory, host.repository, host);
 	const observedAt = host.now();
-	const poll = pollRepository(host.gh, host.repository, checkWatchPage(host));
+	const check = checkWatchPage(host);
+	let complete = true;
+	const poll = pollRepository(host.gh, host.repository, (page) => {
+		check(page);
+		if (page.issueGraphErrors || incomplete(page.issues) || incomplete(page.pulls)) {
+			complete = false;
+		}
+	});
 	const landing = landingForPoll(remembered, poll);
 	if (!landing) {
 		print(`${host.repository}: the poll no longer gives a repository ID, so pull request decisions wait.`);
@@ -269,6 +280,7 @@ export function readsOfRepository(
 	stopWithdrawnTickets(host, runsHere, poll.issues, issues, locks.ofARun, print);
 	scheduleIssues(host, issues, poll.issues, runsHere, print);
 	const gotNotes = issuesWhoseRunGotNotes(host, runsHere);
+	remembered.dashboard = complete ? dashboardMark(host, observedAt, poll, locks) : undefined;
 	return {
 		repositoryId: poll.repositoryId,
 		nearby: {

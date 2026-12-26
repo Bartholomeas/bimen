@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { localRunsHere } from "../host/machine.ts";
 import { pollOf, requestOf } from "./fake-gh.ts";
@@ -43,6 +45,27 @@ function worldWithOneIssueThatWaitsForItsOwner() {
 }
 
 const api = await fakeGitHubOfThisFile();
+
+test("dashboard marks follow open work without publishing comments or refreshing unchanged siblings", async () => {
+	const world = worldWithOneIssueThatWaitsForItsOwner();
+	const file = join(world.runsRoot, ".watch-dashboard.json");
+	const marks: Record<string, { digest: string; noQuestions: boolean }>[] = [];
+	world.afterEachTick.push(({ number }) => {
+		const text = readFileSync(file, "utf8");
+		assert.equal(statSync(file).mode & 0o777, 0o600);
+		assert.doesNotMatch(text, /private question/);
+		marks.push(JSON.parse(text).repositories);
+		if (number === 2) {
+			world.githubOf(ALPHA).addComment(5, "private question");
+		}
+	});
+	stopAfter(world, 3);
+	assert.equal(await world.watch(), 0);
+	assert.equal(marks[0]?.[ALPHA]?.noQuestions, false);
+	assert.equal(marks[0]?.[ALPHA]?.digest, marks[1]?.[ALPHA]?.digest);
+	assert.notEqual(marks[1]?.[ALPHA]?.digest, marks[2]?.[ALPHA]?.digest);
+	assert.equal(marks[1]?.[BETA]?.digest, marks[2]?.[BETA]?.digest);
+});
 
 test("an idle tick steps the sleep to 2 times and then to 4 times the tick time, and it stays there: the first tick reads each issue that matters and sleeps 1 time, and each idle tick still makes its one poll of each repository", async () => {
 	const world = worldWithOneIssueThatWaitsForItsOwner();
