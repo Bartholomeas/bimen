@@ -192,12 +192,12 @@ function inspectWork(
 	const { legacy, expires, current, owns } = fresh;
 	const apply = mode !== "preview";
 	const modeOfRecords = { platform: scope.platform, now: scope.now, legacy };
-	const first = apply ? records(run, id, modeOfRecords) : undefined;
+	const first = records(run, id, modeOfRecords);
 	const tree = retirementTree(folder);
 	const bytes = String(tree.bytes);
 	inventoried(bytes);
 	const evidence = records(run, id, modeOfRecords);
-	if (first && first.stamp !== evidence.stamp) {
+	if (first.stamp !== evidence.stamp) {
 		refuse("changed");
 	}
 	const host = scope.host(facts.repository);
