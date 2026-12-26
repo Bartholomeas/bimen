@@ -38,6 +38,7 @@ const createdAt = "2026-12-01T10:00:00Z";
 const assigned = { __typename: "LabeledEvent", actor: owner, label, createdAt };
 const task = {
 	...original,
+	userContentEdits: page([]),
 	number: ISSUE,
 	title: "Add the example",
 	body: "Only an example",
@@ -121,7 +122,50 @@ test("a pin change or new pinned repository cannot fall back to team intake befo
 	assert.deepEqual(observed(), [ALPHA]);
 });
 
-test("no claim for a labelled report, edit, outside assignment or incomplete history", async () => {
+const editedAt = "2026-12-01T10:01:00Z";
+const firstVersion = { id: "original", editedAt: createdAt, editor: owner, deletedAt: null };
+const correction = { ...firstVersion, id: "correction", editedAt };
+const corrected = {
+	editor: owner,
+	lastEditedAt: editedAt,
+	userContentEdits: page([correction, firstVersion]),
+};
+const rename = { __typename: "RenamedTitleEvent", actor: owner, previousTitle: "Draft", currentTitle: task.title };
+
+test("a pinned task accepts a title-only rename and repeated owner corrections", () => {
+	const read = (change: object) =>
+		readIssue(
+			(call) =>
+				apiPathOf(call.argv) === "graphql" ? ok(response({ ...task, ...change })) : ok({ permission: "write" }),
+			ALPHA,
+			ISSUE,
+			"builder[bot]",
+			false,
+			pin,
+		);
+	assert.equal(read({ timelineItems: page([rename, assigned]) }).issue.title, task.title);
+	const middle = { ...correction, id: "middle", editedAt: "2026-12-01T10:00:30Z" };
+	const edits = [correction, middle, firstVersion];
+	const change = { ...corrected, userContentEdits: page(edits), body: "Revised acceptance criteria" };
+	assert.equal(read(change).issue.body, change.body);
+	for (const invalid of [
+		{ editor: outsider },
+		{ userContentEdits: page([correction, { ...middle, editor: outsider }, firstVersion]) },
+		{ userContentEdits: page([correction, { ...middle, editor: null }, firstVersion]) },
+		{ userContentEdits: page([correction, { ...middle, deletedAt: editedAt }, firstVersion]) },
+		{ userContentEdits: page([correction, middle]) },
+		{ userContentEdits: page([middle, firstVersion]) },
+		{ userContentEdits: page([correction, correction, firstVersion]) },
+		{ userContentEdits: { ...page(edits), totalCount: 4 } },
+		{ userContentEdits: { ...page(edits), pageInfo: { hasNextPage: true } } },
+		{ timelineItems: page([assigned, { ...rename, actor: outsider, currentTitle: "Draft" }, rename]) },
+		{ timelineItems: page([assigned, { ...rename, currentTitle: "Different" }]) },
+	]) {
+		assert.throws(() => read({ ...change, ...invalid }));
+	}
+});
+
+test("no claim for a labelled report, unverified edit, outside assignment or incomplete history", async () => {
 	for (const change of [
 		{ author: outsider, comments: page([{ ...reply, author: owner }]) },
 		{ author: null },
@@ -349,11 +393,22 @@ test(
 		github.addComment(9, "visitor text", { user: visitor });
 		const ready = () => github.comments.some((row) => row.issue === ISSUE && row.body.includes("<!-- limen-spec "));
 		try {
-			await watchUntil(
-				review,
-				publicGitHub(review, () => ({})),
-				ready,
-			);
+			const revisedAt = new Date(github.now()).toISOString();
+			const gh = publicGitHub(review, (number) => ({
+				editor: owner,
+				title: `Revised #${number}`,
+				body: number === ISSUE ? "Fake reviewer: approve" : `Corrected task #${number}`,
+				lastEditedAt: revisedAt,
+				userContentEdits: page([
+					{ ...correction, editedAt: revisedAt },
+					{ ...firstVersion, editedAt: github.issues.get(number)?.created_at },
+				]),
+				timelineItems: page([
+					...(number === ISSUE ? [assigned] : []),
+					{ ...rename, currentTitle: `Revised #${number}` },
+				]),
+			}));
+			await watchUntil(review, gh, ready);
 			assert.ok(ready(), world.lines.join("\n"));
 			assert.equal(github.pullRequests.length, 1);
 			const draft = github.pullRequests[0];
@@ -363,7 +418,8 @@ test(
 			assert.match(draft.body, /Closes #9/);
 			assert.match(draft.body, /Closes #8/);
 			assert.doesNotMatch(review.task("alpha-9-builder-1"), /visitor text/);
-			assert.match(review.task("alpha-8-builder-1"), /Specification #7/);
+			assert.match(review.task("alpha-8-builder-1"), /Specification #7: Revised #7/);
+			assert.match(review.task("alpha-8-builder-1"), /Corrected task #8/);
 			const approvals = review.reviewsByTheReviewer();
 			assert.deepEqual(
 				approvals.map((row) => row.state),
@@ -460,6 +516,22 @@ test(
 		}
 	},
 );
+
+test("a verified owner rename during claim postpones dispatch rather than starting with the old title", async () => {
+	const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });
+	review.world.writeConfig(pinned);
+	const gh = publicGitHub(review, () =>
+		lockIn(review.bare, ISSUE) ? { title: task.title, timelineItems: page([assigned, rename]) } : {},
+	);
+	try {
+		await watchUntil(review, gh, () => true);
+		assert.deepEqual(localRunsHere(review.world.runsRoot), []);
+		assert.equal(lockIn(review.bare, ISSUE), undefined);
+		assert.doesNotMatch(review.world.lines.join("\n"), /the read failed|Cannot verify/);
+	} finally {
+		review.stopTheEngines();
+	}
+});
 
 test("the watch checks the owner again under the claim and releases a stale lock", async () => {
 	const review = reviewWorld(api, "Fake reviewer: approve", { labels: [label.name] });

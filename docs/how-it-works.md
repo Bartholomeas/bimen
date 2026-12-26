@@ -13,7 +13,9 @@ Suppose two machines both see `run:linux` on issue 42 in a [trusted private repo
 
 Create native GitHub sub-issues in the same repository. Put `run:mac` (or another served place) on the parent once. Direct tickets inherit that place, including tickets added while the specification is active. Put `stop` on a ticket before attaching it if it must wait. A ticket's own `run:` overrides the place. A container never gets a builder, and placement does not cascade to grandchildren.
 
-With `taskOwnerIds`, the pinned owner must create the specification and its tickets, attach each ticket directly to the specification and apply `run:<place>` to the specification. Leave the titles and bodies unedited. Limen checks who made the current link, so removing a ticket and having someone else reattach it does not authorize work. A standalone task still needs its own `run:<place>`.
+With `taskOwnerIds`, the pinned owner must create the specification and its tickets, attach each ticket directly to the specification and apply `run:<place>` to the specification. Limen checks who made the current link, so removing a ticket and having someone else reattach it does not authorize work. A standalone task still needs its own `run:<place>`.
+
+The pinned owner can revise issue titles and descriptions before or after assignment. Limen checks every title change and every version of the description. An edit by someone else still blocks the task after the owner edits it again. Limen also waits if a version was deleted or the history is incomplete. It checks up to 100 description versions including the original and 100 relevant timeline events per issue. An edit alone does not request another run.
 
 Use GitHub's **Blocked by** relationship. An open blocker outside the specification waits for closure, even with explicit placement. Within the specification, a dependent can start while its predecessor is open, but only after its published commit is in the combined draft and the current head passes applicable checks and review. A cycle waits for you to correct the links. Missing or contradictory data, or more than 100 blockers or labels on one issue, prevents a start.
 

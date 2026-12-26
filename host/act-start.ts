@@ -192,7 +192,10 @@ function claimStillDue(tick: TickState, lock: Lock, attempt: number): boolean {
 	let due = false;
 	try {
 		const fresh = freshAssignment(host, read);
-		if (!fresh) {
+		if (
+			!fresh ||
+			(host.taskOwnerId && (fresh.issue.title !== read.issue.title || fresh.issue.body !== read.issue.body))
+		) {
 			return false;
 		}
 		const { view } = fresh;

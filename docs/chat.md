@@ -51,7 +51,7 @@ Choose the next action
   use the outcome command's --draft mode below with the approved brief.
   For one combined draft, put `run:<place>` on the parent. Check all direct
   tickets first. They inherit the place. If the repository pins a task owner,
-  that owner must create the unedited issues, link the tickets and label
+  only that owner may write or edit the issues, link the tickets and label
   the parent. Use `stop` to hold a ticket and native GitHub dependencies to order
   the work. Keep decisions that change the product with me.
 - Before dispatch, verify a trusted private target, an eligible place for

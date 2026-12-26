@@ -19,7 +19,11 @@ import { mayWrite } from "./triggers.ts";
 
 const ACTOR = "__typename login ... on User { databaseId }";
 const TEXT = `fullDatabaseId body lastEditedAt editor { __typename } author { ${ACTOR} }`;
-const TASK = `title body state createdAt lastEditedAt editor { __typename } author { ${ACTOR} }
+const TASK = `title body state createdAt lastEditedAt editor { ${ACTOR} } author { ${ACTOR} }
+      userContentEdits(first: 100) {
+        totalCount pageInfo { hasNextPage }
+        nodes { id editedAt deletedAt editor { ${ACTOR} } }
+      }
       labels(first: 100) { totalCount nodes { name } pageInfo { hasNextPage } }
       timelineItems(first: 100, itemTypes: [LABELED_EVENT UNLABELED_EVENT REOPENED_EVENT RENAMED_TITLE_EVENT
         TRANSFERRED_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_FROM_DRAFT_EVENT]) {
@@ -29,6 +33,7 @@ const TASK = `title body state createdAt lastEditedAt editor { __typename } auth
           ... on LabeledEvent { actor { ${ACTOR} } label { name } }
           ... on UnlabeledEvent { actor { ${ACTOR} } label { name } }
           ... on ReopenedEvent { actor { ${ACTOR} } }
+          ... on RenamedTitleEvent { actor { ${ACTOR} } previousTitle currentTitle }
         }
       }`;
 const LINK = `parent { id number repository { databaseId nameWithOwner } }
@@ -41,7 +46,8 @@ const LINK = `parent { id number repository { databaseId nameWithOwner } }
       }`;
 const PULL = `author { ${ACTOR} } headRefName headRepository { nameWithOwner databaseId } baseRefName`;
 const WHAT = "the pinned task";
-const refused = () => new Error("Cannot verify an unedited task assigned by its pinned owner; triage reports by hand");
+const refused = () =>
+	new Error("Cannot verify the task, its edits and assignment by its pinned owner; triage reports by hand");
 const part = (row: Fields, key: string) => fieldsOf(row[key], WHAT);
 const text = (row: Fields, key: string) => textIn(row, key, WHAT);
 const nodes = (page: Fields) => listOf(page.nodes, WHAT).map((value) => fieldsOf(value, WHAT));
@@ -127,11 +133,7 @@ function readPage(source: Source, target: Target, cursor?: string) {
 		if (target.parent !== undefined) {
 			verifyLink(item, repo, target.parent, target.pin);
 		}
-		if (
-			!owner(part(item, "author"), target.pin) ||
-			!original(item) ||
-			(item.state !== "OPEN" && item.state !== "CLOSED")
-		) {
+		if (!owner(part(item, "author"), target.pin) || (item.state !== "OPEN" && item.state !== "CLOSED")) {
 			throw refused();
 		}
 	} else {
@@ -197,6 +199,47 @@ function completePage(page: Fields) {
 	return items;
 }
 
+function verifyBody(task: Fields, pin: number) {
+	const edits = completePage(part(task, "userContentEdits"));
+	if (original(task) && !edits.length) {
+		return;
+	}
+	if (edits.length < 2 || !owner(part(task, "editor"), pin)) {
+		throw refused();
+	}
+	const ids = new Set<string>();
+	const latest = time(task, "lastEditedAt");
+	let previous = latest;
+	for (const edit of edits) {
+		const id = text(edit, "id");
+		const at = time(edit, "editedAt");
+		if (!id || ids.has(id) || edit.deletedAt !== null || !owner(part(edit, "editor"), pin)) {
+			throw refused();
+		}
+		if (at > previous || (!ids.size && at !== latest)) {
+			throw refused();
+		}
+		ids.add(id);
+		previous = at;
+	}
+	if (previous !== time(task, "createdAt")) {
+		throw refused();
+	}
+}
+
+function verifyTitle(events: readonly Fields[], title: string, pin: number) {
+	let current = title;
+	for (let index = events.length - 1; index >= 0; index--) {
+		const event = events[index];
+		if (event?.__typename === "RenamedTitleEvent") {
+			if (!owner(part(event, "actor"), pin) || text(event, "currentTitle") !== current) {
+				throw refused();
+			}
+			current = text(event, "previousTitle");
+		}
+	}
+}
+
 function verifyLink(item: Fields, repo: Fields, expected: number, pin: number) {
 	const parent = part(item, "parent");
 	const repository = part(parent, "repository");
@@ -229,7 +272,12 @@ function assignedLabels(task: Fields, id: number, writer: string) {
 	const names = completePage(part(task, "labels")).map((row) => text(row, "name"));
 	const labels = names.filter((label) => controlled(label.toLowerCase()));
 	const applied = new Set<string>();
-	for (const event of completePage(part(task, "timelineItems"))) {
+	const events = completePage(part(task, "timelineItems"));
+	verifyTitle(events, text(task, "title"), id);
+	for (const event of events) {
+		if (event.__typename === "RenamedTitleEvent") {
+			continue;
+		}
 		if (event.__typename === "ReopenedEvent" && owner(part(event, "actor"), id)) {
 			continue;
 		}
@@ -279,6 +327,7 @@ function commentsOf(rows: Map<number, Fields>, writer: string, pin?: number) {
 
 export function ownerTask(source: Source, number: number, pin: number, parent?: number) {
 	const { item, rows } = completeRead(source, { number, pin, parent, field: "comments" });
+	verifyBody(item, pin);
 	const author = text(part(item, "author"), "login");
 	const labels = assignedLabels(item, pin, source.markAuthor);
 	if (parent === undefined && !readLabels(labels).place) {

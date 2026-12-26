@@ -10,7 +10,7 @@ The host holds both App keys. A second model context is useful for review, but i
 
 **Keep public reports separate from work.** My default is to leave the public repository out of the watch and manually reproduce useful reports in a separate trusted project. No bridge, automatic relabelling or automatic copying of text. Don't give a bot that reads public input your owner login.
 
-**The watch requires a pinned owner outside private repositories.** Set `taskOwnerIds` on each machine. The owner must write and label a separate issue. A label or reply cannot turn a report into a task. Use a new owner comment, not an edit. The reviewer App reviews the change. The owner merges it by hand. In a private repository without a pin, people with write access can still assign and steer work.
+**The watch requires a pinned owner outside private repositories.** Set `taskOwnerIds` on each machine. The owner must write a separate task and assign it directly or through a specification. A label or reply cannot turn a report into a task. Only the owner may edit task titles and descriptions. Limen must be able to verify the whole history. To revise a comment, post a new one instead. The reviewer App reviews the change. The owner merges it by hand. In a private repository without a pin, people with write access can still assign and steer work.
 
 Use a private project where you trust the participants. Install the Apps only on the repositories they need. Check other bots, wake workflows and CI separately. If a repository starts accepting outside reports, keep it out of the watch and use a separate private project for tasks.
 
