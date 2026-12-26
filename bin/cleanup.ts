@@ -11,6 +11,7 @@ import {
 	cleanupScopeKey,
 	MAX_CANDIDATES,
 	MAX_REPLY_BYTES,
+	manualMode,
 } from "../host/cleanup-protocol.ts";
 import { configPathOf, type MachineConfig, readMachineConfig } from "../host/config.ts";
 import { dockerCacheStatus } from "../host/docker-cache-state.ts";
@@ -115,7 +116,7 @@ async function previewOrApply(
 	}
 	try {
 		const hosts =
-			!cleanupApplies(request.mode) || request.candidates.length
+			!manualMode(request.mode) && (!cleanupApplies(request.mode) || request.candidates.length)
 				? await cleanupHosts(parts, config, settings)
 				: new Map();
 		const scope: CleanupScope = {
@@ -124,6 +125,7 @@ async function previewOrApply(
 			key: `${key}:standalone`,
 			now: parts.now,
 			held: lock.held,
+			manualRepositories: config.repositories,
 			host: (repository) => {
 				const host = hosts.get(repository);
 				return typeof host === "object" ? host : undefined;

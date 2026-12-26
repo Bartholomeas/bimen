@@ -88,6 +88,7 @@ export type CleanupScope = {
 	readonly now: () => number;
 	readonly held: () => boolean;
 	readonly host: (repository: string) => Host | undefined;
+	readonly manualRepositories?: readonly string[];
 	readonly e2e?: E2eScope;
 };
 

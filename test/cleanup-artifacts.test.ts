@@ -261,49 +261,59 @@ test(
 	},
 );
 
+function artifactCommands(root: string, scope: CleanupScope) {
+	const host = scope.host(REPO);
+	assert.ok(host);
+	const home = tempFolderOfATest("limen-artifact-home-");
+	const config = join(home, "cleanup.json");
+	writeFileSync(
+		config,
+		JSON.stringify({
+			repositories: [REPO],
+			models: { workhorse: { provider: "fake", model: "fake-model", thinking: "medium" } },
+			cleanup: { work: false },
+		}),
+	);
+	let serviceCalls = 0;
+	const watch = {
+		...theBuilderAppIn(home),
+		environment: { LIMEN_CONFIG: config, LIMEN_RUNS_DIR: root, GH_TOKEN: "never-use-this-token" },
+		home,
+		platform: process.platform,
+		hostName: "fixture.local",
+		build: "b0b0b0b",
+		now: scope.now,
+		git: (call: Parameters<Host["git"]>[0]) => {
+			serviceCalls++;
+			return git(call);
+		},
+		gh: (call: Parameters<Host["gh"]>[0]) => {
+			serviceCalls++;
+			assert.equal(call.environment?.GH_TOKEN, TOKEN_OF_THE_BUILDER_OF_THE_WORLDS);
+			return host.gh(call);
+		},
+		print: () => undefined,
+		sleep: async () => undefined,
+	};
+	const invoke = async (
+		mode: "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply",
+		...args: string[]
+	) => {
+		const output = scriptedTerminal();
+		const exit = await cleanupCommand(mode, ["--json", ...args], { terminal: output.terminal, watch });
+		const report = JSON.parse(output.raw());
+		assert.equal(exit, 0, output.raw());
+		return report;
+	};
+	return { invoke, config, calls: () => serviceCalls };
+}
+
 test(
 	"artifact commands use the configured builder App and remove only the selected fixture directory",
 	BUDGET,
 	async () => {
 		const { root, id, code, debug, scope, files, before } = artifactWorld();
-		const host = scope.host(REPO);
-		assert.ok(host);
-		const home = tempFolderOfATest("limen-artifact-home-");
-		const config = join(home, "cleanup.json");
-		writeFileSync(
-			config,
-			JSON.stringify({
-				repositories: [REPO],
-				models: { workhorse: { provider: "fake", model: "fake-model", thinking: "medium" } },
-				cleanup: { work: false },
-			}),
-		);
-		const watch = {
-			...theBuilderAppIn(home),
-			environment: { LIMEN_CONFIG: config, LIMEN_RUNS_DIR: root, GH_TOKEN: "never-use-this-token" },
-			home,
-			platform: process.platform,
-			hostName: "fixture.local",
-			build: "b0b0b0b",
-			now: scope.now,
-			git,
-			gh: (call: Parameters<Host["gh"]>[0]) => {
-				assert.equal(call.environment?.GH_TOKEN, TOKEN_OF_THE_BUILDER_OF_THE_WORLDS);
-				return host.gh(call);
-			},
-			print: () => undefined,
-			sleep: async () => undefined,
-		};
-		const invoke = async (
-			mode: "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply",
-			...args: string[]
-		) => {
-			const output = scriptedTerminal();
-			const exit = await cleanupCommand(mode, ["--json", ...args], { terminal: output.terminal, watch });
-			const report = JSON.parse(output.raw());
-			assert.equal(exit, 0, output.raw());
-			return report;
-		};
+		const { invoke, config, calls } = artifactCommands(root, scope);
 		const lock = takeWatchLock(root, process.pid, false);
 		assert.ok(typeof lock !== "string");
 		try {
@@ -335,7 +345,19 @@ test(
 			before,
 		);
 		assert.equal((await invoke("artifact-apply", "--candidate", selection)).runs[0]?.state, "absent");
+		const strictCalls = calls();
 		await checkManualStore(code, id, invoke);
+		const manualStore = join(code, "../home/pnpm-store");
+		mkdirSync(manualStore, { recursive: true });
+		const currentConfig = JSON.parse(readFileSync(config, "utf8"));
+		writeFileSync(config, JSON.stringify({ ...currentConfig, repositories: ["octo/other"] }));
+		const denied = await invoke("manual-preview", "--run", id);
+		assert.equal(
+			denied.runs.find((run: { id: string }) => run.id === `manual-pnpm-store+${id}`)?.reason,
+			"repository-unavailable",
+		);
+		assert.equal(existsSync(manualStore), true);
+		assert.equal(calls(), strictCalls, "manual commands must not call Git or GitHub");
 		assert.deepEqual(
 			files.map((file) => readFileSync(file)),
 			before,
@@ -390,14 +412,29 @@ function manualWorld() {
 	writeFileSync(cargoData, "custom cargo data\n");
 	writeFileSync(tauriData, "custom tauri data\n");
 	writeFileSync(moduleData, "custom dependency data\n");
-	const preview = () => idlePreview(() => performCleanup(scope, cleanupRequest("manual-preview", false, [], [])));
+	let hostLookups = 0;
+	const local = {
+		...scope,
+		manualRepositories: [REPO],
+		host: () => {
+			hostLookups++;
+			return undefined;
+		},
+	};
+	const checked = (report: CleanupReport) => {
+		assert.equal(hostLookups, 0, "manual cleanup must not consult hosts");
+		return report;
+	};
+	const preview = () =>
+		checked(idlePreview(() => performCleanup(local, cleanupRequest("manual-preview", false, [], []))));
 	const apply = (...candidates: string[]) =>
-		performCleanup(scope, cleanupRequest("manual-apply", false, candidates, []));
+		checked(performCleanup(local, cleanupRequest("manual-apply", false, candidates, [])));
 	const cargoId = `manual-cargo-target+${id}`;
 	const tauriId = `manual-tauri-target+${id}`;
 	const moduleId = `manual-node-modules+${id}`;
 	return {
 		...world,
+		local,
 		cargo,
 		tauri,
 		modules,
@@ -531,8 +568,8 @@ test("manual cleanup blocks an open file elsewhere in the same workspace", BUDGE
 	}
 });
 
-test("manual cleanup revalidates the tree, merge, checkout and ended run before deleting", BUDGET, () => {
-	const { root, id, code, cargo, modules, moduleData, cargoData, preview, apply, cargoId, moduleId, setMerged } =
+test("manual cleanup revalidates the tree and local records without requiring a merge or Git checkout", BUDGET, () => {
+	const { root, id, code, cargo, modules, moduleData, cargoData, preview, apply, cargoId, moduleId, local } =
 		manualWorld();
 	const proofFor = (report: CleanupReport, id: string) => {
 		const row = report.runs.find((r) => r.id === id);
@@ -548,11 +585,15 @@ test("manual cleanup revalidates the tree, merge, checkout and ended run before 
 	assert.equal(apply(`${cargoId}:${cargoProof}`).runs[0]?.state, "blocked");
 	assert.equal(readFileSync(added, "utf8"), "new local data\n");
 
-	setMerged(false);
-	assert.equal(apply(`${moduleId}:${moduleProof}`).runs[0]?.reason, "no-verified-merge");
-	assert.notEqual(preview().runs.find((r) => r.id === moduleId)?.state, "eligible");
+	const unconfigured = { ...local, manualRepositories: ["octo/other"] };
+	const deniedPreview = performCleanup(unconfigured, cleanupRequest("manual-preview", false, [], []));
+	assert.equal(deniedPreview.runs.find((r) => r.id === moduleId)?.reason, "repository-unavailable");
+	assert.equal(
+		performCleanup(unconfigured, cleanupRequest("manual-apply", false, [`${moduleId}:${moduleProof}`], [])).runs[0]
+			?.reason,
+		"repository-unavailable",
+	);
 	assert.equal(readFileSync(moduleData, "utf8"), "custom dependency data\n");
-	setMerged(true);
 
 	const external = realpathSync(tempFolderOfATest("manual-link-"));
 	writeFileSync(join(external, "keep.txt"), "not part of this checkout\n");
@@ -565,17 +606,21 @@ test("manual cleanup revalidates the tree, merge, checkout and ended run before 
 	unlinkSync(modules);
 	renameSync(parked, modules);
 
+	const gitMetadata = join(code, ".git");
+	renameSync(gitMetadata, join(root, "parked-git"));
 	const currentModuleProof = proofFor(preview(), moduleId);
-	gitIn(code, "add", "-f", "--", "node_modules/custom-package/local-patch.txt");
-	assert.equal(apply(`${moduleId}:${currentModuleProof}`).runs[0]?.state, "blocked");
-	const afterAdd = preview();
-	const tracked = afterAdd.runs.find((r) => r.id === moduleId);
-	assert.equal(tracked?.state, "blocked");
-	assert.equal(tracked.proof, undefined);
-	assert.equal(readFileSync(moduleData, "utf8"), "custom dependency data\n");
-
-	const freshCargo = proofFor(afterAdd, cargoId);
 	const { record } = runFolderOf(root, id);
+	const recordFile = join(record, "local.json");
+	const original = readFileSync(recordFile);
+	writeFileSync(recordFile, JSON.stringify({ ...JSON.parse(original.toString()), pushing: "a".repeat(40) }));
+	assert.equal(apply(`${moduleId}:${currentModuleProof}`).runs[0]?.reason, "pending");
+	assert.equal(readFileSync(moduleData, "utf8"), "custom dependency data\n");
+	writeFileSync(recordFile, original);
+	const fresh = preview();
+	const removed = apply(`${moduleId}:${proofFor(fresh, moduleId)}`).runs[0];
+	assert.equal(removed?.state, "removed", removed?.reason);
+
+	const freshCargo = proofFor(fresh, cargoId);
 	unlinkSync(join(record, "over"));
 	const active = apply(`${cargoId}:${freshCargo}`).runs[0];
 	assert.equal(active?.state, "active");
@@ -584,7 +629,7 @@ test("manual cleanup revalidates the tree, merge, checkout and ended run before 
 });
 
 test("manual pages narrow the server inventory and cannot authorize apply", () => {
-	const { scope, id, cargoId } = manualWorld();
+	const { local: scope, id, cargoId } = manualWorld();
 	const handshake = { version: 1 as const, root: scope.root, scope: "scope", pid: 7, generation: "fixture" };
 	const page = (previewRuns: string[], mode = "manual-preview", candidates: string[] = []) =>
 		parseCleanupRequest(JSON.stringify({ handshake, mode, legacy: false, candidates, previewRuns }), handshake);

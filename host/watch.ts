@@ -140,6 +140,7 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 			now,
 			held: lock.held,
 			host,
+			manualRepositories: repositories,
 		};
 		const e2e = e2eScope(workspace, effective, outside);
 		const scope = e2e ? { ...workspace, e2e } : workspace;

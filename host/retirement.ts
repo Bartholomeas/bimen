@@ -395,14 +395,18 @@ export function assessArtifact(
 
 type ArtifactInspection = { readonly proof: string } | { readonly run: Run; readonly observe: ObserveMerge };
 
-function lockArtifactRun(run: Run, scope: CleanupScope, apply: boolean) {
+function lockArtifactRun(run: Run, scope: CleanupScope, apply: boolean, manual: boolean) {
 	const endStamp = digest(endTime(run, scope.now).overFile.stamp);
 	const { folder, facts } = run;
 	if (facts.pushing) {
 		refuse("pending");
 	}
-	const host = scope.host(facts.repository);
-	if (!host || host.repository !== facts.repository || host.runsRoot !== scope.root) {
+	const host = manual ? undefined : scope.host(facts.repository);
+	if (
+		manual
+			? !scope.manualRepositories?.includes(facts.repository)
+			: !host || host.repository !== facts.repository || host.runsRoot !== scope.root
+	) {
 		refuse("repository-unavailable");
 	}
 	const lock = join(folder.record, ".retirement");
@@ -422,6 +426,28 @@ function inspectTarget(scope: CleanupScope, run: Run, target: ArtifactTarget) {
 	const git = (host: Host) => artifactCheckoutProof(run.folder, host, gitPath, dependency?.inputs());
 	const verified = dependency ? "verified-dependency" : "verified-rust-cache";
 	return { inventory, git, reason: manual ? "manual-risk" : verified };
+}
+
+function artifactEvidence(
+	host: Host | undefined,
+	issue: number,
+	inspection: ArtifactInspection,
+	git: (host: Host) => string,
+) {
+	if (!host) {
+		return undefined;
+	}
+	const merge = ("proof" in inspection ? observeMerge : inspection.observe)(host, issue);
+	if (!merge) {
+		refuse("no-verified-merge");
+	}
+	const checkout = git(host);
+	return {
+		mergedPR: merge.number,
+		stamps: [checkout, merge.stamp],
+		sameMerge: () => observeMerge(host, issue)?.stamp === merge.stamp,
+		sameCheckout: () => git(host) === checkout,
+	};
 }
 
 function inspectArtifact(
@@ -445,19 +471,16 @@ function inspectArtifact(
 		if (quarantined(folder)) {
 			refuse("quarantined");
 		}
+		const manual = target.kind.startsWith("manual-");
 		const { inventory, git, reason: verified } = inspectTarget(scope, run, target);
 		if (!inventory) {
 			return result("absent", "no-artifact");
 		}
 		bytes = String(inventory.tree.bytes);
-		const { host, endStamp, lease } = lockArtifactRun(run, scope, apply);
+		const { host, endStamp, lease } = lockArtifactRun(run, scope, apply, manual);
 		try {
-			const merge = (apply ? observeMerge : inspection.observe)(host, facts.issue);
-			if (!merge) {
-				refuse("no-verified-merge");
-			}
-			mergedPR = merge.number;
-			const checkout = git(host);
+			const evidence = artifactEvidence(host, facts.issue, inspection, git);
+			mergedPR = evidence?.mergedPR;
 			const sameRecords = () => {
 				const latest = runAt(scope.root, target.run);
 				return latest.localStamp === localStamp && digest(endTime(latest, scope.now).overFile.stamp) === endStamp;
@@ -466,7 +489,7 @@ function inspectArtifact(
 				workProcessPresence(folder.work, facts.pid, scope.platform, pin) === "gone";
 			const held = () => lease.owns() && inventory.current();
 			const fingerprint = `${expires}.${digest([
-				"artifact",
+				manual ? "manual-artifact" : "artifact",
 				scope.root,
 				scope.key,
 				expires,
@@ -475,16 +498,14 @@ function inspectArtifact(
 				endStamp,
 				inventory.stamp,
 				inventory.tree.stamp,
-				checkout,
-				merge.stamp,
+				...(evidence?.stamps ?? []),
 			])}`;
 			if (!apply) {
 				if (!gone()) {
 					refuse("process");
 				}
 				// Manual preview records one snapshot. Apply must match it and rescan before detachment.
-				const strict = !target.kind.startsWith("manual-");
-				if ((strict && !inventory.tree.unchanged()) || !sameRecords() || !held() || !requireCurrent(current)) {
+				if ((!manual && !inventory.tree.unchanged()) || !sameRecords() || !held() || !requireCurrent(current)) {
 					refuse("changed");
 				}
 				return { ...result("eligible", verified), proof: fingerprint, ...inventory.warnings };
@@ -496,9 +517,9 @@ function inspectArtifact(
 				inventory.tree,
 				held,
 				current,
-				() => observeMerge(host, facts.issue)?.stamp === merge.stamp,
+				() => !evidence || evidence.sameMerge(),
 				(pin) => {
-					if (!inventory.recheck() || git(host) !== checkout) {
+					if (!inventory.recheck() || (evidence && !evidence.sameCheckout())) {
 						refuse("proof-changed");
 					}
 					if (!gone(pin)) {
