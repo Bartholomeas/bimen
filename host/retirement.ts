@@ -23,6 +23,7 @@ import {
 	artifactPath,
 	artifactTarget,
 	inspectArtifactTree,
+	manualKinds,
 } from "./incremental-cache.ts";
 import { privateFolder } from "./private-inventory.ts";
 import { artifactCheckoutProof } from "./retirement-git.ts";
@@ -383,8 +384,13 @@ export function assessArtifact(
 	id: string,
 	proof: string,
 	requestActive: () => boolean = () => true,
+	manual = false,
 ) {
-	return inspectArtifact(scope, id, requiredArtifact(id), requestActive, { proof });
+	const target = requiredArtifact(id);
+	if (target.kind.startsWith("manual-") !== manual) {
+		refuse("invalid-artifact-request");
+	}
+	return inspectArtifact(scope, id, target, requestActive, { proof });
 }
 
 type ArtifactInspection = { readonly proof: string } | { readonly run: Run; readonly observe: ObserveMerge };
@@ -408,11 +414,14 @@ function lockArtifactRun(run: Run, scope: CleanupScope, apply: boolean) {
 
 function inspectTarget(scope: CleanupScope, run: Run, target: ArtifactTarget) {
 	const path = artifactPath(target.kind);
-	const dependency = path.endsWith("/incremental") ? undefined : dependencyReference(scope, run, target.kind, path);
+	const manual = target.kind.startsWith("manual-");
+	const dependency =
+		manual || path.endsWith("/incremental") ? undefined : dependencyReference(scope, run, target.kind, path);
 	const inventory = inspectArtifactTree(run.folder, target.kind, dependency?.verify);
 	const gitPath = path.startsWith("work/code/") ? path.slice("work/code/".length) : null;
 	const git = (host: Host) => artifactCheckoutProof(run.folder, host, gitPath, dependency?.inputs());
-	return { inventory, git, reason: dependency ? "verified-dependency" : "verified-rust-cache" };
+	const verified = dependency ? "verified-dependency" : "verified-rust-cache";
+	return { inventory, git, reason: manual ? "manual-risk" : verified };
 }
 
 function inspectArtifact(
@@ -473,7 +482,9 @@ function inspectArtifact(
 				if (!gone()) {
 					refuse("process");
 				}
-				if (!inventory.tree.unchanged() || !sameRecords() || !held() || !requireCurrent(current)) {
+				// Manual preview records one snapshot. Apply must match it and rescan before detachment.
+				const strict = !target.kind.startsWith("manual-");
+				if ((strict && !inventory.tree.unchanged()) || !sameRecords() || !held() || !requireCurrent(current)) {
 					refuse("changed");
 				}
 				return { ...result("eligible", verified), proof: fingerprint };
@@ -507,8 +518,9 @@ function inspectArtifact(
 	}
 }
 
-export function previewArtifacts(scope: CleanupScope, active: () => boolean = () => true): CleanupRun[] {
-	const results: CleanupRun[] = [];
+export function artifactPreview(root: string, manual: boolean) {
+	const ids = cleanupIds(root);
+	let index = 0;
 	const observations = new Map<string, MergeEvidence | Error | undefined>();
 	const observe: ObserveMerge = (host, issue) => {
 		const key = `${host.repository}#${issue}`;
@@ -528,15 +540,19 @@ export function previewArtifacts(scope: CleanupScope, active: () => boolean = ()
 		}
 		return observation;
 	};
-	for (const runId of cleanupIds(scope.root)) {
+	return (scope: CleanupScope, results: CleanupRun[], active: () => boolean = () => true) => {
 		requireCurrent(() => active() && scope.held());
+		const runId = ids[index++];
+		if (!runId) {
+			return true;
+		}
 		let run: Run;
 		try {
-			run = runAt(scope.root, runId);
+			run = runAt(root, runId);
 		} catch {
-			continue;
+			return index >= ids.length;
 		}
-		for (const kind of artifactKinds) {
+		for (const kind of manual ? manualKinds : artifactKinds) {
 			const id = `${kind}+${runId}`;
 			const target = artifactTarget(id);
 			if (!target) {
@@ -547,6 +563,6 @@ export function previewArtifacts(scope: CleanupScope, active: () => boolean = ()
 				results.push(candidate);
 			}
 		}
-	}
-	return results;
+		return index >= ids.length;
+	};
 }

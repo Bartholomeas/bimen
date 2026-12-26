@@ -10,13 +10,14 @@ import {
 	cleanupSocketPath,
 	type Handshake,
 	MAX_REPLY_BYTES,
+	manualMode,
 	REQUEST_MS,
 } from "./cleanup-protocol.ts";
 import { previewDockerCache } from "./docker-cache.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import type { E2eProject } from "./e2e-state.ts";
-import { artifactRefusal, assessArtifact, assessWork, previewArtifacts } from "./retirement.ts";
+import { artifactPreview, artifactRefusal, assessArtifact, assessWork } from "./retirement.ts";
 import {
 	type CleanupReport,
 	type CleanupRun,
@@ -32,7 +33,11 @@ type Job = {
 	readonly deadline: number;
 	readonly scope: string;
 };
-type Pending = Job & { readonly results: CleanupRun[]; readonly projects: E2eProject[] };
+type Pending = Job & {
+	readonly results: CleanupRun[];
+	readonly projects: E2eProject[];
+	preview?: ReturnType<typeof artifactPreview>;
+};
 
 const projectRefusal = (id: string, reason: string): E2eProject => ({ id, run: null, state: "blocked", reason });
 
@@ -42,6 +47,9 @@ function resultReport(
 	projects: readonly E2eProject[],
 	mode: CleanupRequest["mode"],
 ): CleanupReport {
+	if (manualMode(mode)) {
+		return { ...cleanupReport(scope.root, results), kind: "manual" };
+	}
 	if (artifactMode(mode)) {
 		return { ...cleanupReport(scope.root, results), kind: "artifacts", dependencyVerification: 1 };
 	}
@@ -80,10 +88,16 @@ function assertConfigured(scope: CleanupScope, request: CleanupRequest) {
 export function performCleanup(scope: CleanupScope, request: CleanupRequest, active?: () => boolean): CleanupReport {
 	assertConfigured(scope, request);
 	if (artifactMode(request.mode)) {
-		const rows =
-			request.mode === "artifact-apply"
-				? request.candidates.map((candidate) => assessArtifact(scope, candidate.id, candidate.proof, active))
-				: previewArtifacts(scope, active);
+		const manual = manualMode(request.mode);
+		if (cleanupApplies(request.mode)) {
+			const rows = request.candidates.map(({ id, proof }) => assessArtifact(scope, id, proof, active, manual));
+			return resultReport(scope, rows, [], request.mode);
+		}
+		const rows: CleanupRun[] = [];
+		const next = artifactPreview(scope.root, manual);
+		while (!next(scope, rows, active)) {
+			// Standalone commands have no watch loop to yield to.
+		}
 		return resultReport(scope, rows, [], request.mode);
 	}
 	const apply = cleanupApplies(request.mode);
@@ -128,7 +142,7 @@ function stepApply(scope: CleanupScope, { request, results, projects }: Pending,
 	if (candidate) {
 		results.push(
 			artifactMode(request.mode)
-				? assessArtifact(scope, candidate.id, candidate.proof, active)
+				? assessArtifact(scope, candidate.id, candidate.proof, active, manualMode(request.mode))
 				: assessWork(scope, candidate.id, request.legacy, candidate, active),
 		);
 	} else if (next && scope.e2e) {
@@ -137,6 +151,15 @@ function stepApply(scope: CleanupScope, { request, results, projects }: Pending,
 	return results.length === request.candidates.length && projects.length === e2e.length
 		? resultReport(scope, results, projects, request.mode)
 		: undefined;
+}
+
+function stepRequest(scope: CleanupScope, pending: Pending, active: () => boolean) {
+	const { request, results } = pending;
+	if (request.mode === "manual-preview") {
+		pending.preview ??= artifactPreview(scope.root, true);
+		return pending.preview(scope, results, active) ? resultReport(scope, results, [], request.mode) : undefined;
+	}
+	return cleanupApplies(request.mode) ? stepApply(scope, pending, active) : performCleanup(scope, request, active);
 }
 
 export function watchCleanupControl(
@@ -193,10 +216,8 @@ export function watchCleanupControl(
 					finish(
 						cleanupApplies(request.request.mode) ? { result: stopApply(scope, request, reason) } : { error: reason },
 					);
-				} else if (!cleanupApplies(request.request.mode)) {
-					finish({ result: performCleanup(scope, request.request, active) });
 				} else {
-					const result = stepApply(scope, request, active);
+					const result = stepRequest(scope, request, active);
 					if (result) {
 						finish({ result });
 					} else {
@@ -225,7 +246,8 @@ function reportOf(answer: CleanupReply, mode: CleanupRequest["mode"]) {
 	if (report?.version !== 1 || !Array.isArray(report.runs)) {
 		return undefined;
 	}
-	return (artifactMode(mode) ? report.kind === "artifacts" && !report.docker : !report.kind) ? report : undefined;
+	const kind = manualMode(mode) ? "manual" : "artifacts";
+	return (artifactMode(mode) ? report.kind === kind && !report.docker : !report.kind) ? report : undefined;
 }
 
 export async function requestWatchCleanup(handshake: Handshake, request: CleanupRequest): Promise<CleanupReport> {

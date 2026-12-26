@@ -14,7 +14,7 @@ export const MAX_REPLY_BYTES = 8 * 1024 * 1024;
 export const REQUEST_MS = 15 * 60_000;
 
 export type CleanupRequest = {
-	readonly mode: "preview" | "apply" | "artifact-preview" | "artifact-apply";
+	readonly mode: "preview" | "apply" | "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply";
 	readonly legacy: boolean;
 	readonly candidates: readonly CleanupCandidate[];
 	readonly e2eCandidates?: readonly CleanupCandidate[];
@@ -28,8 +28,11 @@ export type Handshake = {
 };
 export type CleanupReply = { readonly result: CleanupReport } | { readonly error: string };
 
-export const artifactMode = (mode: CleanupRequest["mode"]) => mode === "artifact-preview" || mode === "artifact-apply";
-export const cleanupApplies = (mode: CleanupRequest["mode"]) => mode === "apply" || mode === "artifact-apply";
+export const manualMode = (mode: CleanupRequest["mode"]) => mode === "manual-preview" || mode === "manual-apply";
+export const artifactMode = (mode: CleanupRequest["mode"]) =>
+	mode === "artifact-preview" || mode === "artifact-apply" || manualMode(mode);
+export const cleanupApplies = (mode: CleanupRequest["mode"]) =>
+	mode === "apply" || mode === "artifact-apply" || mode === "manual-apply";
 
 function orderedFields(_key: string, value: unknown) {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -116,7 +119,11 @@ export function cleanupRequest(
 	}
 	const candidates = candidateList(work, work.length !== 0);
 	if (artifactMode(mode)) {
-		if (legacy || e2e.length || candidates.some(({ id }) => !artifactTarget(id))) {
+		if (
+			legacy ||
+			e2e.length ||
+			candidates.some(({ id }) => !artifactTarget(id) || id.startsWith("manual-") !== manualMode(mode))
+		) {
 			throw Error("invalid-artifact-request");
 		}
 	} else if (candidates.some(({ id }) => artifactTarget(id))) {

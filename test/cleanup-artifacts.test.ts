@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +20,7 @@ import { performCleanup, requestWatchCleanup } from "../host/cleanup-control.ts"
 import { cleanupRequest, cleanupSocketPath, parseCleanupRequest } from "../host/cleanup-protocol.ts";
 import { execOf, succeeded } from "../host/exec.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
-import { type CleanupScope, cleanupStatus, PROOF_MS } from "../host/retirement-record.ts";
+import { type CleanupReport, type CleanupScope, cleanupStatus, PROOF_MS } from "../host/retirement-record.ts";
 import { runFolderOf } from "../host/run-folder.ts";
 import type { Host } from "../host/tick-state.ts";
 import { theBuilderAppIn } from "./command-world.ts";
@@ -129,7 +140,7 @@ test("only independently reproduced dependencies qualify and apply rechecks both
 	const referenceRoot = realpathSync(tempFolderOfATest("reference-"));
 	const trusted = join(referenceRoot, REPO, "work/code");
 	const local = { ...scope, referenceRoot };
-	const preview = () => performCleanup(local, cleanupRequest("artifact-preview", false, [], []));
+	const preview = () => idlePreview(() => performCleanup(local, cleanupRequest("artifact-preview", false, [], [])));
 	const apply = (kind: string, proof: string) =>
 		performCleanup(local, cleanupRequest("artifact-apply", false, [`${kind}+${id}:${proof}`], [])).runs[0];
 	const module = "node_modules/.pnpm/sample@1.0.0/node_modules/sample";
@@ -211,7 +222,7 @@ test(
 	() => {
 		const { root, id, code, debug, scope, files, before, setMerged } = artifactWorld();
 		assert.equal(cleanupStatus(root).runs[0]?.state, "unverified");
-		const preview = () => performCleanup(scope, cleanupRequest("artifact-preview", false, [], []));
+		const preview = () => idlePreview(() => performCleanup(scope, cleanupRequest("artifact-preview", false, [], [])));
 		const candidate = `cargo-debug+${id}`;
 		const report = preview();
 		assert.equal(report.kind, "artifacts");
@@ -283,7 +294,10 @@ test(
 			print: () => undefined,
 			sleep: async () => undefined,
 		};
-		const invoke = async (mode: "artifact-preview" | "artifact-apply", ...args: string[]) => {
+		const invoke = async (
+			mode: "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply",
+			...args: string[]
+		) => {
 			const output = scriptedTerminal();
 			const exit = await cleanupCommand(mode, ["--json", ...args], { terminal: output.terminal, watch });
 			const report = JSON.parse(output.raw());
@@ -321,8 +335,241 @@ test(
 			before,
 		);
 		assert.equal((await invoke("artifact-apply", "--candidate", selection)).runs[0]?.state, "absent");
+		await checkManualStore(code, id, invoke);
+		assert.deepEqual(
+			files.map((file) => readFileSync(file)),
+			before,
+		);
 	},
 );
+
+async function checkManualStore(
+	code: string,
+	id: string,
+	invoke: (mode: "manual-preview" | "manual-apply", ...args: string[]) => Promise<CleanupReport>,
+) {
+	const store = join(code, "../home/pnpm-store");
+	mkdirSync(store, { recursive: true });
+	writeFileSync(join(store, "custom"), "local data");
+	let manual = await invoke("manual-preview");
+	for (
+		let left = 2;
+		left > 0 && manual.runs.some((row) => row.id === `manual-pnpm-store+${id}` && row.reason === "process");
+		left--
+	) {
+		manual = await invoke("manual-preview");
+	}
+	assert.equal(manual.kind, "manual");
+	const pnpm = manual.runs.find((row) => row.id === `manual-pnpm-store+${id}`);
+	assert.ok(pnpm?.proof, pnpm?.reason);
+	const result = await invoke("manual-apply", "--candidate", `${pnpm.id}:${pnpm.proof}`);
+	assert.equal(result.runs[0]?.state, "removed");
+	assert.equal(existsSync(store), false);
+}
+
+// A transiently incomplete macOS process census can block an idle fixture. Never retry apply.
+function idlePreview(read: () => CleanupReport) {
+	let report = read();
+	for (let left = 2; left > 0 && report.runs.some((row) => row.reason === "process"); left--) {
+		report = read();
+	}
+	return report;
+}
+
+function manualWorld() {
+	const world = artifactWorld();
+	const { code, id, scope } = world;
+	const cargo = join(code, "target");
+	const tauri = join(code, "src-tauri/target");
+	const modules = join(code, "node_modules");
+	mkdirSync(tauri, { recursive: true });
+	mkdirSync(join(modules, "custom-package"), { recursive: true });
+	const cargoData = join(cargo, "debug", "manual-notes.txt");
+	const tauriData = join(tauri, "bundle.txt");
+	const moduleData = join(modules, "custom-package", "local-patch.txt");
+	writeFileSync(cargoData, "custom cargo data\n");
+	writeFileSync(tauriData, "custom tauri data\n");
+	writeFileSync(moduleData, "custom dependency data\n");
+	const preview = () => idlePreview(() => performCleanup(scope, cleanupRequest("manual-preview", false, [], [])));
+	const apply = (...candidates: string[]) =>
+		performCleanup(scope, cleanupRequest("manual-apply", false, candidates, []));
+	const cargoId = `manual-cargo-target+${id}`;
+	const tauriId = `manual-tauri-target+${id}`;
+	const moduleId = `manual-node-modules+${id}`;
+	return {
+		...world,
+		cargo,
+		tauri,
+		modules,
+		cargoData,
+		tauriData,
+		moduleData,
+		preview,
+		apply,
+		cargoId,
+		tauriId,
+		moduleId,
+	};
+}
+
+test(
+	"manual cleanup removes selected whole directories, including custom data, without touching Git or records",
+	BUDGET,
+	() => {
+		const {
+			code,
+			scope,
+			id,
+			cargo,
+			tauri,
+			modules,
+			cargoData,
+			tauriData,
+			moduleData,
+			preview,
+			apply,
+			cargoId,
+			tauriId,
+			moduleId,
+			files,
+			before,
+		} = manualWorld();
+		const report = preview();
+		assert.equal(report.version, 1);
+		assert.equal(report.kind, "manual");
+		const selected = [cargoId, tauriId, moduleId].map((candidate) => {
+			const row = report.runs.find((r) => r.id === candidate);
+			assert.equal(row?.state, "eligible", row?.reason);
+			assert.equal(row.reason, "manual-risk");
+			assert.ok(row.proof);
+			return row.proof;
+		});
+		const [cargoProof, tauriProof, moduleProof] = selected;
+		assert.deepEqual(
+			[cargoData, tauriData, moduleData].map((file) => readFileSync(file, "utf8")),
+			["custom cargo data\n", "custom tauri data\n", "custom dependency data\n"],
+		);
+
+		// Incremental cleanup cannot authorize deleting an entire target, or accept its ID.
+		const artifactId = `cargo-release+${id}`;
+		const artifactReport = idlePreview(() => performCleanup(scope, cleanupRequest("artifact-preview", false, [], [])));
+		const artifactProof = artifactReport.runs.find((r) => r.id === artifactId)?.proof;
+		assert.ok(artifactProof);
+		assert.throws(() => cleanupRequest("artifact-apply", false, [`${cargoId}:${cargoProof}`], []));
+		assert.throws(() => cleanupRequest("manual-apply", false, [`${artifactId}:${artifactProof}`], []));
+		assert.equal(apply(`${cargoId}:${artifactProof}`).runs[0]?.state, "blocked");
+		assert.equal(apply(`${cargoId}:${tauriProof}`).runs[0]?.state, "blocked");
+		assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
+
+		const applied = apply(`${cargoId}:${cargoProof}`, `${moduleId}:${moduleProof}`);
+		assert.equal(applied.kind, "manual");
+		for (const row of applied.runs) {
+			assert.equal(row.state, "removed", row.reason);
+		}
+		assert.deepEqual(
+			applied.runs.map(({ id, state }) => [id, state]).sort(),
+			[
+				[cargoId, "removed"],
+				[moduleId, "removed"],
+			].sort(),
+		);
+		assert.equal(existsSync(cargo), false);
+		assert.equal(existsSync(modules), false);
+		assert.equal(readFileSync(tauriData, "utf8"), "custom tauri data\n");
+		for (const [i, file] of files.entries()) {
+			if (!file.startsWith(`${cargo}/`)) {
+				assert.deepEqual(readFileSync(file), before[i], file);
+			}
+		}
+		assert.equal(existsSync(join(code, "src-tauri")), true);
+
+		const freshTauri = preview().runs.find((r) => r.id === tauriId);
+		assert.ok(freshTauri?.proof, freshTauri?.reason);
+		assert.equal(apply(`${tauriId}:${freshTauri.proof}`).runs[0]?.state, "removed");
+		assert.equal(existsSync(tauri), false);
+		assert.equal(existsSync(join(code, "src-tauri")), true);
+	},
+);
+
+test("manual cleanup refuses nested repositories, quarantine, expired and oversized selections", BUDGET, () => {
+	const { cargo, modules, preview, apply, cargoId, moduleId } = manualWorld();
+	const proof = preview().runs.find((row) => row.id === cargoId)?.proof;
+	assert.ok(proof);
+	assert.throws(() => apply(), /candidate-count/);
+	assert.throws(() => apply(...Array(65).fill(`${cargoId}:${proof}`)), /candidate-count/);
+	assert.equal(apply(`${cargoId}:1.${proof.split(".")[1]}`).runs[0]?.state, "blocked");
+	mkdirSync(join(cargo, "debug", ".git"));
+	mkdirSync(join(modules, ".retiring-saved"));
+	const rows = preview().runs;
+	for (const id of [cargoId, moduleId]) {
+		assert.equal(rows.find((row) => row.id === id)?.state, "blocked");
+	}
+});
+
+test("manual cleanup blocks an open file elsewhere in the same workspace", BUDGET, () => {
+	const { code, cargoId, cargoData, preview, apply } = manualWorld();
+	const row = preview().runs.find((candidate) => candidate.id === cargoId);
+	assert.ok(row?.proof, row?.reason);
+	const fd = openSync(join(code, "local.txt"), "r");
+	try {
+		assert.equal(apply(`${cargoId}:${row.proof}`).runs[0]?.reason, "process");
+		assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
+	} finally {
+		closeSync(fd);
+	}
+});
+
+test("manual cleanup revalidates the tree, merge, checkout and ended run before deleting", BUDGET, () => {
+	const { root, id, code, cargo, modules, moduleData, cargoData, preview, apply, cargoId, moduleId, setMerged } =
+		manualWorld();
+	const proofFor = (report: CleanupReport, id: string) => {
+		const row = report.runs.find((r) => r.id === id);
+		assert.equal(row?.state, "eligible", row?.reason);
+		assert.ok(row.proof);
+		return row.proof;
+	};
+	const initial = preview();
+	const cargoProof = proofFor(initial, cargoId);
+	const moduleProof = proofFor(initial, moduleId);
+	const added = join(cargo, "added-after-preview.txt");
+	writeFileSync(added, "new local data\n");
+	assert.equal(apply(`${cargoId}:${cargoProof}`).runs[0]?.state, "blocked");
+	assert.equal(readFileSync(added, "utf8"), "new local data\n");
+
+	setMerged(false);
+	assert.equal(apply(`${moduleId}:${moduleProof}`).runs[0]?.reason, "no-verified-merge");
+	assert.notEqual(preview().runs.find((r) => r.id === moduleId)?.state, "eligible");
+	assert.equal(readFileSync(moduleData, "utf8"), "custom dependency data\n");
+	setMerged(true);
+
+	const external = realpathSync(tempFolderOfATest("manual-link-"));
+	writeFileSync(join(external, "keep.txt"), "not part of this checkout\n");
+	const parked = join(code, "saved-node-modules");
+	renameSync(modules, parked);
+	symlinkSync(external, modules);
+	assert.equal(apply(`${moduleId}:${moduleProof}`).runs[0]?.state, "blocked");
+	assert.equal(realpathSync(modules), external);
+	assert.equal(readFileSync(join(external, "keep.txt"), "utf8"), "not part of this checkout\n");
+	unlinkSync(modules);
+	renameSync(parked, modules);
+
+	const currentModuleProof = proofFor(preview(), moduleId);
+	gitIn(code, "add", "-f", "--", "node_modules/custom-package/local-patch.txt");
+	assert.equal(apply(`${moduleId}:${currentModuleProof}`).runs[0]?.state, "blocked");
+	const afterAdd = preview();
+	const tracked = afterAdd.runs.find((r) => r.id === moduleId);
+	assert.equal(tracked?.state, "blocked");
+	assert.equal(tracked.proof, undefined);
+	assert.equal(readFileSync(moduleData, "utf8"), "custom dependency data\n");
+
+	const freshCargo = proofFor(afterAdd, cargoId);
+	const { record } = runFolderOf(root, id);
+	unlinkSync(join(record, "over"));
+	const active = apply(`${cargoId}:${freshCargo}`).runs[0];
+	assert.equal(active?.state, "active");
+	assert.equal(active.proof, undefined);
+	assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
+});
 
 test("artifact request rejects mixed targets, duplicates and over-limit selection", () => {
 	const handshake = { version: 1 as const, root: "/fixture", scope: "scope", pid: 7, generation: "fixture" };

@@ -166,6 +166,22 @@ function operatorSocket() {
 	};
 }
 
+test("manual preview yields between runs and refuses a changed watch scope", BUDGET, async () => {
+	const fixture = operatorSocket();
+	const { control, scope, handshake } = fixture;
+	try {
+		await fixture.ready();
+		const result = requestWatchCleanup(handshake, { mode: "manual-preview", legacy: false, candidates: [] });
+		await fixture.woken(1);
+		assert.equal(control.tick(scope, "first"), true);
+		await fixture.woken(2);
+		assert.equal(control.tick(scope, "second"), true);
+		await assert.rejects(result, /incompatible-watch-scope-or-generation/);
+	} finally {
+		await fixture.close();
+	}
+});
+
 test(
 	"operator apply takes one candidate per tick and preserves the first result when scope changes",
 	BUDGET,

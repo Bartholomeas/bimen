@@ -66,7 +66,7 @@ export type CleanupRun = {
 
 export type CleanupReport = {
 	readonly version: 1;
-	readonly kind?: "artifacts";
+	readonly kind?: "artifacts" | "manual";
 	readonly dependencyVerification?: 1;
 
 	readonly availableBytes: string | null;

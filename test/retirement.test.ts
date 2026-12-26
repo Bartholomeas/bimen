@@ -125,7 +125,7 @@ test("preview preserves the checkout; apply removes only the named work and leav
 	const active = putRun(root, { repository: "octo/alpha", issue: 8, started: Date.now(), pid: process.pid });
 	const records = readdirSync(folder.record).filter((name) => readFileSyncOrNull(join(folder.record, name)) !== null);
 	const before = records.map((name) => readFileSync(join(folder.record, name)));
-	const confirm = candidate(await preview());
+	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	assert.ok(existsSync(folder.code));
 	assert.equal(
 		(await command("apply", "--candidate", confirm, "--candidate", confirm)).error,
@@ -160,7 +160,7 @@ function readFileSyncOrNull(path: string) {
 
 test("changed scope, unknown work, expiry and a legacy watch lock never authorize apply", async () => {
 	const { root, config, folder, preview, command, advance } = await fixture();
-	const confirm = candidate(await preview());
+	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
 	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.reason, "proof-changed");
 	const file = join(folder.code, "untracked");
@@ -169,7 +169,7 @@ test("changed scope, unknown work, expiry and a legacy watch lock never authoriz
 	assert.equal(dirty?.state, "blocked");
 	assert.equal(dirty.proof, undefined);
 	rmSync(file);
-	const next = candidate(await preview());
+	const next = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	advance(15 * 60_000);
 	assert.equal((await command("apply", "--candidate", next)).runs[0]?.reason, "request-expired-or-lock-lost");
 	const lock = takeWatchLock(root);
@@ -187,7 +187,7 @@ test("changed scope, unknown work, expiry and a legacy watch lock never authoriz
 
 test("end evidence cannot override a live process, an unreadable record, or interrupted quarantine", async () => {
 	const { folder, preview, command } = await fixture();
-	const confirm = candidate(await preview());
+	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	const file = join(folder.record, LOCAL_RUN_FILE);
 	const before = readFileSync(file);
 	const facts = readLocalRun(folder.record);
@@ -211,7 +211,7 @@ test("end evidence cannot override a live process, an unreadable record, or inte
 
 test("raw duplicate end markers and the loss of the confirmed remote both block apply", async () => {
 	const { world, folder, preview, command } = await fixture();
-	const confirm = candidate(await preview());
+	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	const original = world.github.comments.find(({ issue, body }) => issue === 7 && body.includes("<!-- limen-run "));
 	assert.ok(original);
 	const conflict = world.github.addComment(7, original.body);

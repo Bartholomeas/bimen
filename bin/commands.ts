@@ -81,6 +81,20 @@ export const COMMANDS: readonly Command[] = [
 	},
 	{
 		name: "cleanup",
+		subcommand: "manual-preview",
+		arguments: "--json",
+		summary: "Review whole build and dependency directories without proving their contents reproducible.",
+		run: (args, parts) => cleanupCommand("manual-preview", args, parts),
+	},
+	{
+		name: "cleanup",
+		subcommand: "manual-apply",
+		arguments: "--json --candidate <id>:<proof>",
+		summary: "Permanently remove selected manual directories, including any unverified custom files.",
+		run: (args, parts) => cleanupCommand("manual-apply", args, parts),
+	},
+	{
+		name: "cleanup",
 		subcommand: "artifact-preview",
 		arguments: "--json [--expanded [--inventory-only]]",
 		summary: "Verify Rust incremental caches, pnpm data and node_modules, or measure them with --expanded.",

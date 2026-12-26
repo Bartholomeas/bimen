@@ -17,11 +17,7 @@ import { pinnedPrivateEntry, pinnedPrivateFolder, privateFolder } from "./privat
 import { type RetirementTree, retirementMountOf, retirementSubtree } from "./retirement-tree.ts";
 import { type RunFolder, WORK_FOLDER } from "./run-folder.ts";
 
-const paths = {
-	"cargo-debug": "work/code/target/debug/incremental",
-	"cargo-release": "work/code/target/release/incremental",
-	"tauri-debug": "work/code/src-tauri/target/debug/incremental",
-	"tauri-release": "work/code/src-tauri/target/release/incremental",
+const dependencies = {
 	"node-modules": "work/code/node_modules",
 	"pnpm-mac-store": "work/home/Library/pnpm/store",
 	"pnpm-store": "work/home/pnpm-store",
@@ -30,8 +26,26 @@ const paths = {
 	"pnpm-mac-cache": "work/home/Library/Caches/pnpm",
 	"pnpm-linux-cache": "work/home/.cache/pnpm",
 } as const;
-export const artifactKinds = Object.keys(paths) as (keyof typeof paths)[];
-type ArtifactKind = (typeof artifactKinds)[number];
+const verifiedPaths = {
+	"cargo-debug": "work/code/target/debug/incremental",
+	"cargo-release": "work/code/target/release/incremental",
+	"tauri-debug": "work/code/src-tauri/target/debug/incremental",
+	"tauri-release": "work/code/src-tauri/target/release/incremental",
+	...dependencies,
+};
+const operatorPaths = {
+	"cargo-target": "work/code/target",
+	"tauri-target": "work/code/src-tauri/target",
+	...dependencies,
+};
+const paths = new Map<string, string>(Object.entries(verifiedPaths));
+export const artifactKinds = Object.keys(verifiedPaths);
+export const manualKinds = Object.entries(operatorPaths).map(([name, path]) => {
+	const kind = `manual-${name}`;
+	paths.set(kind, path);
+	return kind;
+});
+type ArtifactKind = keyof typeof verifiedPaths | `manual-${keyof typeof operatorPaths}`;
 
 const EXACT = { bigint: true } as const;
 const DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
@@ -51,14 +65,18 @@ const UNKNOWN = "unknown-artifact-data";
 const BAD_TAG = "unverified-cargo-cache";
 
 export function artifactPath(kind: ArtifactKind): string {
-	return paths[kind];
+	const path = paths.get(kind);
+	if (!path) {
+		throw Error(UNSAFE);
+	}
+	return path;
 }
 
 export type ArtifactTarget = { readonly kind: ArtifactKind; readonly run: string };
 
 export function artifactTarget(id: string): ArtifactTarget | undefined {
 	const [kindName, scope, scopedRun, extra] = id.split("+", 4);
-	const kind = artifactKinds.find((candidate) => candidate === kindName);
+	const kind = kindName && paths.has(kindName) ? (kindName as ArtifactKind) : undefined;
 	if (
 		!kind ||
 		!scope ||
@@ -354,9 +372,16 @@ function proveLayout({ entries }: RetirementTree) {
 	}
 }
 
+function manualEntry(path: string) {
+	const leaf = basename(path).normalize("NFC").toLowerCase();
+	return leaf !== ".git" && !leaf.startsWith(".retiring-");
+}
+
 export function inspectArtifactTree(folder: RunFolder, kind: ArtifactKind, dependency?: (source: string) => string) {
 	const name = basename(artifactPath(kind));
-	const parentStamp = (profile: Profile) => (dependency ? JSON.stringify(profile.ancestry) : evidence(profile));
+	const manual = kind.startsWith("manual-");
+	const incremental = !manual && !dependency;
+	const parentStamp = (profile: Profile) => (incremental ? evidence(profile) : JSON.stringify(profile.ancestry));
 	try {
 		const result = withProfile(folder, kind, (profile) => {
 			noQuarantine(profile);
@@ -376,13 +401,14 @@ export function inspectArtifactTree(folder: RunFolder, kind: ArtifactKind, depen
 			}
 			const parent = parentStamp(profile);
 			const content = dependency?.(canonical);
+			const otherEntry = manual ? manualEntry : undefined;
 			const tree = retirementSubtree(
 				profile.canonical,
 				name,
 				(entry) => identity(entry) === identity(base),
-				dependency ? undefined : validateEntry(),
+				incremental ? validateEntry() : otherEntry,
 			);
-			if (!dependency) {
+			if (incremental) {
 				proveLayout(tree);
 			}
 			return {
