@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, hash as fingerprint, randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasLabel, NEEDS_OWNER_LABEL } from "../github/names.ts";
@@ -12,11 +12,12 @@ export type DashboardMark = {
 	readonly builder: string;
 	readonly reviewer: string;
 	readonly digest: string;
+	readonly changes?: { readonly issues: Record<string, string>; readonly pulls: Record<string, string> };
 	readonly idle: boolean;
 	readonly noQuestions: boolean;
 };
 
-// Only a change signal. No issue content, owner decisions or run records leave Watch.
+const MAX_DASHBOARD_BYTES = 65536;
 export function dashboardMark(
 	host: Host,
 	observedAt: number,
@@ -27,12 +28,18 @@ export function dashboardMark(
 		return undefined;
 	}
 	const hash = createHash("sha256");
+	const issues: Record<string, string> = {};
+	const pulls: Record<string, string> = {};
 	hash.update(JSON.stringify([host.repository, poll.repositoryId, host.taskOwnerId]));
 	for (const issue of poll.issues) {
 		hash.update(JSON.stringify([issue.number, issue.change, issue.graph]));
+		const lock = locks.ofARun.get(issue.number);
+		issues[issue.number] = fingerprint("sha256", JSON.stringify([issue.change, issue.graph, lock?.sha]));
 	}
 	for (const pull of poll.pullRequests) {
-		hash.update(JSON.stringify([pull.number, pull.change, pull.branch, pull.branchTip]));
+		const row = JSON.stringify([pull.number, pull.change, pull.branch, pull.branchTip]);
+		hash.update(row);
+		pulls[pull.number] = fingerprint("sha256", row);
 	}
 	for (const [number, lock] of locks.ofARun) {
 		hash.update(JSON.stringify([number, lock.sha]));
@@ -42,6 +49,7 @@ export function dashboardMark(
 		builder: host.markAuthor,
 		reviewer: host.reviewerLogin ?? "",
 		digest: hash.digest("hex"),
+		changes: { issues, pulls },
 		idle: locks.ofARun.size === 0 && !poll.pullRequests.some((pull) => pull.branch.startsWith("run/")),
 		noQuestions: !poll.issues.some((i) => hasLabel(i.labels, NEEDS_OWNER_LABEL)),
 	};
@@ -54,9 +62,13 @@ export function publishDashboard(root: string, lock: WatchLock, memory: WatchMem
 			return;
 		}
 		const repositories = Object.fromEntries([...memory].map(([name, entry]) => [name, entry.dashboard]));
-		const content = JSON.stringify({ version: 1, pid: lock.pid, bootTimeMs: lock.bootTimeMs, repositories });
-		if (Buffer.byteLength(content) > 65536) {
-			return;
+		const feed = { version: 1, pid: lock.pid, bootTimeMs: lock.bootTimeMs, repositories };
+		let content = JSON.stringify(feed);
+		if (Buffer.byteLength(content) > MAX_DASHBOARD_BYTES) {
+			content = JSON.stringify(feed, (key, value) => (key === "changes" ? undefined : value));
+			if (Buffer.byteLength(content) > MAX_DASHBOARD_BYTES) {
+				return;
+			}
 		}
 		const temporary = `${file}.${randomUUID()}`;
 		try {
@@ -66,6 +78,6 @@ export function publishDashboard(root: string, lock: WatchLock, memory: WatchMem
 			rmSync(temporary, { force: true });
 		}
 	} catch {
-		// A dashboard reader can fall back to GitHub. Never interrupt scheduling.
+		return;
 	}
 }

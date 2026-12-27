@@ -4,6 +4,7 @@ import {
 	closeSync,
 	existsSync,
 	fstatSync,
+	fsyncSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
@@ -24,6 +25,7 @@ export const LOCAL_RUN_FILE = "local.json";
 export const WORK_INDEX_FILE = "work-index.json";
 export const MOST_WORK_INDEX_BYTES = 3072;
 export const PUBLICATION_RECEIPT = "publication";
+export const DASHBOARD_PUBLISHED = "dashboard-published.json";
 export const OVER_FILE = "over";
 export const SANDBOX_SETTINGS_FILE = "sandbox.json";
 export const SANDBOX_PROFILE_FILE = "sandbox.sb";
@@ -57,7 +59,7 @@ export function inPrivateRecord<T>(dir: string, use: (path: string) => T): T | u
 	}
 }
 
-export function saveOnce(dir: string, names: readonly string[], content: string): boolean {
+export function saveOnce(dir: string, names: readonly string[], content: string, durable = false): boolean {
 	const name = names.find((name) => !lstatSync(join(dir, name), { throwIfNoEntry: false }));
 	if (!name) {
 		return false;
@@ -66,12 +68,23 @@ export function saveOnce(dir: string, names: readonly string[], content: string)
 	const fd = openSync(pending, "wx", 0o600);
 	try {
 		writeFileSync(fd, content);
+		if (durable) {
+			fsyncSync(fd);
+		}
 		linkSync(pending, join(dir, name));
-		return true;
 	} finally {
 		closeSync(fd);
 		unlinkSync(pending);
 	}
+	if (durable) {
+		const directory = openSync(dir, "r");
+		try {
+			fsyncSync(directory);
+		} finally {
+			closeSync(directory);
+		}
+	}
+	return true;
 }
 
 export function openRunRecord(dir: string): RunRecord {

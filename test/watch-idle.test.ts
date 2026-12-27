@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { takeWatchLock } from "../host/lock-file.ts";
 import { localRunsHere } from "../host/machine.ts";
+import { type DashboardMark, publishDashboard } from "../host/watch-dashboard.ts";
+import { memoryOf, type WatchMemory } from "../host/watch-reads.ts";
 import { pollOf, requestOf } from "./fake-gh.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
-import { mergeWorld } from "./merge-world.ts";
+import { mergeWorld, OLDER } from "./merge-world.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import {
 	ALPHA,
@@ -49,7 +52,7 @@ const api = await fakeGitHubOfThisFile();
 test("dashboard marks follow open work without publishing comments or refreshing unchanged siblings", async () => {
 	const world = worldWithOneIssueThatWaitsForItsOwner();
 	const file = join(world.runsRoot, ".watch-dashboard.json");
-	const marks: Record<string, { digest: string; noQuestions: boolean }>[] = [];
+	const marks: Record<string, DashboardMark>[] = [];
 	world.afterEachTick.push(({ number }) => {
 		const text = readFileSync(file, "utf8");
 		assert.equal(statSync(file).mode & 0o777, 0o600);
@@ -65,6 +68,51 @@ test("dashboard marks follow open work without publishing comments or refreshing
 	assert.equal(marks[0]?.[ALPHA]?.digest, marks[1]?.[ALPHA]?.digest);
 	assert.notEqual(marks[1]?.[ALPHA]?.digest, marks[2]?.[ALPHA]?.digest);
 	assert.equal(marks[1]?.[BETA]?.digest, marks[2]?.[BETA]?.digest);
+	const before = marks[1]?.[ALPHA]?.changes;
+	const after = marks[2]?.[ALPHA]?.changes;
+	assert.ok(before && after);
+	assert.match(before.issues[5] ?? "", /^[0-9a-f]{64}$/);
+	assert.notEqual(before.issues[5], after.issues[5]);
+	assert.deepEqual(marks[1]?.[BETA]?.changes, marks[2]?.[BETA]?.changes);
+});
+
+test("a changed pull request tip leaves the issue fingerprint alone", async () => {
+	const { world, pull, stopAfter } = mergeWorld(api);
+	const marks: DashboardMark[] = [];
+	world.afterEachTick.push(() => {
+		const text = readFileSync(join(world.runsRoot, ".watch-dashboard.json"), "utf8");
+		assert.doesNotMatch(text, /run\/7/);
+		marks.push(JSON.parse(text).repositories[ALPHA]);
+		pull.polledTip = OLDER;
+	});
+	stopAfter(2);
+	assert.equal(await world.watch(), 0);
+	const before = marks[0]?.changes;
+	const after = marks[1]?.changes;
+	assert.ok(before && after);
+	assert.match(before.pulls[1] ?? "", /^[0-9a-f]{64}$/);
+	assert.notEqual(before.pulls[1], after.pulls[1]);
+	assert.deepEqual(before.issues, after.issues);
+});
+
+test("a large dashboard still publishes the repository digest without partial change lists", () => {
+	const { runsRoot } = watchWorld([ALPHA]);
+	const lock = takeWatchLock(runsRoot);
+	assert.ok(typeof lock !== "string");
+	try {
+		const memory: WatchMemory = new Map();
+		const issues = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [i + 1, "a".repeat(64)]));
+		const mark = { builder: "bot", reviewer: "", observedAt: 1, digest: "b".repeat(64), idle: true, noQuestions: true };
+		memoryOf(memory, ALPHA, { markAuthor: "bot", reviewerLogin: undefined }).dashboard = {
+			...mark,
+			changes: { issues, pulls: {} },
+		};
+		publishDashboard(runsRoot, lock, memory);
+		const text = readFileSync(join(runsRoot, ".watch-dashboard.json"), "utf8");
+		assert.deepEqual(JSON.parse(text).repositories[ALPHA], mark);
+	} finally {
+		lock.release();
+	}
 });
 
 test("an idle tick steps the sleep to 2 times and then to 4 times the tick time, and it stays there: the first tick reads each issue that matters and sleeps 1 time, and each idle tick still makes its one poll of each repository", async () => {

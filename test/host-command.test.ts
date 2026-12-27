@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	statSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { withoutLocalGitVariables } from "../extension/git-environment.ts";
@@ -48,6 +57,14 @@ function assertTheEndIsOneCommentUnderTheLock({ github, bare }: { github: FakeGi
 	);
 	assert.deepEqual(askedForAReferenceOrACommit, [], "no end reference is written or read");
 	assert.equal(lockIn(bare, 7), undefined, "the end deleted the lock of the run");
+}
+
+function assertDashboardReceipt(record: string, endedAt: number | null) {
+	const published = join(record, "dashboard-published.json");
+	const receipt = JSON.parse(readFileSync(published, "utf8"));
+	assert.deepEqual(receipt, { run: RUN, outcome: "ready", at: receipt.at });
+	assert.ok(endedAt && Number.isSafeInteger(receipt.at) && receipt.at >= endedAt && receipt.at <= Date.now());
+	assert.equal(statSync(published).mode & 0o777, 0o600);
 }
 
 function waitWithoutTheEventLoop(done: () => boolean, withinMs: number): void {
@@ -112,6 +129,7 @@ test(
 		assert.deepEqual(world.github.issues.get(7)?.labels, ["run:mac"]);
 		assertTheEndIsOneCommentUnderTheLock(world);
 		assert.ok(existsSync(join(recordOf(world.runsRoot), "over")));
+		assertDashboardReceipt(recordOf(world.runsRoot), mark?.endedAt);
 		const task = readFileSync(join(recordOf(world.runsRoot), "task.md"), "utf8");
 		assert.match(task, /- Sandbox: sandbox-exec\. Each shell command runs in a macOS sandbox/);
 		assert.match(task, /\nIssue #7: Add hello\.txt\nLabels: run:mac\n\nAdd the file hello\.txt\.\n$/);
@@ -314,6 +332,24 @@ test(
 	},
 );
 
+test("a linked dashboard receipt cannot redirect a write or stop publication", TEST_THAT_STARTS_PROCESSES, async () => {
+	const { world, lines, run } = commandWorld();
+	const file = join(recordOf(world.runsRoot), "dashboard-published.json");
+	const target = join(world.base, "untouched");
+	writeFileSync(target, "untouched");
+	world.github.failWhen = (argv) => {
+		if (argv[0] === "pr" && argv[1] === "create") {
+			symlinkSync(target, file);
+		}
+		return undefined;
+	};
+	assert.equal(await run(), 0);
+	assert.ok(lines.includes(`published ${RUN}: ready`), lines.join("\n"));
+	assert.equal(realpathSync(file), realpathSync(target));
+	assert.equal(readFileSync(target, "utf8"), "untouched");
+	assert.ok(existsSync(join(recordOf(world.runsRoot), "over")));
+});
+
 test(
 	"two ambiguous creates with no PR stop publication, add needs-owner and give one manual recovery path",
 	TEST_THAT_STARTS_PROCESSES,
@@ -322,6 +358,7 @@ test(
 		world.github.failWhen = (argv) =>
 			argv[0] === "pr" && argv[1] === "create" ? "GraphQL: Something went wrong" : undefined;
 		assert.equal(await run(), 0);
+		assert.equal(existsSync(join(recordOf(world.runsRoot), "dashboard-published.json")), false);
 		assert.equal(existsSync(join(recordOf(world.runsRoot), PUBLICATION_RECEIPT)), false);
 		assert.equal(world.github.calls.filter(({ argv }) => argv[0] === "pr" && argv[1] === "create").length, 2);
 		const reason =

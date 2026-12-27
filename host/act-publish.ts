@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+import { DASHBOARD_PUBLISHED, inPrivateRecord, saveOnce } from "../extension/record.ts";
 import { commentOfARun } from "../github/comments.ts";
 import { commentOnIssue } from "../github/gh.ts";
 import type { Handoff } from "../github/handoff.ts";
@@ -45,6 +47,7 @@ import {
 } from "./publication-receipt.ts";
 import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
+import { matchesRunFolder, runFolderOf } from "./run-folder.ts";
 import { integrateTicket } from "./spec-git.ts";
 import { integrationOf, recordIntegration } from "./spec-receipt.ts";
 import { freshAssignment } from "./spec-schedule.ts";
@@ -374,10 +377,36 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	if ("problem" in documents) {
 		return `ended ${action.run}: ${end.mark.outcome}, but ${documents.problem}; the label needs-owner is set`;
 	}
-	if (!local.facts.specification && released && source && completedAt < lock.data.expiresAt) {
-		recordCompletedPublication(publication, documents, source, completedAt);
+	if (released && source && completedAt < lock.data.expiresAt) {
+		if (!local.facts.specification) {
+			recordCompletedPublication(publication, documents, source, completedAt);
+		}
+		recordDashboardPublication(publication, source, completedAt);
 	}
 	return `published ${action.run}: ${end.mark.outcome}`;
+}
+
+function recordDashboardPublication({ tick, local, end }: Publication, source: PublicationSource, at: number) {
+	try {
+		const { folder, facts } = local;
+		const name = basename(folder.root);
+		const { run, outcome } = end.mark;
+		if (
+			facts.run !== run ||
+			facts.repository !== tick.host.repository ||
+			!matchesRunFolder(name, facts) ||
+			folder.record !== runFolderOf(tick.host.runsRoot, name).record
+		) {
+			return;
+		}
+		inPrivateRecord(folder.record, (dir) => {
+			if (recheckPublicationSource(folder, source)) {
+				saveOnce(dir, [DASHBOARD_PUBLISHED], JSON.stringify({ run, outcome, at }), true);
+			}
+		});
+	} catch {
+		return;
+	}
 }
 
 function recordCompletedPublication(
