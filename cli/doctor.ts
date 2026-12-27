@@ -38,6 +38,7 @@ function showCapacity(terminal: Terminal, report: Awaited<ReturnType<typeof capa
 	write(terminal, `Local capacity at ${report.observedAt}`);
 	write(terminal, `Configured ceiling: ${configuredCeiling ?? "unknown"} (on disk, not necessarily active)`);
 	write(terminal, `Watch lock: ${report.watchLock} (not a heartbeat). Drain marker: ${report.drain}.`);
+	write(terminal, `Operator pause: ${report.operatorPause}.`);
 	write(terminal, `Live by PID: builders ${builders}, reviewers ${reviewers}.`);
 	write(terminal, `Unfinished without live engine: ${unfinishedWithoutLiveEngine ?? "unknown"}.`);
 	write(terminal, `Physical headroom: ${physicalHeadroom ?? "unknown"}. Eligibility: ${report.eligibility}.`);

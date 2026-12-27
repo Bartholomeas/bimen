@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { watchPauseCommand } from "../cli/watch-pause.ts";
+import { LINE_OF_A_QUESTION_TO_THE_OWNER } from "../github/answers.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
 import { DRAIN_FILE } from "../host/machine.ts";
 import { releasePaths } from "../host/release-path.ts";
+import { watchCommand } from "../host/watch.ts";
 import { LONGER_THAN_THE_LEASE_MS } from "./crash-world.ts";
 import { runMarksOf } from "./fake-gh.ts";
 import { anotherMachineLocks, lockIn, lockOfAnotherMachine } from "./locks-in-a-remote.ts";
+import { scriptedTerminal } from "./scripted-terminal.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import {
 	ALPHA,
@@ -90,6 +94,73 @@ test(
 			assert.ok(world.lines.indexOf(NO_LIVE_RUN) < endsTheDrain && endsTheDrain < claims, log);
 			assert.equal(lockIn(bare, 8)?.run, "alpha-8-builder-1");
 			assert.deepEqual(marksOf(github, 9), [`${RUN_OF_ANOTHER_MACHINE} ended died`]);
+		} finally {
+			stopTheLiveEnginesIn(world.runsRoot);
+		}
+	},
+);
+
+test(
+	"an operator pause lets work publish, survives a restart and does not override a maintenance drain",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const world = watchWorld([ALPHA], { realPauseMs: 20 });
+		world.writeConfig(CONFIG);
+		const github = world.githubOf(ALPHA);
+		const bare = world.repositories[0]?.bare ?? "";
+		const parts = { ...world.parts, readDisk: () => ({ available: 100n, size: 100n }) };
+		const controls = { watch: parts, terminal: scriptedTerminal().terminal };
+		const drain = join(world.runsRoot, DRAIN_FILE);
+		github.addIssue({
+			number: 7,
+			labels: ["run:mac"],
+			body: "Fake engine: wait-for-the-test",
+			created_at: minutesAgo(10),
+		});
+		world.afterEachTick.push(({ number }) => {
+			if (number === 1) {
+				assert.equal(lockIn(bare, 7)?.run, LIVE_RUN, world.lines.join("\n"));
+				watchPauseCommand("pause", [], controls);
+				github.addIssue({
+					number: 8,
+					labels: ["run:mac", "needs-owner"],
+					body: "Fake engine: sleep",
+					created_at: minutesAgo(5),
+				});
+				github.addComment(8, LINE_OF_A_QUESTION_TO_THE_OWNER, { user: github.writer, created_at: minutesAgo(4) });
+				github.addComment(8, "Proceed.", { created_at: minutesAgo(3) });
+			}
+			assert.equal(lockIn(bare, 8), undefined);
+			if (number === TICK_THAT_LETS_THE_LIVE_RUN_FINISH) {
+				writeFileSync(join(world.folderOf(LIVE_RUN).record, "go-on"), "");
+			}
+			if (marksOf(github, 7).includes(`${LIVE_RUN} ended ready`)) {
+				world.controller.abort();
+			}
+		});
+		try {
+			assert.equal(await watchCommand([], parts, world.controller.signal), 0);
+			assert.deepEqual(marksOf(github, 7), [`${LIVE_RUN} ended ready`]);
+			assert.deepEqual(github.issues.get(8)?.labels, ["run:mac"], "Watch must process the answer while paused");
+			const restarted = new AbortController();
+			const restartTick = world.ticks.length;
+			world.afterEachTick.splice(0, 1, ({ number }) => {
+				switch (number - restartTick) {
+					case 1:
+						assert.equal(lockIn(bare, 8), undefined, "restart must not resume the queue");
+						writeFileSync(drain, "maintenance");
+						watchPauseCommand("resume", [], controls);
+						break;
+					case 2:
+						assert.equal(lockIn(bare, 8), undefined, "resume must not bypass a maintenance drain");
+						rmSync(drain);
+						break;
+					case 3:
+						assert.equal(lockIn(bare, 8)?.run, "alpha-8-builder-1");
+						restarted.abort();
+				}
+			});
+			assert.equal(await watchCommand([], parts, restarted.signal), 0);
 		} finally {
 			stopTheLiveEnginesIn(world.runsRoot);
 		}

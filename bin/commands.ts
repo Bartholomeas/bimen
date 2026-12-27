@@ -6,6 +6,7 @@ import { endCommand } from "../cli/end.ts";
 import { repoAddCommand } from "../cli/repo-add.ts";
 import { paint, say, type Terminal, write, writeHanging } from "../cli/terminal.ts";
 import { updateCommand } from "../cli/update.ts";
+import { watchPauseCommand } from "../cli/watch-pause.ts";
 import { commitOfTheCopy } from "../host/build.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { watchCommand } from "../host/watch.ts";
@@ -57,6 +58,20 @@ export const COMMANDS: readonly Command[] = [
 		name: "watch",
 		summary: "Run the loop of this machine until a signal.",
 		run: (args, parts) => watchCommand(args, parts.watch, parts.stopSignal()),
+	},
+	{
+		name: "watch",
+		subcommand: "pause",
+		arguments: "[--config <file>]",
+		summary: "Pause new runs on this machine and let current runs finish.",
+		run: (args, parts) => watchPauseCommand("pause", args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "resume",
+		arguments: "[--config <file>]",
+		summary: "Clear the operator pause without changing a maintenance drain.",
+		run: (args, parts) => watchPauseCommand("resume", args, parts),
 	},
 	{
 		name: "cleanup",

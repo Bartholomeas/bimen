@@ -135,6 +135,8 @@ To stop new runs with no update, drain the machine by hand: `touch <runs folder>
 | Command | What it does |
 |---|---|
 | `bimen watch [--config <file>] [--machine <name>] [--places <a,b>]` | Runs the loop of this machine. |
+| `bimen watch pause [--config <file>]` | Pauses new starts on this machine. Current runs finish as usual. The pause survives a watch restart. |
+| `bimen watch resume [--config <file>]` | Clears the operator pause. A maintenance drain still blocks new runs. |
 | `bimen doctor [--repo <owner/name>] [--engine] [--json]` | Checks this machine and its repositories. `--engine` asks the model one short question. |
 | `bimen doctor --setup` | [Preview the next setup step](setup/preview.md) offline. No changes or readiness check. |
 | `bimen doctor --inbox [--json]` | Lists pending owner decisions across this machine's configured repositories. Reads GitHub but never answers. |
@@ -173,7 +175,7 @@ Two inventories must agree within two minutes. This is not an atomic snapshot. E
 `bimen doctor --capacity` and `bimen doctor --capacity --json` report the same observation. `observedAt` is the UTC start of the read, not the last poll. Use the watch's environment: a different shell or a watch started with `--config` can select another configuration or runs folder.
 
 - `configuredCeiling` is `limits.mostRunsAtOneTime` on disk, including the default for a valid configuration. A running watch need not have applied it.
-- `watchLock` is `absent`, `stale`, `live-pid` or `unknown`. A live PID does not identify a process or prove successful polling. `drain` is the local marker (`present`, `absent` or `unknown`), not an acknowledgement from the watch.
+- `watchLock` is `absent`, `stale`, `live-pid` or `unknown`. A live PID does not identify a process or prove successful polling. `drain` and `operatorPause` report the separate maintenance and operator markers (`present`, `absent` or `unknown`), not acknowledgements from the watch.
 - `liveBuilders` and `liveReviewers` count unfinished records whose PID responds. `unfinishedWithoutLiveEngine` counts those whose PID is gone. They may await publication. A local end marker excludes a record but proves nothing about GitHub.
 - `physicalHeadroom` is the configured ceiling minus both live counts, never below zero. It can be positive during a drain or with no watch. `eligibility` is always `not-checked`: the report knows neither the queue nor a pause in watch memory.
 

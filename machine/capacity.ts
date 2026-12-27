@@ -5,6 +5,7 @@ import { configOfContent, parseMachineConfig, REPOSITORY_NAME } from "../host/co
 import { codeOf } from "../host/error-facts.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { DRAIN_FILE } from "../host/machine.ts";
+import { OPERATOR_PAUSE_FILE } from "../host/operator-pause.ts";
 import { processPresence } from "../host/process.ts";
 import { MOST_LOCAL_BYTES } from "../host/publication-receipt.ts";
 import { type LocalRunFacts, localRunFrom, matchesRunFolder, RECORD_FOLDER } from "../host/run-folder.ts";
@@ -22,7 +23,7 @@ const MOST_CONFIG_BYTES = 256 * 1024;
 const MOST_CONTROL_BYTES = 128;
 const MOST_MARKER_BYTES = 25;
 const UNKNOWN_COUNTS = { liveBuilders: null, liveReviewers: null, unfinishedWithoutLiveEngine: null };
-const UNKNOWN_ROOT = { watchLock: "unknown", drain: "unknown", ...UNKNOWN_COUNTS };
+const UNKNOWN_ROOT = { watchLock: "unknown", drain: "unknown", operatorPause: "unknown", ...UNKNOWN_COUNTS };
 
 function absolute(path: string) {
 	if (Buffer.byteLength(path) > MOST_PATH_BYTES || path.split(sep).includes("..")) {
@@ -72,9 +73,9 @@ function live(pid: number) {
 	return presence === "live";
 }
 
-function drainIn(root: Folder) {
+function markerIn(root: Folder, name: string) {
 	try {
-		return optionalText(root, DRAIN_FILE, MOST_CONTROL_BYTES) === undefined ? "absent" : "present";
+		return optionalText(root, name, MOST_CONTROL_BYTES) === undefined ? "absent" : "present";
 	} catch {
 		return "unknown";
 	}
@@ -169,7 +170,13 @@ async function inspectRuns(path: string, now: number) {
 	try {
 		const { result, changed } = await inRunsRoot(absolute(path), (root) => {
 			const { watchLock, watchCommit } = watchState(root);
-			return { watchLock, watchCommit, drain: drainIn(root), ...countsIn(root, now) };
+			return {
+				watchLock,
+				watchCommit,
+				drain: markerIn(root, DRAIN_FILE),
+				operatorPause: markerIn(root, OPERATOR_PAUSE_FILE),
+				...countsIn(root, now),
+			};
 		});
 		return changed ? undefined : result;
 	} catch {
@@ -200,6 +207,9 @@ export async function capacityReport(facts: CapacityFacts) {
 		}
 		if (inventory.drain === "unknown") {
 			diagnostics.push("Drain marker unreadable or invalid.");
+		}
+		if (inventory.operatorPause === "unknown") {
+			diagnostics.push("Operator pause marker unreadable or invalid.");
 		}
 		if (inventory.liveBuilders === null) {
 			diagnostics.push("Run inventory incomplete.");

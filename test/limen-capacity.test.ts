@@ -50,9 +50,9 @@ function fixture() {
 		return assert.fail("Local evidence only");
 	};
 	const watch = { ...parts.watch, environment, home, now: () => NOW, store: forbidden, gh: forbidden, git: forbidden };
-	async function call(args = JSON_FLAGS, expected = 0) {
+	async function call(args = JSON_FLAGS, expected = 0, command = "doctor") {
 		const script = scriptedTerminal();
-		const code = await dispatch(["doctor", ...args], {
+		const code = await dispatch([command, ...args], {
 			...parts,
 			terminal: script.terminal,
 			watch,
@@ -137,6 +137,7 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 		watchCommit: null,
 		liveRunCommits: ["unknown", "unknown", "unknown"],
 		drain: "present",
+		operatorPause: "absent",
 		liveBuilders: 2,
 		liveReviewers: 1,
 		unfinishedWithoutLiveEngine: 1,
@@ -150,6 +151,7 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 			"Local capacity at 2026-12-12T00:00:00.000Z",
 			"Configured ceiling: 5 (on disk, not necessarily active)",
 			"Watch lock: live-pid (not a heartbeat). Drain marker: present.",
+			"Operator pause: absent.",
 			"Live by PID: builders 2, reviewers 1.",
 			"Unfinished without live engine: 1.",
 			"Physical headroom: 2. Eligibility: not-checked.",
@@ -160,6 +162,31 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 	const lower = await report();
 	assert.equal(lower.configuredCeiling, MOST_RUNS_AT_ONE_TIME_ON_A_MACHINE);
 	assert.equal(lower.physicalHeadroom, 0);
+});
+
+test("watch pause and resume use the selected runs folder without clearing a maintenance drain", async () => {
+	const { home, root, config, environment, call, report } = fixture();
+	const selected = join(home, "selected");
+	const selectedConfig = `${config}.selected`;
+	delete environment.LIMEN_RUNS_DIR;
+	mkdirSync(selected);
+	writeFileSync(config, JSON.stringify({ ...SETTINGS, runsFolder: root }));
+	writeFileSync(selectedConfig, JSON.stringify({ ...SETTINGS, runsFolder: selected }));
+	writeFileSync(join(selected, DRAIN_FILE), "maintenance");
+
+	const toggle = (action: string) => call([action, "--config", selectedConfig], 0, "watch");
+	await toggle("pause");
+	await toggle("pause");
+	assert.equal((await report()).operatorPause, "absent");
+	environment.LIMEN_CONFIG = selectedConfig;
+	assert.equal((await report()).operatorPause, "present");
+
+	await toggle("resume");
+	await toggle("resume");
+	const after = await report();
+	assert.equal(after.operatorPause, "absent");
+	assert.equal(after.drain, "present");
+	assert.equal(readFileSync(join(selected, DRAIN_FILE), "utf8"), "maintenance");
 });
 
 for (const role of ["manager", "researcher"]) {

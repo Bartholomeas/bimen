@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
@@ -22,6 +23,7 @@ import {
 	type SayNotARun,
 } from "./machine.ts";
 import { noteWhatIsNew } from "./notes.ts";
+import { operatorPauseFileIn } from "./operator-pause.ts";
 import { whyTheBranchWaits } from "./pull-request-facts.ts";
 import { branchMovedOf, push } from "./push.ts";
 import type { Settings } from "./settings.ts";
@@ -124,11 +126,18 @@ function builderState(tick: TickState, settings: Settings, hasParent: boolean): 
 	}
 }
 
+const operatorPausedIn = (runsRoot: string) => existsSync(operatorPauseFileIn(runsRoot));
+
 export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, settings: Settings, say: Say): Decided {
 	const { host, order, runsHere } = repository;
 	const now = host.now();
 	const view = machineViewFor(host.repository, runsHere, settings.machine, branchMovedOf(host));
-	const machine = { ...view, pausedForAnOutage: host.outage.pausedAt(now), drains: drainsIn(host.runsRoot) };
+	const machine = {
+		...view,
+		pausedForAnOutage: host.outage.pausedAt(now),
+		drains: drainsIn(host.runsRoot),
+	};
+	const operatorPaused = operatorPausedIn(host.runsRoot);
 	const candidates = new Map<number, Pick<Start, "state" | "oldestUnseen">>();
 	const children = new Set(
 		repository.nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number),
@@ -141,6 +150,9 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		settings.limits,
 		now,
 		(start) => {
+			if (operatorPaused) {
+				return false;
+			}
 			const read = issues.get(start.issue);
 			if (!read) {
 				return false;
@@ -231,7 +243,7 @@ export function startWhileThereIsRoom(
 	for (const start of queueRounds(starts, cursor?.lastOrder)) {
 		const { runsRoot, outage, now } = start.state.host;
 		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
-		const noStartOnThisMachine = outage.pausedAt(now()) || drainsIn(runsRoot);
+		const noStartOnThisMachine = outage.pausedAt(now()) || drainsIn(runsRoot) || operatorPausedIn(runsRoot);
 		if (live >= settings.machine.mostRunsAtOneTime || noStartOnThisMachine || hasSpace?.() === false) {
 			return applied;
 		}
