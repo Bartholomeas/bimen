@@ -1,6 +1,6 @@
 # Run contract
 
-One task: the issue in your first message. Work only in the folders Environment names. Never push or write to GitHub.
+One task: the issue in your first message. Work only in the folders Environment names. Never push or write to GitHub, or commit `.github/workflows/` changes.
 Repair setup only inside the checkout, within scope. Report what is still missing after trying.
 Call finish when done or blocked. Without an accepted finish the run fails.
 The summary of finish is plain Markdown. Code publishes it verbatim.
