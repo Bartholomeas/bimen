@@ -1,7 +1,7 @@
 import { hash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import type { MachineConfig } from "./config.ts";
+import { type MachineConfig, REPOSITORY_NAME } from "./config.ts";
 import { artifactTarget } from "./incremental-cache.ts";
 import { WATCH_LOCK_FILE } from "./lock-file.ts";
 import { privateFolder } from "./private-inventory.ts";
@@ -13,13 +13,21 @@ export const MAX_REQUEST_BYTES = 64 * 1024;
 export const MAX_REPLY_BYTES = 8 * 1024 * 1024;
 export const REQUEST_MS = 15 * 60_000;
 
+type ManualMode = "manual-preview" | "manual-apply" | "manual-remove";
+type ArtifactMode = "artifact-preview" | "artifact-apply" | ManualMode;
+type ManualTarget = { readonly id: string; readonly repository: string };
+
 export type CleanupRequest = {
-	readonly mode: "preview" | "apply" | "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply";
 	readonly legacy: boolean;
 	readonly previewRuns?: readonly string[];
-	readonly candidates: readonly CleanupCandidate[];
 	readonly e2eCandidates?: readonly CleanupCandidate[];
-};
+} & (
+	| { readonly mode: "manual-remove"; readonly candidates: readonly ManualTarget[] }
+	| {
+			readonly mode: Exclude<ArtifactMode, "manual-remove"> | "preview" | "apply";
+			readonly candidates: readonly CleanupCandidate[];
+	  }
+);
 export type Handshake = {
 	readonly version: 1;
 	readonly root: string;
@@ -29,11 +37,12 @@ export type Handshake = {
 };
 export type CleanupReply = { readonly result: CleanupReport } | { readonly error: string };
 
-export const manualMode = (mode: CleanupRequest["mode"]) => mode === "manual-preview" || mode === "manual-apply";
-export const artifactMode = (mode: CleanupRequest["mode"]) =>
+export const manualMode = (mode: CleanupRequest["mode"]): mode is ManualMode =>
+	mode === "manual-preview" || mode === "manual-apply" || mode === "manual-remove";
+export const artifactMode = (mode: CleanupRequest["mode"]): mode is ArtifactMode =>
 	mode === "artifact-preview" || mode === "artifact-apply" || manualMode(mode);
 export const cleanupApplies = (mode: CleanupRequest["mode"]) =>
-	mode === "apply" || mode === "artifact-apply" || mode === "manual-apply";
+	mode === "apply" || mode === "artifact-apply" || mode === "manual-apply" || mode === "manual-remove";
 
 function orderedFields(_key: string, value: unknown) {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -108,6 +117,26 @@ export function candidateList(values: readonly string[], required: boolean): Cle
 	});
 }
 
+function manualTargets(values: readonly string[]): ManualTarget[] {
+	const ids = new Set<string>();
+	return values.map((value) => {
+		const [id, repository, extra] = value.split(":", 3);
+		if (
+			!id?.startsWith("manual-") ||
+			id.length > 255 ||
+			!artifactTarget(id) ||
+			!repository ||
+			!REPOSITORY_NAME.test(repository) ||
+			extra !== undefined ||
+			ids.has(id)
+		) {
+			throw Error("invalid-or-duplicate-candidate");
+		}
+		ids.add(id);
+		return { id, repository };
+	});
+}
+
 export function cleanupRequest(
 	mode: CleanupRequest["mode"],
 	legacy: boolean,
@@ -117,6 +146,12 @@ export function cleanupRequest(
 	const count = work.length + e2e.length;
 	if (cleanupApplies(mode) ? count === 0 || count > MAX_CANDIDATES : count !== 0) {
 		throw Error("cleanup-candidate-count");
+	}
+	if (mode === "manual-remove") {
+		if (legacy || e2e.length) {
+			throw Error("invalid-artifact-request");
+		}
+		return { mode, legacy, candidates: manualTargets(work) };
 	}
 	const candidates = candidateList(work, work.length !== 0);
 	if (artifactMode(mode)) {

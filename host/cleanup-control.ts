@@ -17,7 +17,7 @@ import { previewDockerCache } from "./docker-cache.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import type { E2eProject } from "./e2e-state.ts";
-import { artifactPreview, artifactRefusal, assessArtifact, assessWork } from "./retirement.ts";
+import { artifactPreview, artifactRefusal, assessArtifact, assessWork, removeManualArtifact } from "./retirement.ts";
 import {
 	type CleanupReport,
 	type CleanupRun,
@@ -85,12 +85,29 @@ function assertConfigured(scope: CleanupScope, request: CleanupRequest) {
 	}
 }
 
+function applyCandidate(
+	scope: CleanupScope,
+	mode: CleanupRequest["mode"],
+	legacy: boolean,
+	candidate: CleanupRequest["candidates"][number],
+	active?: () => boolean,
+) {
+	if ("repository" in candidate) {
+		return removeManualArtifact(scope, candidate.id, candidate.repository, active);
+	}
+	return artifactMode(mode)
+		? assessArtifact(scope, candidate.id, candidate.proof, active, manualMode(mode))
+		: assessWork(scope, candidate.id, legacy, candidate, active);
+}
+
 export function performCleanup(scope: CleanupScope, request: CleanupRequest, active?: () => boolean): CleanupReport {
 	assertConfigured(scope, request);
 	if (artifactMode(request.mode)) {
 		const manual = manualMode(request.mode);
 		if (cleanupApplies(request.mode)) {
-			const rows = request.candidates.map(({ id, proof }) => assessArtifact(scope, id, proof, active, manual));
+			const rows = request.candidates.map((candidate) =>
+				applyCandidate(scope, request.mode, request.legacy, candidate, active),
+			);
 			return resultReport(scope, rows, [], request.mode);
 		}
 		const rows: CleanupRun[] = [];
@@ -102,7 +119,7 @@ export function performCleanup(scope: CleanupScope, request: CleanupRequest, act
 	}
 	const apply = cleanupApplies(request.mode);
 	const runs = apply
-		? request.candidates.map((candidate) => assessWork(scope, candidate.id, request.legacy, candidate, active))
+		? request.candidates.map((candidate) => applyCandidate(scope, request.mode, request.legacy, candidate, active))
 		: cleanupIds(scope.root).map((id) => assessWork(scope, id, request.legacy, "preview", active));
 	const e2e = scope.e2e;
 	if (!e2e) {
@@ -140,11 +157,7 @@ function stepApply(scope: CleanupScope, { request, results, projects }: Pending,
 	const e2e = request.e2eCandidates ?? [];
 	const next = e2e[projects.length];
 	if (candidate) {
-		results.push(
-			artifactMode(request.mode)
-				? assessArtifact(scope, candidate.id, candidate.proof, active, manualMode(request.mode))
-				: assessWork(scope, candidate.id, request.legacy, candidate, active),
-		);
+		results.push(applyCandidate(scope, request.mode, request.legacy, candidate, active));
 	} else if (next && scope.e2e) {
 		projects.push(assessE2e(scope.e2e, next.id, next, active));
 	}
@@ -241,9 +254,24 @@ export function watchCleanupControl(
 	};
 }
 
-function reportOf(answer: CleanupReply, mode: CleanupRequest["mode"]) {
+function reportOf(answer: CleanupReply, request: CleanupRequest) {
+	const { mode, candidates } = request;
 	const report = "result" in answer ? answer.result : undefined;
 	if (report?.version !== 1 || !Array.isArray(report.runs)) {
+		return undefined;
+	}
+	if (
+		mode === "manual-remove" &&
+		(report.runs.length !== candidates.length ||
+			report.runs.some((row, index) => {
+				const target = candidates[index];
+				return (
+					!target ||
+					row.id !== target.id ||
+					((row.state === "removed" || row.state === "absent") && row.repository !== target.repository)
+				);
+			}))
+	) {
 		return undefined;
 	}
 	const kind = manualMode(mode) ? "manual" : "artifacts";
@@ -281,7 +309,9 @@ export async function requestWatchCleanup(handshake: Handshake, request: Cleanup
 				`${JSON.stringify({
 					...request,
 					handshake,
-					candidates: request.candidates.map(({ id, proof }) => `${id}:${proof}`),
+					candidates: request.candidates.map(
+						(candidate) => `${candidate.id}:${"repository" in candidate ? candidate.repository : candidate.proof}`,
+					),
 					e2eCandidates: request.e2eCandidates?.map(({ id, proof }) => `${id}:${proof}`),
 				})}\n`,
 			);
@@ -300,7 +330,7 @@ export async function requestWatchCleanup(handshake: Handshake, request: Cleanup
 			}
 			try {
 				const answer: CleanupReply = JSON.parse(buffer);
-				const report = reportOf(answer, request.mode);
+				const report = reportOf(answer, request);
 				if (report) {
 					resolve(report);
 				} else if ("error" in answer && /^[a-z-]+$/.test(answer.error)) {

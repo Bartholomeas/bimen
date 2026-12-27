@@ -393,7 +393,23 @@ export function assessArtifact(
 	return inspectArtifact(scope, id, target, requestActive, { proof });
 }
 
-type ArtifactInspection = { readonly proof: string } | { readonly run: Run; readonly observe: ObserveMerge };
+export function removeManualArtifact(
+	scope: CleanupScope,
+	id: string,
+	repository: string,
+	requestActive: () => boolean = () => true,
+) {
+	const target = requiredArtifact(id);
+	if (!target.kind.startsWith("manual-")) {
+		refuse("invalid-artifact-request");
+	}
+	return inspectArtifact(scope, id, target, requestActive, { repository });
+}
+
+type ArtifactInspection =
+	| { readonly proof: string }
+	| { readonly repository: string }
+	| { readonly run: Run; readonly observe: ObserveMerge };
 
 function lockArtifactRun(run: Run, scope: CleanupScope, apply: boolean, manual: boolean) {
 	const endStamp = digest(endTime(run, scope.now).overFile.stamp);
@@ -437,7 +453,7 @@ function artifactEvidence(
 	if (!host) {
 		return undefined;
 	}
-	const merge = ("proof" in inspection ? observeMerge : inspection.observe)(host, issue);
+	const merge = ("run" in inspection ? inspection.observe : observeMerge)(host, issue);
 	if (!merge) {
 		refuse("no-verified-merge");
 	}
@@ -450,6 +466,15 @@ function artifactEvidence(
 	};
 }
 
+function checkArtifactPreview(manual: boolean, tree: RetirementTree, gone: () => boolean, current: () => boolean) {
+	if (!gone()) {
+		refuse("process");
+	}
+	if ((!manual && !tree.unchanged()) || !current()) {
+		refuse("changed");
+	}
+}
+
 function inspectArtifact(
 	scope: CleanupScope,
 	id: string,
@@ -457,17 +482,21 @@ function inspectArtifact(
 	requestActive: () => boolean,
 	inspection: ArtifactInspection,
 ): CleanupRun {
-	const apply = "proof" in inspection;
+	const apply = !("run" in inspection);
+	const proof = "proof" in inspection ? inspection.proof : undefined;
 	let run = apply ? undefined : inspection.run;
 	let bytes: string | null = null;
 	let mergedPR: number | undefined;
 	const result = (state: CleanupState, reason: string) => artifactRow(id, target, run, state, reason, bytes, mergedPR);
 	try {
-		const expires = apply ? Number(PROOF.exec(inspection.proof)?.[1]) : scope.now() + PROOF_MS;
+		const expires = proof === undefined ? scope.now() + PROOF_MS : Number(PROOF.exec(proof)?.[1]);
 		const current = () => requestActive() && scope.held() && scope.now() < expires;
 		requireCurrent(current);
 		run ??= runAt(scope.root, target.run);
 		const { folder, facts, localStamp } = run;
+		if ("repository" in inspection && inspection.repository !== facts.repository) {
+			refuse("identity");
+		}
 		if (quarantined(folder)) {
 			refuse("quarantined");
 		}
@@ -488,29 +517,24 @@ function inspectArtifact(
 			const gone = (pin?: { fd: number; path: string }) =>
 				workProcessPresence(folder.work, facts.pid, scope.platform, pin) === "gone";
 			const held = () => lease.owns() && inventory.current();
-			const fingerprint = `${expires}.${digest([
-				manual ? "manual-artifact" : "artifact",
-				scope.root,
-				scope.key,
-				expires,
-				id,
-				localStamp,
-				endStamp,
-				inventory.stamp,
-				inventory.tree.stamp,
-				...(evidence?.stamps ?? []),
-			])}`;
+			const fingerprint = () =>
+				`${expires}.${digest([
+					manual ? "manual-artifact" : "artifact",
+					scope.root,
+					scope.key,
+					expires,
+					id,
+					localStamp,
+					endStamp,
+					inventory.stamp,
+					inventory.tree.stamp,
+					...(evidence?.stamps ?? []),
+				])}`;
 			if (!apply) {
-				if (!gone()) {
-					refuse("process");
-				}
-				// Manual preview records one snapshot. Apply must match it and rescan before detachment.
-				if ((!manual && !inventory.tree.unchanged()) || !sameRecords() || !held() || !requireCurrent(current)) {
-					refuse("changed");
-				}
-				return { ...result("eligible", verified), proof: fingerprint, ...inventory.warnings };
+				checkArtifactPreview(manual, inventory.tree, gone, () => sameRecords() && held() && requireCurrent(current));
+				return { ...result("eligible", verified), proof: fingerprint(), ...inventory.warnings };
 			}
-			if (inspection.proof !== fingerprint) {
+			if ("proof" in inspection && proof !== fingerprint()) {
 				refuse("proof-changed");
 			}
 			const [state, reason] = detachVerified(

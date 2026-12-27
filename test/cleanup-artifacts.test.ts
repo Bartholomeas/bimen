@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import {
 	closeSync,
 	existsSync,
@@ -296,7 +297,7 @@ function artifactCommands(root: string, scope: CleanupScope) {
 		sleep: async () => undefined,
 	};
 	const invoke = async (
-		mode: "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply",
+		mode: "artifact-preview" | "artifact-apply" | "manual-preview" | "manual-apply" | "manual-remove",
 		...args: string[]
 	) => {
 		const output = scriptedTerminal();
@@ -368,23 +369,13 @@ test(
 async function checkManualStore(
 	code: string,
 	id: string,
-	invoke: (mode: "manual-preview" | "manual-apply", ...args: string[]) => Promise<CleanupReport>,
+	invoke: (mode: "manual-remove", ...args: string[]) => Promise<CleanupReport>,
 ) {
 	const store = join(code, "../home/pnpm-store");
 	mkdirSync(store, { recursive: true });
 	writeFileSync(join(store, "custom"), "local data");
-	let manual = await invoke("manual-preview");
-	for (
-		let left = 2;
-		left > 0 && manual.runs.some((row) => row.id === `manual-pnpm-store+${id}` && row.reason === "process");
-		left--
-	) {
-		manual = await invoke("manual-preview");
-	}
-	assert.equal(manual.kind, "manual");
-	const pnpm = manual.runs.find((row) => row.id === `manual-pnpm-store+${id}`);
-	assert.ok(pnpm?.proof, pnpm?.reason);
-	const result = await invoke("manual-apply", "--candidate", `${pnpm.id}:${pnpm.proof}`);
+	const result = await invoke("manual-remove", "--candidate", `manual-pnpm-store+${id}:${REPO}`);
+	assert.equal(result.kind, "manual");
 	assert.equal(result.runs[0]?.state, "removed");
 	assert.equal(existsSync(store), false);
 }
@@ -556,12 +547,14 @@ test("manual cleanup flags nested Git but refuses quarantine, expired and oversi
 });
 
 test("manual cleanup blocks an open file elsewhere in the same workspace", BUDGET, () => {
-	const { code, cargoId, cargoData, preview, apply } = manualWorld();
+	const { code, cargoId, cargoData, preview, apply, local } = manualWorld();
 	const row = preview().runs.find((candidate) => candidate.id === cargoId);
 	assert.ok(row?.proof, row?.reason);
 	const fd = openSync(join(code, "local.txt"), "r");
 	try {
 		assert.equal(apply(`${cargoId}:${row.proof}`).runs[0]?.reason, "process");
+		const direct = cleanupRequest("manual-remove", false, [`${cargoId}:${REPO}`], []);
+		assert.equal(performCleanup(local, direct).runs[0]?.reason, "process");
 		assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
 	} finally {
 		closeSync(fd);
@@ -577,6 +570,9 @@ test("manual cleanup revalidates the tree and local records without requiring a 
 		assert.ok(row.proof);
 		return row.proof;
 	};
+	const direct = (id: string, repository = REPO) => cleanupRequest("manual-remove", false, [`${id}:${repository}`], []);
+	assert.equal(performCleanup(local, direct(cargoId, "another/alpha")).runs[0]?.reason, "identity");
+	assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
 	const initial = preview();
 	const cargoProof = proofFor(initial, cargoId);
 	const moduleProof = proofFor(initial, moduleId);
@@ -601,6 +597,7 @@ test("manual cleanup revalidates the tree and local records without requiring a 
 	renameSync(modules, parked);
 	symlinkSync(external, modules);
 	assert.equal(apply(`${moduleId}:${moduleProof}`).runs[0]?.state, "blocked");
+	assert.equal(performCleanup(local, direct(moduleId)).runs[0]?.reason, "unsafe-tree");
 	assert.equal(realpathSync(modules), external);
 	assert.equal(readFileSync(join(external, "keep.txt"), "utf8"), "not part of this checkout\n");
 	unlinkSync(modules);
@@ -625,6 +622,7 @@ test("manual cleanup revalidates the tree and local records without requiring a 
 	const active = apply(`${cargoId}:${freshCargo}`).runs[0];
 	assert.equal(active?.state, "active");
 	assert.equal(active.proof, undefined);
+	assert.equal(performCleanup(local, direct(cargoId)).runs[0]?.state, "active");
 	assert.equal(readFileSync(cargoData, "utf8"), "custom cargo data\n");
 });
 
@@ -640,6 +638,12 @@ test("manual pages narrow the server inventory and cannot authorize apply", () =
 	assert.throws(() => page(Array.from({ length: 65 }, (_, i) => String(i))), /invalid-cleanup-request/);
 	const candidate = `${cargoId}:${now + 60_000}.${"a".repeat(64)}`;
 	assert.throws(() => page([id], "manual-apply", [candidate]), /invalid-cleanup-request/);
+	assert.throws(() => page([id], "manual-remove", [`${cargoId}:${REPO}`]), /invalid-cleanup-request/);
+	assert.throws(() => cleanupRequest("manual-remove", false, [candidate], []), /invalid-or-duplicate-candidate/);
+	assert.throws(
+		() => cleanupRequest("manual-remove", false, [`cargo-debug+${id}:${REPO}`], []),
+		/invalid-or-duplicate-candidate/,
+	);
 	assert.throws(() => page([id], "artifact-preview"), /invalid-cleanup-request/);
 });
 
@@ -752,6 +756,37 @@ test("artifact request rejects mixed targets, duplicates and over-limit selectio
 	assert.throws(() => request([target], [`project:${proof}`]), /invalid-artifact-request/);
 	assert.throws(() => request([target], [], true), /invalid-artifact-request/);
 	assert.throws(() => cleanupRequest("apply", false, [target], []), /invalid-artifact-request/);
+});
+
+test("manual removal treats incomplete or mismatched watch results as unknown without retrying", BUDGET, async () => {
+	const root = realpathSync(tempFolderOfATest("lac-", undefined, "/tmp"));
+	const handshake = { version: 1 as const, root, scope: "scope", pid: process.pid, generation: "fixture" };
+	const { dir, path } = cleanupSocketPath(root);
+	mkdirSync(dir, { mode: 0o700 });
+	const id = "manual-cargo-target+alpha-7-builder-1";
+	const row = { id, repository: REPO, state: "removed" };
+	const replies = [
+		[],
+		[{ ...row, id: "manual-node-modules+alpha-7-builder-1" }],
+		[{ ...row, repository: "other/alpha" }],
+	];
+	let seen = 0;
+	const server = createServer((socket) => {
+		socket.once("data", () => {
+			const result = { version: 1, kind: "manual", runs: replies[seen++] };
+			socket.end(`${JSON.stringify({ result })}\n`);
+		});
+	});
+	await once(server.listen(path), "listening");
+	try {
+		const request = cleanupRequest("manual-remove", false, [`${id}:${REPO}`], []);
+		for (let i = 0; i < replies.length; i++) {
+			await assert.rejects(requestWatchCleanup(handshake, request), /apply-result-unknown-see-cleanup-status/);
+			assert.equal(seen, i + 1);
+		}
+	} finally {
+		await server[Symbol.asyncDispose]();
+	}
 });
 
 test("artifact preview does not accept a workspace reply or retry against an older watch", BUDGET, async () => {

@@ -166,7 +166,7 @@ function operatorSocket() {
 	};
 }
 
-test("manual socket cleanup needs a configured repository but no live host", BUDGET, async () => {
+test("manual socket removal needs a configured repository but no preview or live host", BUDGET, async () => {
 	const fixture = operatorSocket();
 	const { root, control, scope, handshake } = fixture;
 	const id = putRun(root, { repository: ALPHA, issue: 9, started: Date.now() - 2_000, over: Date.now() - 1_000 });
@@ -185,29 +185,19 @@ test("manual socket cleanup needs a configured repository but no live host", BUD
 	};
 	try {
 		await fixture.ready();
-		const result = requestWatchCleanup(handshake, {
-			mode: "manual-preview",
-			legacy: false,
-			candidates: [],
-			previewRuns: [id],
-		});
-		await fixture.woken(1);
-		assert.equal(control.tick(local, "first"), true);
-		const row = (await result).runs.find((run) => run.id === candidate);
-		assert.ok(row?.proof, row?.reason);
 		const request = {
-			mode: "manual-apply" as const,
+			mode: "manual-remove" as const,
 			legacy: false,
-			candidates: [{ id: candidate, proof: row.proof }],
+			candidates: [{ id: candidate, repository: ALPHA }],
 		};
 		const denied = requestWatchCleanup(handshake, request);
-		await fixture.woken(2);
+		await fixture.woken(1);
 		assert.equal(control.tick({ ...local, manualRepositories: [] }, "first"), true);
 		assert.equal((await denied).runs[0]?.reason, "repository-unavailable");
 		assert.equal(readFileSync(join(directory, "fixture.txt"), "utf8"), "keep unless selected");
 
 		const applied = requestWatchCleanup(handshake, request);
-		await fixture.woken(3);
+		await fixture.woken(2);
 		assert.equal(control.tick(local, "first"), true);
 		const removed = (await applied).runs[0];
 		assert.equal(removed?.state, "removed", removed?.reason);

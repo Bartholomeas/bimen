@@ -110,6 +110,13 @@ export const COMMANDS: readonly Command[] = [
 	},
 	{
 		name: "cleanup",
+		subcommand: "manual-remove",
+		arguments: "--json --candidate <id>:<repository>",
+		summary: "Permanently remove selected manual directories without a separate preview.",
+		run: (args, parts) => cleanupCommand("manual-remove", args, parts),
+	},
+	{
+		name: "cleanup",
 		subcommand: "artifact-preview",
 		arguments: "--json [--expanded [--inventory-only]]",
 		summary: "Verify Rust incremental caches, pnpm data and node_modules, or measure them with --expanded.",
