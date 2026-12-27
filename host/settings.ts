@@ -4,12 +4,13 @@ import { isDeepStrictEqual } from "node:util";
 import { sameName } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
 import { COMMAND_NAME } from "./command-name.ts";
-import { type EngineDefaults, type MachineConfig, readMachineConfig, thisMachine } from "./config.ts";
+import { type MachineConfig, readMachineConfig, thisMachine } from "./config.ts";
 import {
 	type BridgeOfTheConfiguration,
 	ENGINE_DEFAULTS,
 	PROVIDERS_THAT_NEED_THE_BRIDGE_WHEN_NONE_IS_NAMED,
 } from "./engine.ts";
+import type { EngineDefaults } from "./engine-config.ts";
 import { placesOf, shortHostName, type ThisMachine } from "./machine.ts";
 import { checkReferenceBoundary } from "./reference-grants.ts";
 import { type MachineOfTheSandbox, type SandboxChoice, sandboxChoiceOf } from "./sandbox-choice.ts";
@@ -53,11 +54,17 @@ export type Settings = {
 	readonly model: EngineModel;
 	readonly models?: ReadonlyMap<string, EngineModel>;
 	readonly bridge: BridgeOfTheConfiguration;
+	readonly extensions?: readonly string[];
+	readonly engines?: readonly EngineProfile[];
 	readonly sandbox: SandboxChoice;
 	readonly pushOnEvents: readonly string[];
 	readonly taskOwnerIds?: Readonly<Record<string, number>>;
+	readonly targetBranches?: Readonly<Record<string, string>>;
 	readonly traceProjects?: TraceProjects;
 };
+
+export type EngineSettings = Pick<Settings, "model" | "bridge" | "extensions">;
+export type EngineProfile = EngineSettings & { readonly name: string };
 
 const engineModelOf = (engine: EngineDefaults): EngineModel => ({
 	provider: engine.provider ?? ENGINE_DEFAULTS.provider,
@@ -70,6 +77,15 @@ const bridgeOfTheConfiguration = (engine: EngineDefaults): BridgeOfTheConfigurat
 	providers: engine.bridgeProviders ?? PROVIDERS_THAT_NEED_THE_BRIDGE_WHEN_NONE_IS_NAMED,
 });
 
+const engineSettingsOf = (engine: EngineDefaults): EngineSettings => ({
+	model: engineModelOf(engine),
+	bridge: bridgeOfTheConfiguration(engine),
+	...(engine.extensions ? { extensions: engine.extensions } : {}),
+});
+
+const profilesOf = (config: MachineConfig | undefined): readonly EngineProfile[] =>
+	Object.entries(config?.engines ?? {}).map(([name, engine]) => ({ name, ...engineSettingsOf(engine) }));
+
 export function settingsOf(
 	config: MachineConfig | undefined,
 	flags: MachineFlags,
@@ -77,18 +93,20 @@ export function settingsOf(
 ): Settings {
 	const name = flags.machine ?? config?.machine ?? shortHostName(defaults.hostName);
 	const { tickMs, mostRunsAtOneTime, ...limits } = config?.limits ?? {};
+	const engines = profilesOf(config);
 	return {
 		...(config?.file ? { configFile: config.file } : {}),
 		machine: {
 			machine: name,
 			places: flags.places ?? config?.places ?? placesOf(name, defaults.platform),
 			mostRunsAtOneTime: mostRunsAtOneTime ?? MOST_RUNS_AT_ONE_TIME_ON_A_MACHINE,
+			...(engines.length > 0 ? { engines: engines.map((profile) => profile.name) } : {}),
 		},
 		tickMs: tickMs ?? defaults.tickMs ?? TICK_MS,
 		limits: { ...(defaults.limits ?? PROPOSED_LIMITS), ...limits },
-		model: engineModelOf(config?.engine ?? {}),
+		...engineSettingsOf(config?.engine ?? {}),
 		...(config?.models ? { models: config.models } : {}),
-		bridge: bridgeOfTheConfiguration(config?.engine ?? {}),
+		...(engines.length > 0 ? { engines } : {}),
 		sandbox: sandboxChoiceOf(config ?? {}, {
 			platform: defaults.platform,
 			home: defaults.home ?? homedir(),
@@ -96,6 +114,7 @@ export function settingsOf(
 		}),
 		pushOnEvents: config?.pushOnEvents ?? [],
 		...(config?.taskOwnerIds ? { taskOwnerIds: config.taskOwnerIds } : {}),
+		...(config?.targetBranches ? { targetBranches: config.targetBranches } : {}),
 		...(config?.traceProjects ? { traceProjects: config.traceProjects } : {}),
 	};
 }
@@ -103,7 +122,7 @@ export function settingsOf(
 const MS_IN_A_SECOND = 1000;
 
 export function startLineOf(config: MachineConfig, settings: Settings): string {
-	const { machine, places, mostRunsAtOneTime } = settings.machine;
+	const { machine, places, mostRunsAtOneTime, engines } = settings.machine;
 	const repositories = config.repositories.join(", ");
 	const onEvents = settings.pushOnEvents.join(", ");
 	const tickSeconds = settings.tickMs / MS_IN_A_SECOND;
@@ -111,6 +130,7 @@ export function startLineOf(config: MachineConfig, settings: Settings): string {
 		`${COMMAND_NAME} watch on ${machine}: ${repositories}; places ${places.join(", ")};`,
 		`at most ${mostRunsAtOneTime} runs at one time;`,
 		`one tick each ${tickSeconds} s, and each ${tickSeconds * MOST_TIMES_OF_THE_TICK_TIME} s while the watch is idle.`,
+		...(engines ? [`Engine profiles: ${engines.join(", ")}.`] : []),
 		...(onEvents ? [`A run branch is pushed when it moves, and at no renew, for ${onEvents}.`] : []),
 	].join(" ");
 }
@@ -123,13 +143,23 @@ const NO_CHANGE_WAITS = "config: the file holds no change that needs a restart a
 
 const namedIn = (repositories: readonly string[], name: string) => repositories.find((each) => sameName(each, name));
 
+type RepositorySettings = Pick<Settings, "taskOwnerIds" | "targetBranches">;
+
+function unchangedFor(repository: string, atStart: RepositorySettings | undefined, current: MachineConfig) {
+	const key = repository.toLowerCase();
+	return (
+		atStart?.taskOwnerIds?.[key] === current.taskOwnerIds?.[key] &&
+		(!atStart || atStart.targetBranches?.[key] === current.targetBranches?.[key])
+	);
+}
+
 export function sandboxForStart(
 	sandbox: SandboxChoice,
 	repository: string,
 	file: string,
 	machine: MachineOfTheSandbox,
 	restrictTo?: (repositories: readonly string[]) => void,
-	taskOwnerId?: number,
+	atStart?: RepositorySettings,
 ): SandboxChoice {
 	const current = readMachineConfig({ path: file }, machine);
 	try {
@@ -144,7 +174,7 @@ export function sandboxForStart(
 	if (
 		typeof current === "string" ||
 		!namedIn(current.repositories, repository) ||
-		current.taskOwnerIds?.[repository.toLowerCase()] !== taskOwnerId
+		!unchangedFor(repository, atStart, current)
 	) {
 		throw new Error(`Cannot confirm the current configuration for ${repository}. Check the watch log.`);
 	}
@@ -210,10 +240,7 @@ export function repositoriesOfEachTick(
 			print(`config: ${atStart.file} holds a configuration again.`);
 		}
 		problem = undefined;
-		const confirmed = inFile.repositories.filter((name) => {
-			const key = name.toLowerCase();
-			return atStart.taskOwnerIds?.[key] === inFile.taskOwnerIds?.[key];
-		});
+		const confirmed = inFile.repositories.filter((name) => unchangedFor(name, atStart, inFile));
 		for (const name of watched.filter((each) => namedIn(confirmed, each) === undefined)) {
 			print(`config: no longer watching ${name}.`);
 		}

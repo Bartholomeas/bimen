@@ -1,7 +1,7 @@
 import { countedRunsOfTheNewestRequest, died, repeatedFailureQuestion, waitsAfterADeath } from "./budget.ts";
 import { landingActions, withTheGraceOfANewHead } from "./landing.ts";
 import { startOrReview } from "./review.ts";
-import { anAnswerWaits, claimsWithinRoom, servesThePlace, type WantsAStart } from "./start.ts";
+import { anAnswerWaits, claimsWithinRoom, servesThePlace, type WantsAStart, whyNoStartHere } from "./start.ts";
 import { forIssueThatMayHaveNoRun, forLocalRun, forRunWithNoLocalRunHere, sayTheStopOnce } from "./stop.ts";
 import { type Action, currentRunOf, type IssueView, type Limits, type MachineView } from "./world.ts";
 
@@ -23,6 +23,10 @@ function specificationDecision(
 	}
 	if (step === "complete" || "ready" in step) {
 		return { kind: "spec-status", issue: issue.number };
+	}
+	const notHere = whyNoStartHere(issue, machine);
+	if (notHere) {
+		return notHere.kind === "ask-owner" ? notHere : undefined;
 	}
 	const failures = countedRunsOfTheNewestRequest(issue).slice(-limits.mostRunsForOneIssue).filter(died);
 	if (failures.length >= limits.mostRunsForOneIssue) {
@@ -101,7 +105,7 @@ function considerStart(
 		} else if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(decision))) {
 			wantStarts.push(decision);
 		}
-	} else if (decision && decision.kind !== "nothing") {
+	} else if (decision && decision.kind !== "nothing" && decision.kind !== "waits") {
 		actions.push(decision);
 	}
 }

@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { DASHBOARD_PUBLISHED, inPrivateRecord, saveOnce } from "../extension/record.ts";
+import { cloudflarePreview } from "../github/cloudflare-preview.ts";
 import { commentOfARun } from "../github/comments.ts";
 import { commentOnIssue } from "../github/gh.ts";
 import type { Handoff } from "../github/handoff.ts";
@@ -52,9 +53,13 @@ import { integrateTicket } from "./spec-git.ts";
 import { integrationOf, recordIntegration } from "./spec-receipt.ts";
 import { freshAssignment } from "./spec-schedule.ts";
 import { currentScope, withSpecLock } from "./spec-status.ts";
+import { confirmRecordedTarget } from "./target-guard.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
-type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "previousBody" | "questionToTheOwner"> & {
+type FactsOfThePlan = Pick<
+	FinishedRun,
+	"review" | "preview" | "openPullRequest" | "previousBody" | "questionToTheOwner"
+> & {
 	readonly closed?: readonly number[];
 	readonly listedHead?: string;
 	readonly conflict?: boolean;
@@ -63,7 +68,8 @@ type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "previous
 function factsOfThePlan(publication: Publication, handoff: Handoff): FactsOfThePlan {
 	const { tick, end } = publication;
 	if (end.review) {
-		return { review: end.review };
+		const preview = handoff.role === "reviewer" ? cloudflarePreview(tick.host, end.review) : undefined;
+		return { review: end.review, preview };
 	}
 	if (endsWithAQuestionToTheOwner(handoff)) {
 		return { questionToTheOwner: partsThatAskTheOwner(tick.host, tick.read) };
@@ -138,17 +144,20 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 		const closed = facts.closed ?? [];
 		const opened = create && openForPublication(publication, create, closed);
 		const number = opened?.number ?? facts.openPullRequest;
-		if (host.taskOwnerId && create && !number) {
+		const strict = host.taskOwnerId || host.targetBranch;
+		if (strict && create && !number) {
 			return { problem: "No verified pull request number for the builder handoff" };
 		}
-		const existing = opened?.recovered || host.taskOwnerId ? number : facts.openPullRequest;
+		const existing = opened?.recovered || strict ? number : facts.openPullRequest;
 		const { steps, commentId } = withoutWhatIsDone(tick, end.mark.run, existing, plan);
-		const recovering = host.taskOwnerId || opened?.recovered || local.facts.prCreateAttempted;
+		const recovering = strict || opened?.recovered || local.facts.prCreateAttempted;
 		const check = (action: PublicationStep) => {
 			if (action.kind === "update-pull-request") {
 				requireRecoveredPullRequest(publication, closed, action.pullRequest, facts.previousBody);
 			} else if (recovering && number !== undefined && !local.facts.specification) {
 				requireRecoveredPullRequest(publication, closed, number);
+			} else if (host.targetBranch && end.review) {
+				confirmRecordedTarget(host, local.facts);
 			}
 		};
 		let endCommentId: number | undefined;
@@ -226,12 +235,20 @@ function writeTheDocuments(publication: Publication, integrated?: FactsOfThePlan
 	return { ...writes, asks: endsWithAQuestionToTheOwner(handoff), mark: end.mark };
 }
 
-function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly source: PublicationSource | undefined } {
-	if (local.facts.prCreateAttempted) {
-		return { head: local.facts.pushed, source: local.source };
-	}
-	let source = local.source ?? publicationSource(local.folder);
+type PublicationPush =
+	| { readonly head: string; readonly source: PublicationSource | undefined }
+	| Extract<Pushed, { problem: string }>;
+
+function pushed(tick: TickState, local: LocalRunHere): PublicationPush {
 	try {
+		if (tick.host.targetBranch && (local.facts.specification || tick.read.reviewScope)) {
+			throw new Error("Shared specification drafts require the repository default branch.");
+		}
+		confirmRecordedTarget(tick.host, local.facts);
+		if (local.facts.prCreateAttempted) {
+			return { head: local.facts.pushed, source: local.source };
+		}
+		let source = local.source ?? publicationSource(local.folder);
 		const head = pushAndRemember(tick.host, local, {
 			observeWrite: (phase) => {
 				source = source && recheckPublicationSource(local.folder, source, phase === "after");
@@ -239,7 +256,7 @@ function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly sourc
 		});
 		return { head: head ?? local.facts.pushed, source: source && recheckPublicationSource(local.folder, source) };
 	} catch (error) {
-		return { problem: `the push of the branch failed: ${messageOf(error)}`, source: undefined };
+		return { problem: `the push of the branch failed: ${messageOf(error)}` };
 	}
 }
 
@@ -359,7 +376,7 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	const seen = { ...current, sawUpTo: lock.data.sawUpTo };
 	const push = pushed(tick, local);
 	const end = endOfThePublication(tick, local, seen, push);
-	let source = push.source;
+	let source = "head" in push ? push.source : undefined;
 	const observeCreation = (updated: boolean) => {
 		source = source && recheckPublicationSource(local.folder, source, updated);
 	};

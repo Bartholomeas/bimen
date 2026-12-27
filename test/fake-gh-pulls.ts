@@ -1,6 +1,6 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type Answer, type Call, execOf } from "../host/exec.ts";
+import type { Answer, Call } from "../host/exec.ts";
 import {
 	type Api,
 	authorOf,
@@ -27,7 +27,16 @@ export type FakeReview = {
 	readonly submitted_at: string;
 	readonly body: string;
 };
+export type FakeAnnotation = {
+	readonly path: string;
+	readonly start_line: number;
+	readonly annotation_level: "notice" | "warning" | "failure";
+	readonly message: string;
+	readonly title?: string;
+};
 export type FakeCheck = {
+	readonly id?: number;
+	readonly annotations?: readonly FakeAnnotation[];
 	readonly status: string;
 	readonly conclusion: string | null;
 	readonly name?: string;
@@ -167,6 +176,16 @@ function onePullRequest(api: Api, number: number, rest: string, bare: string): A
 		: undefined;
 }
 
+function annotationsOfACheck({ method, path, github }: Api): Answer | undefined {
+	const [, id] =
+		new RegExp(`^repos/${github.repository}/check-runs/(\\d+)/annotations\\?per_page=50$`).exec(path) ?? [];
+	if (method !== "GET" || id === undefined) {
+		return undefined;
+	}
+	const check = [...github.checks.values()].flat().find((candidate) => candidate.id === Number(id));
+	return check ? ok(check.annotations ?? []) : failed("Not Found", 404);
+}
+
 function contentsAndCommits({ method, path, call, github }: Api): Answer | undefined {
 	const prefix = `repos/${github.repository}`;
 	const [, file] = new RegExp(`^${prefix}/contents/(.+)$`).exec(path) ?? [];
@@ -183,7 +202,8 @@ function contentsAndCommits({ method, path, call, github }: Api): Answer | undef
 	const [, sha, part] = new RegExp(`^${prefix}/commits/([^/]+)/(check-runs|status)`).exec(path) ?? [];
 	const checks = github.checks.get(sha ?? "") ?? [];
 	if (part === "check-runs") {
-		const page = { total_count: checks.length, check_runs: checks };
+		const runs = checks.map(({ annotations, ...run }) => run);
+		const page = { total_count: runs.length, check_runs: runs };
 		return ok(call.argv.includes("--slurp") ? [page] : page);
 	}
 	const status = github.combinedStatuses.get(sha ?? "") ?? { state: "pending", statuses: [] };
@@ -224,11 +244,6 @@ export function pullApi(api: Api, bare: string): Answer | undefined {
 		github.pullRequests.push(pull);
 		return ok(pullJsonOf(github, pull, bare));
 	}
-	const [, base, head] = /\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})\?/.exec(path) ?? [];
-	if (base && head) {
-		const result = execOf("git")({ cwd: bare, argv: ["merge-base", "--is-ancestor", base, head] });
-		return result.status === 0 ? ok({ status: "ahead", behind_by: 0 }) : ok({ status: "diverged", behind_by: 1 });
-	}
 	if (method === "GET" && path.startsWith(`${prefix}?`)) {
 		const params = new URLSearchParams(path.split("?")[1]);
 		const head = params.get("head");
@@ -246,7 +261,7 @@ export function pullApi(api: Api, bare: string): Answer | undefined {
 	if (number !== undefined) {
 		return onePullRequest(api, Number(number), rest, bare);
 	}
-	return contentsAndCommits(api) ?? deleteBranch(api, bare);
+	return annotationsOfACheck(api) ?? contentsAndCommits(api) ?? deleteBranch(api, bare);
 }
 
 type ReviewGiven = Omit<FakeReview, "submitted_at" | "id" | "body"> & { readonly body?: string };

@@ -121,7 +121,14 @@ function saveResult(run: Run, result: CleanupRun, now: number) {
 		const pending = join(record, `.cleanup-${randomUUID()}.tmp`);
 		writeFileSync(
 			pending,
-			`${JSON.stringify({ v: 1, state: result.state, reason: result.reason, workBytes: result.workBytes, at: now })}\n`,
+			`${JSON.stringify({
+				v: 1,
+				state: result.state,
+				reason: result.reason,
+				workBytes: result.workBytes,
+				at: now,
+				archiveAfterMerge: result.state === "removed" && run.facts.cleanupWork,
+			})}\n`,
 			{ flag: "wx", mode: 0o600 },
 		);
 		try {

@@ -23,6 +23,8 @@ I use [Home Lab](https://github.com/overment/homelab), Limen's companion project
 
 My two laptops and two desktop Macs don't share a checkout. The issue, branch and PR are enough to follow the work from another device. I check open PRs and use [`bimen doctor --inbox`](docs/reference.md#see-what-needs-a-decision) to find `needs-owner` questions. Reading the inbox changes nothing on GitHub. Posting a comment on a held issue can start another run.
 
+**Save evidence outside `work/` before finishing.** If you opt in to [automatic workspace cleanup](docs/reference.md#workspace-cleanup), eligible workspaces can be removed after publication, before merge. This includes ignored screenshots and build output. Cleanup preserves run records.
+
 ## What does a fresh agent know?
 
 A reviewer starts without the builder’s chat. Both get the project’s rules from the code repository at the base commit. The GitHub issue says what to change this time. A handoff can tell the reviewer what the builder tried, but the reviewer still checks the result.
@@ -48,7 +50,7 @@ Your coding agent can run the commands and edit the configuration. Here's where 
 3. **Connect the repository.** Your agent runs `bimen repo add`. You review and merge the setup PR. In `~/.config/limen/config.json`, your agent sets the model and points `runsFolder` outside `$HOME`, then verifies the setup with `bimen doctor --repo <repo> --engine --json`.
 4. **Try one issue.** With `bimen watch` running in the foreground, open a test issue and add `review`, then your run label (`run:desk` in the guide). Check the PR and its review. Stop the idle watch before enabling the optional login service below.
 
-**[Initialize project knowledge →](docs/initialize.md)** Before the first real task, paste this prompt into a conversation with your agent in the target project. It asks about your users, trade-offs, tech stack, tools and coding style, then proposes a small change for you to review. You can use it again on an existing project.
+**[Initialize project knowledge →](docs/initialize.md)** Before the first real task, paste this prompt into a conversation with your agent in the target project. It asks what a fresh agent would get wrong in your project without knowing to look, then proposes a small change for you to review. On an existing project it also sorts the guides you already have.
 
 [Machine configuration, field by field](docs/reference.md#configuration-of-a-machine) · [Setup steps 1–4](docs/reference.md#install-and-setup) · [Troubleshooting](docs/reference.md#troubleshooting)
 
@@ -100,7 +102,7 @@ Run `bimen tui install`, then `bimen tui`. Use `bimen tui update` to rebuild fro
 
 ## Update
 
-Read [version and update limits](docs/limitations.md#versions-and-updates) before using [the updater](docs/reference.md#update). Don't update the local exercise copy. Update each machine before enabling a new repository rule that older versions can't read.
+Back up local-only work before switching versions. Read [version and update limits](docs/limitations.md#versions-and-updates) before using [the updater](docs/reference.md#update). Don't update the local exercise copy. Update each machine before enabling a new repository rule that older versions can't read.
 
 ## Explore
 
@@ -109,6 +111,8 @@ Read [version and update limits](docs/limitations.md#versions-and-updates) befor
 | Tell whether a change helped | [Compare two builds](docs/working-with-limen.md#did-the-change-help) |
 | Plan in Linear and deliver through GitHub | [What reaches Limen](docs/how-it-works.md#what-if-my-team-plans-in-linear) · [One outcome, two repositories](docs/working-with-limen.md#one-outcome-two-repositories) |
 | Leave work running away from my laptop | [Linux VPS](docs/deployment/vps.md) · [Multiple machines](docs/deployment/fleet.md) |
+| Hear from a bot when work needs me, or give each friend their own | [Wake a bot](docs/reference.md#wake-a-bot) · [Work with friends](docs/reference.md#work-with-friends) |
+| Keep many runs from filling the disk | [Shared Git history](docs/reference.md#share-git-history-between-runs) · [Workspace cleanup](docs/reference.md#workspace-cleanup) |
 | Set up a machine or troubleshoot a run | [Daily commands](docs/reference.md#daily-commands) · [Labels and stops](docs/reference.md#labels-and-stops) · [Operator reference](docs/reference.md) |
 | Understand what I'm trusting | [Limitations](docs/limitations.md) · [Design principles](spec/vision.md) |
 

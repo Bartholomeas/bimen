@@ -10,21 +10,17 @@ import {
 	fieldOf,
 	ok,
 } from "./fake-gh.ts";
+import { blockedByOnGitHub, blockersOf, withTheErrorsOfHiddenLinks } from "./fake-gh-links.ts";
 import { headOf } from "./fake-gh-pulls.ts";
 
 const SUFFIX_THAT_GRAPHQL_LEAVES_OUT = /\[bot\]$/;
+const ISSUE_THAT_THE_QUERY_NAMES = /(issue\d+): issue\(number: (\d+)\)/g;
 
 const stateOf = (issue: FakeIssue) => issue.state.toUpperCase();
 
 function issueNodeOf(github: FakeGitHub, issue: FakeIssue, children: readonly FakeIssue[]) {
 	const repository = { nameWithOwner: github.repository };
-	const blockers = issue.blockers ?? [];
-	const blockersFound = blockers.flatMap((number) => {
-		const blocker = github.issues.get(number);
-		return blocker
-			? [{ number, repository, state: stateOf(blocker), stateReason: blocker.state_reason?.toUpperCase() ?? null }]
-			: [];
-	});
+	const { open, connection } = blockedByOnGitHub(github, issue, blockersOf(github, issue), 100);
 	return {
 		number: issue.number,
 		id: `issue-${issue.number}`,
@@ -35,15 +31,12 @@ function issueNodeOf(github: FakeGitHub, issue: FakeIssue, children: readonly Fa
 			completed: children.filter((child) => child.state === "closed").length,
 		},
 		subIssues: { totalCount: children.length },
-		issueDependenciesSummary: {
-			blockedBy: blockersFound.filter((blocker) => blocker.state === "OPEN").length,
-			totalBlockedBy: blockers.length,
-		},
-		blockedBy: { ...pageOf(blockersFound, undefined, 100), totalCount: blockersFound.length },
+		issueDependenciesSummary: { blockedBy: open, totalBlockedBy: connection.totalCount },
+		blockedBy: connection,
 		title: issue.title,
 		lastEditedAt: null,
 		timelineItems: { totalCount: 0 },
-		author: { __typename: issue.user.type, id: issue.user.login },
+		author: { __typename: issue.user.type, id: issue.user.login, login: issue.user.login },
 		updatedAt: issue.updated_at,
 		comments: { totalCount: github.comments.filter((comment) => comment.issue === issue.number).length },
 		labels: {
@@ -81,6 +74,35 @@ function pageOf<T>(all: readonly T[], after: string | undefined, size: number) {
 	return { pageInfo, nodes: all.slice(start, end) };
 }
 
+function parentModelOf(github: FakeGitHub, number: number) {
+	const parentNumber = github.issues.get(number)?.parent;
+	const issue = parentNumber === undefined ? undefined : github.issues.get(parentNumber);
+	const repository = { nameWithOwner: github.repository };
+	const labels = issue?.labels.map((name) => ({ name })) ?? [];
+	const parent = issue
+		? {
+				id: `issue-${issue.number}`,
+				repository,
+				labels: { ...pageOf(labels, undefined, 100), totalCount: labels.length },
+			}
+		: null;
+	return ok({ data: { repository: { ...repository, issue: { number, parent } } } });
+}
+
+function issueTitleOf(issue: FakeIssue | undefined, repository: object) {
+	if (!issue) {
+		return null;
+	}
+	const { number, title, user } = issue;
+	return {
+		number,
+		title,
+		author: { __typename: user.type, login: user.login },
+		repository,
+		timelineItems: { nodes: [] },
+	};
+}
+
 export function graphqlApi({ path, call, github }: Api, bare: string): Answer | undefined {
 	if (path !== "graphql") {
 		return undefined;
@@ -92,19 +114,7 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 	}
 	const query = field("query");
 	if (query?.includes("query ParentModel(")) {
-		const number = Number(field("number"));
-		const parentNumber = github.issues.get(number)?.parent;
-		const issue = parentNumber === undefined ? undefined : github.issues.get(parentNumber);
-		const repository = { nameWithOwner: github.repository };
-		const labels = issue?.labels.map((name) => ({ name })) ?? [];
-		const parent = issue
-			? {
-					id: `issue-${issue.number}`,
-					repository,
-					labels: { ...pageOf(labels, undefined, 100), totalCount: labels.length },
-				}
-			: null;
-		return ok({ data: { repository: { ...repository, issue: { number, parent } } } });
+		return parentModelOf(github, Number(field("number")));
 	}
 	const childrenByParent = Map.groupBy(github.issues.values(), (issue) => issue.parent);
 	if (query?.includes("query IssueGraph(")) {
@@ -112,14 +122,6 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 		const node = issue ? issueNodeOf(github, issue, childrenByParent.get(issue.number) ?? []) : null;
 		return ok({ data: { repository: { nameWithOwner: github.repository, issue: node } } });
 	}
-	const issues = [...github.issues.values()]
-		.filter((issue) => issue.state === "open")
-		.sort((a, b) => a.number - b.number)
-		.map((issue) => issueNodeOf(github, issue, childrenByParent.get(issue.number) ?? []));
-	const pullRequests = github.pullRequests
-		.filter((pull) => pull.state === "open")
-		.sort((a, b) => a.number - b.number)
-		.map((pull) => pullNodeOf(github, pull, bare));
 	const scope = {
 		databaseId: github.databaseId,
 		nameWithOwner: github.repository,
@@ -128,29 +130,35 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 			: { __typename: "User", id: field("owner") },
 		visibility: "PRIVATE",
 	};
-	if (query?.includes("collaborators(")) {
-		const edges = [...github.permissions].map(([id, permission]) => ({
-			node: { __typename: "User", id },
-			permission: permission.toUpperCase(),
-		}));
-		const repository = {
-			...scope,
-			issues: { ...pageOf(issues, undefined, 100), totalCount: issues.length },
-			collaborators: {
-				totalCount: edges.length,
-				edges: edges.slice(0, 50),
-				pageInfo: { hasNextPage: edges.length > 50 },
-			},
-		};
-		return ok({ data: { rateLimit: { cost: 1 }, repository } });
+	const issuesInTheQuery = [...(query ?? "").matchAll(ISSUE_THAT_THE_QUERY_NAMES)];
+	if (issuesInTheQuery.length > 0) {
+		const titles = Object.fromEntries(
+			issuesInTheQuery.map(([, alias, number]) => [alias, issueTitleOf(github.issues.get(Number(number)), scope)]),
+		);
+		return ok({ data: { repository: { ...scope, ...titles } } });
 	}
+	const issues =
+		field("issues") === "true"
+			? [...github.issues.values()].filter((issue) => issue.state === "open").sort((a, b) => a.number - b.number)
+			: undefined;
+	const pullRequests =
+		field("pullRequests") === "true"
+			? github.pullRequests.filter((pull) => pull.state === "open").sort((a, b) => a.number - b.number)
+			: undefined;
+	const issuePage = issues && pageOf(issues, field("issuesAfter"), ISSUES_ON_ONE_PAGE);
+	const pullPage = pullRequests && pageOf(pullRequests, field("pullRequestsAfter"), PULL_REQUESTS_ON_ONE_PAGE);
 	const repository = {
 		...scope,
 		defaultBranchRef: { name: "main" },
-		...(field("issues") === "true" ? { issues: pageOf(issues, field("issuesAfter"), ISSUES_ON_ONE_PAGE) } : {}),
-		...(field("pullRequests") === "true"
-			? { pullRequests: pageOf(pullRequests, field("pullRequestsAfter"), PULL_REQUESTS_ON_ONE_PAGE) }
-			: {}),
+		...(issuePage && {
+			issues: {
+				...issuePage,
+				nodes: issuePage.nodes.map((issue) => issueNodeOf(github, issue, childrenByParent.get(issue.number) ?? [])),
+			},
+		}),
+		...(pullPage && {
+			pullRequests: { ...pullPage, nodes: pullPage.nodes.map((pull) => pullNodeOf(github, pull, bare)) },
+		}),
 	};
-	return ok({ data: { rateLimit: { cost: 1 }, repository } });
+	return withTheErrorsOfHiddenLinks({ rateLimit: { cost: 1 }, repository });
 }

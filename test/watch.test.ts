@@ -59,6 +59,11 @@ test(
 			lines.join("\n"),
 		);
 		const runs = ["alpha-1-builder-1", "beta-2-builder-1", "alpha-3-builder-1"];
+		for (const run of runs) {
+			const folder = world.folderOf(run, run.startsWith("beta") ? BETA : ALPHA);
+			assert.ok(existsSync(folder.work), lines.join("\n"));
+			assert.ok(existsSync(join(folder.record, "result.json")));
+		}
 		runs.slice(1).forEach((run, index) => {
 			const before = lines.findIndex((line) => line.endsWith(`: published ${runs[index]}: ready`));
 			const started = lines.findIndex((line) => line.includes(`started ${run}:`));
@@ -72,11 +77,13 @@ test(
 		const others = lines.filter((line) => !ACTION_LINE_OR_THE_LINE_THAT_SAYS_THAT_IT_STOPPED.test(line));
 		const ofTheLocalCopies = others.filter((line) => line.startsWith("The local copy "));
 		assert.deepEqual(
-			ofTheLocalCopies.map((line) => /\/repositories\/(\S+)\.git gave the project to (.*)$/.exec(line)?.slice(1)),
+			ofTheLocalCopies.map((line) =>
+				/\/\.repositories\/(\S+)\.git gave the project to (.*), with .*$/.exec(line)?.slice(1),
+			),
 			[
-				[ALPHA, `${world.folderOf("alpha-1-builder-1").code} after a build of the copy with git clone --bare.`],
-				[BETA, `${world.folderOf("beta-2-builder-1", BETA).code} after a build of the copy with git clone --bare.`],
-				[ALPHA, `${world.folderOf("alpha-3-builder-1").code} after git fetch.`],
+				[ALPHA, `${world.folderOf("alpha-1-builder-1").code} after a build of the copy with git clone --bare`],
+				[BETA, `${world.folderOf("beta-2-builder-1", BETA).code} after a build of the copy with git clone --bare`],
+				[ALPHA, `${world.folderOf("alpha-3-builder-1").code} after git fetch`],
 			],
 			others.join("\n"),
 		);

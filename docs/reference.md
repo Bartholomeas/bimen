@@ -137,9 +137,9 @@ To stop new runs with no update, drain the machine by hand: `touch <runs folder>
 | `bimen watch [--config <file>] [--machine <name>] [--places <a,b>]` | Runs the loop of this machine. |
 | `bimen watch pause [--config <file>]` | Pauses new starts on this machine. Current runs finish as usual. The pause survives a watch restart. |
 | `bimen watch resume [--config <file>]` | Clears the operator pause. A maintenance drain still blocks new runs. |
-| `bimen doctor [--repo <owner/name>] [--engine] [--json]` | Checks this machine and its repositories. `--engine` asks the model one short question. |
+| `bimen doctor [--repo <owner/name>] [--engine [<name>]] [--json]` | Checks this machine and its repositories. `--engine` asks the default engine and each [engine profile](#choose-an-engine-for-one-issue) one short question. `--engine <name>` asks only that profile. An engine check failure exits 1. |
 | `bimen doctor --setup` | [Preview the next setup step](setup/preview.md) offline. No changes or readiness check. |
-| `bimen doctor --inbox [--json]` | Lists pending owner decisions across this machine's configured repositories. Reads GitHub but never answers. |
+| `bimen doctor --inbox [--repo <owner/name>] [--json]` | Lists pending decisions, unclaimed issues, and legacy ref warnings. Reads GitHub but never answers. |
 | `bimen doctor --capacity [--json]` | Reads local slot use only. No ordinary checks, GitHub requests or changes to the machine. |
 | `bimen doctor --readiness <absolute fixture path> [--json]` | Explains prerequisites for one synthetic job. No live probes or project checks. |
 | `bimen repo add <owner/name> [--review <rule>] [--merge <rule>] [--no-prepare] [--anyway] [--yes]` | Adds a repository, creates its labels and offers the prepare pull request. With `--no-prepare` it opens no pull request. It uses your `gh` login if available, otherwise the builder App. |
@@ -158,17 +158,22 @@ On GitHub:
 
 ### Check proposed issue labels
 
-Use `bimen doctor --admission run:mac role:builder --json` before assigning work. Pass the proposed labels separately (up to 100); omit `--json` for a short line. `served` (exit 0) means only that the labels match a place in the local configuration on disk. A stopped, held, unsupported, conflicting, missing or unserved request, or an unreadable configuration, exits 1. Bad command usage exits 2. A proposed `role:researcher` is unsupported. Do not remove it to get a builder: that changes the intended access. No issue is read or changed. This does not inspect the running watch, capacity, permissions or any other machine.
+Use `bimen doctor --admission run:mac role:builder --json` before assigning work. Pass the proposed labels separately (up to 100). Omit `--json` for a short line. `served` (exit 0) means the local configuration on disk serves the place and any named engine profile. A stopped, held, unsupported, conflicting, missing or unserved request, or an unreadable configuration, exits 1. `unserved-engine` means this machine serves the place but does not define the profile. `conflicting-engines` means more than one `engine:` label. Bad command usage exits 2. A proposed `role:researcher` is unsupported. Do not remove it to get a builder: that changes the intended access. No issue is read or changed. This does not inspect the running watch, capacity, permissions or any other machine.
 
 ### See what needs a decision
 
-Run `bimen doctor --inbox` to see the oldest outstanding questions first, or add `--json` for a private report. This is an explicit GitHub read using your existing `gh` login on GitHub.com. The command uses the configured builder App's identity to recognize questions. It does not open its signing key, use its access in place of yours, run an engine, post an answer or change a label. **Reading is not replying.** A comment on a held issue from an authorized account can release the hold and spend another attempt.
+Run `bimen doctor --inbox` for all configured repositories or `bimen doctor --inbox --repo octo/alpha` for one. Add `--json` for a private report. The oldest outstanding questions come first. The command reads GitHub.com using your existing `gh` login. It uses the configured builder App's identity to recognize questions, but it does not read the App's signing key or use its access in place of yours. It never runs an engine, posts an answer or changes a label. A comment on a held issue from an authorized account can release the hold and spend another attempt.
 
 Follow the link to read the original question. The report shows a decision category, wait time, recorded attempt counts and the question's own commit when available. Reviewer attempts are not a count of rejections. An unconfirmed entry links only to the issue. No issue or comment prose is copied into the report.
 
 For `publication-failed`, the inbox shows the builder's `ready` or `ready-fast` handoff and attempt number only when the question's own run mark confirms them. In JSON, `readyBuilderHandoff` holds `outcome` and `attempt`, or is `null` without that evidence. A missing `questionCommit` stays unknown. Neither the handoff nor an existing PR proves that the intended revision reached GitHub.
 
-Two inventories must agree within two minutes. This is not an atomic snapshot. Exit 0 means the configured scope was checked; exit 1 means incomplete evidence, including missing access, changed history or more than 100 decisions. An incomplete report with no rows does **not** mean the queue is empty. Exit 2 means invalid arguments. Recheck the issue itself before answering.
+Two findings are separate from decisions (`items` in JSON):
+
+- `unclaimed` links to open `run:*` issues waiting **more than 30 minutes** without `needs-owner`, `stop` or a current lock ref. A new run label, reopening, release from a hold or a recorded run end restarts the wait. An ordinary comment does not. This checks for a claim, not whether a machine can start a run. An issue whose `engine:<name>` no machine defines waits here too: check its labels with [`--admission`](#check-proposed-issue-labels) on each machine.
+- `warnings` reports `legacy-refs` counts per repository for `refs/limen/runs/*` and `refs/limen/trees/*`. A lock under `refs/limen/lock/` is not a legacy ref. The command changes no refs.
+
+Two inventories must agree within two minutes. This is not an atomic snapshot. Exit 0 means the requested scope was checked, even if there are warnings. Exit 1 means incomplete evidence, including missing access, changed history or more than 100 rows in any list. An incomplete report with no rows does **not** mean the queue is empty. Exit 2 means invalid arguments. Recheck the issue itself before answering.
 
 ### Inspect local capacity
 
@@ -179,7 +184,7 @@ Two inventories must agree within two minutes. This is not an atomic snapshot. E
 - `liveBuilders` and `liveReviewers` count unfinished records whose PID responds. `unfinishedWithoutLiveEngine` counts those whose PID is gone. They may await publication. A local end marker excludes a record but proves nothing about GitHub.
 - `physicalHeadroom` is the configured ceiling minus both live counts, never below zero. It can be positive during a drain or with no watch. `eligibility` is always `not-checked`: the report knows neither the queue nor a pause in watch memory.
 
-Exit 0 means the read was complete, not that a run can start. Exit 1 means evidence was uncertain: see `diagnostics`. Unknown numbers are `null` in JSON. An incomplete inventory withholds the counts, and any uncertainty withholds headroom. Only `--json` goes with `--capacity`; other combinations exit 2. The scan covers at most 2,000 entries in the runs folder, including hidden entries. A missing or unreadable run record makes the inventory incomplete.
+Exit 0 means the read was complete, not that a run can start. Exit 1 means evidence was uncertain: see `diagnostics`. Unknown numbers are `null` in JSON. With an interrupted start (run folder with a record directory but no `local.json`) or a truncated scan, the reported counts are lower bounds only. Other unreadable evidence withholds the counts. Any uncertainty withholds headroom. Only `--json` goes with `--capacity`; other combinations exit 2. The scan covers at most 2,000 entries in the runs folder, including hidden entries. A missing or unreadable run record makes the inventory incomplete.
 
 ### Explain a job's prerequisites offline
 
@@ -221,7 +226,7 @@ If the parent promise changes what would pass review, put that part in the trust
 
 > Test private dependency copies at r12. Leave startup policy alone. Fresh runs need no second install. Both roles pass `npm run check`. A builder write leaves the reviewer copy unchanged.
 
-In the [paired test](../test/watch-assignment.test.ts), “See #5” alone left both roles without the goal or example. Stating them on the issue put them in both initial tasks, even without a visible parent. A changed parent or conflicting sibling title cannot expand the assignment. If it leaves a real choice unresolved, ask the owner which result matters.
+In the [paired test](../test/watch-assignment.test.ts), “See #5” alone left both roles without the goal or example. Stating them on the issue put them in both initial tasks. A changed parent or conflicting sibling title cannot expand the assignment. If it leaves a real choice unresolved, ask the owner which result matters.
 
 ### Inspect private run feedback
 
@@ -248,6 +253,15 @@ This offline diagnostic reads only local records. Keep its JSON private. Excerpt
 
 Set `LIMEN_RESERVE_GIB` (default `0`) and `LIMEN_RESERVE_PERCENT` (default `5`, maximum `98`) in the watch environment before startup. Use nonnegative whole numbers of at most nine digits, no leading zeros, at least one positive. For example, `LIMEN_RESERVE_GIB=100 LIMEN_RESERVE_PERCENT=5` keeps the greater of 100 GiB or 5%. An unreachable floor keeps the machine paused. Slot headroom alone is not permission to start.
 
+### Share Git history between runs
+
+The watch keeps a local Git cache in `<runsFolder>/.repositories`. Every run gets an independent repository. Where the filesystem supports copy-on-write cloning, the run's initial Git objects share disk space with the cache. Otherwise the watch makes a full copy. Writes or deletions in a run do not change another run's repository or the cache. No setting is required.
+
+- The watch leaves old caches where they are. It does not migrate or delete them. The first run without a cache in the new location fetches the repository afresh.
+- `du` can count shared space once per copy. A `git gc` or `git repack -a` in a run can rewrite its copy of the object history and use more disk.
+- A run can read cached objects from its own repository, including commits whose branches were deleted. Rotate a secret if it has been committed.
+- Workspace cleanup does not delete `.repositories` or `.shared`.
+
 ### Preview workspace retention
 
 From the checkout, point this standalone diagnostic at the watch's runs folder. It requires an explicit absolute path with no symbolic links. It does not read the configuration, contact GitHub or authorize a deletion.
@@ -256,15 +270,17 @@ From the checkout, point this standalone diagnostic at the watch's runs folder. 
 LIMEN_RUNS_DIR=/absolute/path/to/runs node bin/retention-preview.ts
 ```
 
-Add `--inventory-only` to skip tree sizing and prioritize coverage. `coverage` counts recognized names, unmatched visible entries and hidden entries visited. `unmatched` contains only opaque IDs and reasons; do not assume these entries are disposable. Check `truncated` and `rootChanged` before reconciling counts. A missing `work` directory does not imply a missing record. `receipt` distinguishes absent proof, unsupported format, mismatch, unavailable source, unreadable proof and verification. `not-checked` means another reason prevented a check. A missing receipt after an attempted creation or for a reviewer is not a publication failure.
+Add `--inventory-only` to skip tree sizing and prioritize coverage. `coverage` counts recognized names, unmatched visible entries and hidden entries visited. `unmatched` contains only opaque IDs and reasons; do not assume these entries are disposable. Check `truncated` and `rootChanged` before reconciling counts. `absent` means `work/` was missing at inspection, not that the record was missing.
 
 The JSON separates estimated `work` bytes from `record` bytes. `partial` means the estimate is incomplete, `null` means unknown. Totals count regular file lengths, not space you could reclaim: hard links, sparse files and copy-on-write can share or avoid storage. Each row identifies the issue, role and attempt. `id` is the first 12 hex digits of SHA-256 of the run folder name.
 
-**This diagnostic never returns cleanup candidates.** `publication: "confirmed"` means the host recorded a successful builder publication for this attempt and commit. A failed evidence read, older run, ambiguous publication or replay that skips the commit-specific comment can leave `"unproven"` even when the PR exists. Neither value says whether GitHub still holds the work or the checkout has local changes. `overAgeMs` and `markerAtLeast48h` describe the local `over` marker; they do not control cleanup.
+**This diagnostic never returns cleanup candidates.** `publication: "confirmed"` means the host recorded a successful builder publication for this attempt and commit. A failed evidence read, older run, ambiguous publication or replay that skips the commit-specific comment can leave `"unproven"` even when the PR exists. Neither value says whether GitHub still holds the work or the checkout has local changes. `overAgeMs` and `markerAtLeast48h` describe the local `over` marker. They do not control cleanup.
 
-### What can actually expire?
+### Workspace cleanup
 
-Cleanup can remove `work/` from a closed, successfully published run. It preserves `record/`, including sessions. The watch checks for recoverable Git history, local changes or unknown data, live processes, issue holds and pending publication. `cleanup: { "work": true }` opts new runs into automatic cleanup after publication; it is off by default and changes take effect after watch restart. The [disk reserve](#disk-reserve-for-new-work) operates independently.
+`cleanup: { "work": true }` opts new runs into automatic cleanup after publication. It is off by default and changes take effect after watch restart. Watch checks for recoverable Git history, local changes or unknown data, live processes, issue holds and pending publication before removing `work/`. The [disk reserve](#disk-reserve-for-new-work) operates independently.
+
+After a verified PR merge, Watch keeps the remaining run directory for at least 72 hours. It removes the directory, including raw sessions, only after confirming the published commit belongs to the merged PR and saving a complete Maestro Primo summary in `<runsFolder>/.analytics/<id>.json`. A closed issue alone is not enough. Missing or incompatible Maestro Primo, incomplete usage or conflicting summaries leave the record in place. Analytics still shows the last 30 days. Back up raw sessions separately if you need replay.
 
 ```sh
 bimen cleanup status --json
@@ -325,9 +341,12 @@ Setting both fields lets watch check the pinned default builder at most once an 
 | `repositories` | The repositories whose issues this machine runs. `bimen repo add` adds one. To remove one, delete it here. | none |
 | `machine` | The name of this machine. The lock and the origin line of each run name it. | the short host name |
 | `places` | The places that this machine serves. An issue with `run:<place>` runs on a machine with that place. | the machine name, and `mac` or `linux` |
-| `engine` | The provider, model and thinking of a run. Also, when the Claude bridge is not where Limen looks for it: `bridge`, the absolute path of the folder of its package, and `bridgeProviders`, the list of the providers that need it. | `pi-claude`, `claude-opus-5-5`, `high`; the package `pi-claude-bridge` in `~/.pi/agent/npm/node_modules`, for the provider `pi-claude` |
+| `engine` | The provider, model and thinking of a run. Also, when the Claude bridge is not where Limen looks for it: `bridge`, the absolute path of the folder of its package, and `bridgeProviders`, the list of the providers that need it. `extensions` lists absolute paths of Pi packages to load, for a provider that comes from a package. | `pi-claude`, `claude-opus-5-5`, `high`; the package `pi-claude-bridge` in `~/.pi/agent/npm/node_modules`, for the provider `pi-claude`. Install it once with `pi install npm:@vanillagreen/pi-claude-bridge` |
+| `engines` | Named engine profiles that an issue can [choose with a label](#choose-an-engine-for-one-issue). | none |
 | `limits` | The budgets of the loop. `stallMs`: a run whose engine writes nothing for this time ends as died. `mostRunMs`: a run older than this ends as died. `leaseMs`: after this time with no renew, another machine takes a run over. A file that still names `accountWaitMs` or `mostDeathsInARow` is wrong: both fields are gone. | tick 15 s, lease 5 min, stall 15 min, run time 60 min, 2 runs at one time, 2 review rounds, 8 runs for one request on an issue |
 | `pushOnEvents` | Repositories whose run branch is pushed when it moves, not at each renew. | none |
+| `taskOwnerIds` | The one person whose issues can start runs in a repository, as a numeric GitHub id: `{"octo/site": 4711}`. Get it with `gh api users/THEIR_LOGIN --jq .id`. Keys must match the full entries in `repositories`. A repository that is not private [needs it](limitations.md#reports-and-tasks). | none: in a private repository, each person with write access |
+| `targetBranches` | [Separate development branches](#a-separate-development-branch) for standalone issues in private repositories. Keys must match the full entries in `repositories`. | GitHub default |
 | `traceProjects` | [Group repositories for attempt reporting](#optional-traces-for-langfuse). | lowercase `owner/repo` |
 | `sandbox` | `sandbox-exec` on macOS, `bwrap` on Linux, or `none`. | the sandbox of the platform |
 | `readOnlyFolders` | Folders in your home folder that a command of a run may read. When Node is installed in your home folder (nvm, fnm, asdf, mise, volta), list the folder of that install: `bimen doctor` names it when `node` does not run in the sandbox. | none |
@@ -335,6 +354,74 @@ Setting both fields lets watch check the pinned default builder at most once an 
 | `machServices`, `localSockets` | On macOS, Mach services and Unix sockets that a command of a run may reach. Each one opens the sandbox. | none |
 | `commandVariables` | Environment variables for each command. The first message names variables without copying their values. Commands still receive the values. Put no secret here. | none |
 | `runsFolder` | The folder of the runs. A folder outside the home folder works better with the sandbox. Its folder `.shared` is the default location for the npm cache and Playwright browsers. Startup reports which defaults apply after overrides, not whether the cache is warm. Delete it when it is too large and no run lives. | `~/.local/share/limen/runs` |
+
+### A separate development branch
+
+If `main` deploys production, leave it as GitHub's default and direct standalone issues to an existing, trusted integration branch. This is a **machine** setting, not a field in the repository rule. Shared specification drafts require the repository default branch. Limen holds them before starting work if a non-default target is configured. It does not silently use the default instead. For example, these two fields belong in the same machine configuration:
+
+```json
+{
+  "repositories": ["octo/site"],
+  "targetBranches": {"octo/site": "staging"}
+}
+```
+
+1. Prepare `staging` by hand. Require `{"review":"always","merge":"owner"}` in its `.github/limen.json`. Add the project's usual `context` if needed. Protect both branches on GitHub. Give only trusted people access to the project and run branches. No worker should have production credentials.
+2. Before adding or changing the route, drain every eligible worker, settle open PRs and unpublished work, and verify that **all** readers support the setting. Use the same target on every worker for this repository. An unconfigured machine still uses GitHub's default. Do not mix versions or remove the target while leaving the project enrolled. Keep the watch stopped during setup.
+3. Set both fields together, preserving other registrations. Use an exact branch name such as `staging` or `integration/next`, not a revision, `refs/heads/…` or `run/…`. Preview `bimen repo add octo/site --no-prepare` to check labels. Setup PRs are refused for configured targets. Verify `bimen doctor --repo octo/site` shows the expected default, target revision, rule and project text. Restart with the reviewed configuration. Changes to a target are not hot-switched.
+4. First verify on a disposable project. A fresh builder branches from `staging`; a repair or reviewer checks out `run/N`. Both use project instructions from the selected base. Confirm the PR points to `staging`, the review matches the PR head, and the change waits for a human even after approval. Verify `main` did not move. A human merge to `staging` can trigger that branch's own deployment. Release to production separately.
+
+A missing target, a target that becomes the default or a missing or incompatible rule stops work rather than redirecting it. Inspect the watch output before retrying. This is not a GitHub access control: Apps with Contents write are still powerful, and GitHub can change between a read and a write. If a target is retired, remove the repository and mapping together after draining it.
+
+### Choose an engine for one issue
+
+Name the engines of a machine in `engines`. `engine` stays the default.
+
+```json
+{
+	"engine": { "provider": "pi-claude", "model": "claude-opus-5-5", "thinking": "high" },
+	"engines": {
+		"deep": {
+			"provider": "example",
+			"model": "example-large",
+			"thinking": "high",
+			"extensions": ["/opt/pi-packages/example-provider"]
+		}
+	}
+}
+```
+
+1. Give the profile a name that says what it is for, not a model version: you can change the model later and keep the label. Use letters, digits, `_`, `.` and `-`. `provider`, `model` and `thinking` are required. `bridge` and `bridgeProviders` work as in `engine`.
+2. If Pi answers `Unknown provider`, the provider comes from a Pi package. A run loads no package by itself, so list its absolute path in `extensions`. The package runs outside the sandbox with your account. List only code you trust, and never a path inside `writableFolders`: the configuration is refused.
+3. Run `bimen doctor --engine deep`. It asks the model one question, which may cost money. It also says whether [the provider's own tools](#a-new-provider) are off, on or unknown.
+4. Restart the watch. It creates the label `engine:deep` in each repository it serves. `bimen repo add` creates it too.
+5. Add `engine:deep` to an issue **before** the `run:<place>` label, because work can start immediately.
+
+The builder and the reviewer of the issue both use the profile. The comment that ends a run names it, for example `example/example-large high (engine:deep)`. A label changed during a run applies to the next run.
+
+Only a machine that serves the place **and** defines the profile claims the issue. Otherwise the issue waits, with no comment. Two `engine:` labels on one issue get `needs-owner`: keep one, then answer or remove `needs-owner`. An older Limen refuses a configuration with `engines`: update the machine first, and remove the field before a rollback.
+
+### Gemini
+
+Use the Pi package [`pi-antigravity-acp-provider`](https://www.npmjs.com/package/pi-antigravity-acp-provider), version 0.1.24 or later. Sign in once in Pi, then list the absolute path of the package in `extensions`, with the provider `antigravity-acp`.
+
+A run turns off Antigravity's own commands, edits and web tools, and leaves the MCP servers of your Gemini settings out. The model works only with the guarded tools of the run. Gemini in your own Pi sessions stays as you set it. With an older version these tools stay on, outside the sandbox, and `bimen doctor --engine` warns.
+
+Antigravity ends each tool call after three minutes, so a command of such a run stops after 150 seconds. The model runs longer work, such as a slow build, as a background job.
+
+### A new provider
+
+Some providers start an agent that has tools of its own. Those run with your account, outside the sandbox. `bimen doctor --engine` says what Limen knows about each engine:
+
+| It says | A run |
+|---|---|
+| off | uses only the guarded tools |
+| unknown | starts, and nobody showed what the provider can do on its own. Don't give it work that you would not run without a sandbox |
+| on | is refused for a new engine, with what to change. Claude and Gemini still start |
+
+An unknown provider becomes known with a change to Limen and a private test with a real model. That test is not in this snapshot.
+
+If a provider still makes a tool call outside Pi, the record of the run shows it: look for `limen-tool-call-outside-pi` in `record/engine.jsonl`.
 
 ### Check what a watch accepted
 
@@ -346,6 +433,34 @@ After an approved edit, check the startup line and later `config:` lines locally
 - **Unknown.** A matching `watchCommit` identifies startup code, not settings. [Capacity](#inspect-local-capacity) can show spare room under the new ceiling while the watch enforces the old one. Neither a file hash nor silence proves a match.
 
 After a restart, replacement or rollback, check the new lock holder from its own startup, even on the same build. If evidence is missing, stale or partial, including on older installations, leave the result unknown. Verifying more would require that watch to compare its effective settings with the approved change and report only differences by field. Check grants for the particular start.
+
+### Optional native web research on macOS
+
+Off by default. On a dedicated, trusted Mac, the operator can enable `web_search` (Brave snippets) and `firecrawl_read` (one page as Markdown) for **every repository**, for both unattended roles using `sandbox-exec`. Do not opt in if even one project may not use this account's quota. Project policy still applies. Prompts cannot ensure a query contains no private information. Queries go to Brave, URLs go to the configured Firecrawl service and destination, and arguments and results can appear in process listings and run records. Treat results as untrusted text, not instructions. Cite pages actually read separately from search results.
+
+On macOS, `bimen doctor` shows **Web research** once per machine. Disabled means no approval. Enabled means both approved clients passed local checks for unattended `sandbox-exec` runs. An invalid approval or a missing or untrusted client produces a warning with a fix. This check does not run either client, test credentials or contact a provider.
+
+The extension runs only the two reviewed Nix clients, outside the shell, with fixed argument forms, no inherited environment, no shell interpolation and `/` as working directory. It does not expose a new listener, command, credential or readable folder to the sandbox. Limen does not include these clients: you provide them, and without them the tools stay off. The clients must already have private host setup. Verify independently that neither credential directory is readable or writable by runs. Only pin reviewed builds of `brave-search` and `firecrawl-local` that enforce private file checks, authenticated transport, public destinations and bounded responses. The Firecrawl service must enforce public addresses after DNS resolution, reject redirects and restrict rendering. Never grant a generic downloader in its place.
+
+Under the **hidden Limen data directory** (not a checkout, run, shared folder or config), create a user-owned `web-research` directory (0700). In that directory atomically install `approval` (0600, regular file, no links). Exactly three LF-terminated lines: `all-sandboxed-repositories`, then the full physical Nix store path to `brave-search`, then that of `firecrawl-local`. Use the reviewed `/nix/store/<32-character-hash>-<client>/bin/<client>` paths, not profile links. Keep the packages rooted. **No keys here.** Missing approval leaves the tools off. Remove `approval` to stop subsequent calls; this does not recall in-flight requests. Start a new run to discover newly enabled tools. A grant alone does not install a compatible release.
+
+Each engine can attempt 12 searches and 24 reads. All runs on the Mac share 100 searches and 200 reads per UTC day; failed starts count. Search starts are spaced by 1.1 seconds and page reads by six seconds. Other Macs can still contend for the same provider. Do not retry in a loop. The private directory also holds per-client counts, timestamps and lock files; preserve these during grant changes. No queries or page contents are stored in the counters. Each client invocation has a 28-second limit, 1 MiB output buffer and 32,000-character result cap. Read a public HTTPS DNS URL without credentials, port, query or fragment. No retry or fallback client.
+
+For acceptance use disposable runs of both roles. Verify a public search and a known page, shell isolation, and withdrawal after removal. A host CLI check or a model's description alone is not evidence that a worker can use a tool.
+
+### Optional Meshy on macOS
+
+Off by default. This is a **paid, machine-wide** grant to both unattended roles using `sandbox-exec`. Use a dedicated account on a trusted Mac only if every repository may spend credits, send prompts and checkout images to Meshy, and use that account's assets by task ID. A later run can resume with a known ID; it cannot list tasks. Arguments, IDs and results can appear in run records. Do not send private material. The account's spending limits apply; Limen adds no spending cap.
+
+1. In the watch's hidden Limen data directory (normally `~/.local/share/limen`), create `meshy` owned by the operator, mode `0700`. Use a physical path without symlinks. Keep it outside run, shared and shell-accessible folders. Do not install on a machine with unsandboxed workers.
+2. Install two operator-owned regular files there, each mode `0600`, no links, at most 512 bytes. Replace them atomically. Put just the API token in `key` (at least 16 characters, optional final LF, no `Bearer` prefix). Install `approval` last: exactly `all-sandboxed-repositories` followed by one LF. Never put the key in Git, command arguments, configuration, environment variables or tool inputs. The host extension sends it only as a bearer header to `https://api.meshy.ai`. No CLI or browser login is needed.
+3. Run `bimen doctor` in the same environment. The Mac **Meshy** line says Disabled without approval, Enabled after local checks, or warns with a fix for invalid setup. This makes no Meshy request and cannot verify credentials, credits or connectivity. Start a new run to discover the tools. Remove `approval` to stop later calls, then remove `key` to uninstall. This does not cancel in-flight calls or tasks already accepted.
+
+Each engine has **6 generation, 120 status and 24 download attempts**. Bad inputs and provider failures count. One call at a time per tool, with a 30-second network deadline per call. A timeout after sending a creation may still cost credits. Check for the task before repeating it.
+
+- `meshy_generate` starts one [v2 task](https://docs.meshy.ai/en/api/migrate-to-v2) and returns its ID. Use `text-to-3d` with `prompt` or `image-to-3d` with `image` (relative PNG or JPEG, up to 8 MiB). For a finished model, use [rigging](https://docs.meshy.ai/en/api/v2/rigging) with `input_task_id`. For [text-to-motion](https://docs.meshy.ai/en/api/v2/text-to-motion), supply `prompt` and `duration` (2–10 seconds in half-second steps; Swift, not the region-restricted Prime). For [animations](https://docs.meshy.ai/en/api/v2/animation), supply `rig_task_id` and either a library `action_id` or `motion_task_id`. Prompts are limited to 400 characters. No URL inputs.
+- `meshy_status` takes `id`. Poll at least ten seconds apart. On `SUCCEEDED`, choose a name from `files`: GLB or FBX models, rigs, walks, runs and animations, or standalone BVH/FBX motion.
+- `meshy_download` takes `id`, `file` and an existing checkout `folder`. It rereads the task, then saves one file up to 64 MiB from a [signed asset URL](https://docs.meshy.ai/en/api/asset-retention) on `assets.meshy.ai`, without credentials or redirects. No overwrite. Use relative paths without links or dot components; start each component with an ASCII letter, digit, `_` or `-`, then those characters, spaces or dots. Check untrusted files before committing.
 
 ### Optional local second opinion
 
@@ -376,6 +491,38 @@ Use the full repository name, a model ID with at most one namespace separator an
 **Operator canary:** after review, use a trusted test repository and a dedicated revocable key. Ask a new builder to send only `Reply with the word cedar.` Confirm a single authenticated request to the intended model and a labelled text result. Check that neither a sibling repository nor a reviewer has `ask_local`, and that the key is absent from records and shell variables. Do not paste the key into a task or diagnostic. An invalid or unmatched grant leaves the tool out; a grant exposed by a sandbox path stops the start.
 
 **Rollback:** remove the file before the next start. Active builders keep their startup grant. Revoke the key at the service for immediate cut-off, and stop affected runs if necessary. No watch restart is required.
+
+### Optional local scouts
+
+`local_scout` is off by default. It sends up to three read-only scouts on a private local model through the checkout and gives their reports to the run as untrusted evidence. The run still reads, decides and edits by itself. **Whether this makes runs better is not proven**: compare matched runs before you widen it.
+
+Meet the conditions of the [local second opinion](#optional-local-second-opinion) first; the server, the address and the file rules are the same. Then put `local-scout.json` in the same hidden folder, with a mode of `0600` or `0400`:
+
+```json
+{
+  "repositories": ["octo/alpha"],
+  "roles": ["builder"],
+  "address": "100.64.5.6",
+  "serverName": "machine.example.ts.net",
+  "model": "mlx-community/Qwen4-35B-A3B-6bit",
+  "key": "<dedicated bearer token>"
+}
+```
+
+| Field | Default | Range |
+|---|---:|---:|
+| `reasoningEffort` | `high` | `none`, `low`, `high`, `xhigh` |
+| `maxCalls`: scouts in one run | 6 | 1 to 12 |
+| `maxParallel`: scouts in one call | 3 | 1 to 3 |
+| `maxToolCalls`: reads and searches of one scout | 20 | 1 to 25 |
+| `timeoutMs`: time of one scout | 60000 | 5000 to 120000 |
+| `sharedConcurrency`: scouts at one time, all runs of this user on this machine | 6 | 1 to 32 |
+
+An unknown field, a wrong value, another repository or another role gives no tool. Remove the file to turn scouts off for the next run. The limits count on one machine only: add them up over the machines that share one server.
+
+**What crosses the boundary:** the server gets the question and the text that a scout reads in the checkout, also from files that Git ignores. A scout has no shell, no network tool and no write. It cannot leave the checkout, and it says when a search skipped a file. The report goes to the engine and its provider. A failed, busy or late scout gives no report, and the run goes on.
+
+The record of the run keeps the counts, the question and the report in `local-scout.jsonl`. With Langfuse on, each scout is a `limen.local-scout` generation under its attempt, with the local model, its tokens and no cost. The tokens of the engine stay apart.
 
 ### Optional traces for Langfuse
 
@@ -411,7 +558,7 @@ LIMEN_LANGFUSE_SECRET_KEY=<synthetic-secret>
 
 Use the full trace URL, without a login, query or fragment. Use HTTPS. Plain HTTP is accepted only at `127.0.0.1` or `[::1]` for local tests. The watch sends the secret as a Bearer token and the project ID in `langfuse-project-id` (ingestion version 4). Never put these variables in the repository, `commandVariables` or Pi's environment. To disable export, unset all three and restart the watch. An incomplete configuration disables export and prints a warning.
 
-Each completed attempt offers one `limen.attempt` agent span with the issue session, repository, issue number and title, run ID, build SHA, attempt number, machine, role, time, outcome, provider and model when known, and secret-scrubbed task prompt and output/handoff summary. A handoff is not a merge. GitHub is the record: the watch does not wait for delivery, retry or backfill. Look for `Langfuse export dropped:` in the watch log.
+Each completed attempt offers one `limen.attempt` agent span with the issue session, repository, issue number and title, run ID, build SHA, attempt number, machine, role, time, outcome, provider, model and engine profile when known, and secret-scrubbed task prompt and output/handoff summary. A handoff is not a merge. GitHub is the record: the watch does not wait for delivery, retry or backfill. Look for `Langfuse export dropped:` in the watch log.
 
 One host worker handles up to four offers across all repositories. Before handling another attempt, the watch consumes any queued worker replies without waiting. `draining (not submitted)` means an older export still lacks a reply after its deadline. `full` and `not submitted` mean no send. `delivery unknown` means the receiver may have accepted the trace. `closed` means this watch will make no more offers to the worker. A worker failure affects tracing only.
 
@@ -475,7 +622,7 @@ Use compact UTF-8 JSON objects, one per line as produced by `JSON.stringify`, LF
 
 ## Rule of a repository
 
-`.github/limen.json` on the default branch sets who reviews and who merges.
+`.github/limen.json` on the selected base (the default branch unless [a development branch](#a-separate-development-branch) is configured) sets who reviews and who merges.
 
 ```json
 { "review": "always", "merge": "approved", "method": "squash", "context": ["spec/vision.md"] }
@@ -501,7 +648,47 @@ One gate decides the next step of each open pull request of a run, under each ru
 
 A passing result can be remembered while a PR waits. Immediately before a merge, the host confirms the clean head, rereads its check runs and commit statuses, then confirms the branch tip. A pending, failed or unreadable result stops the merge request. The request names the exact head. These reads and the write are not atomic; GitHub enforces its own protections when it receives the request.
 
-When the pull request has a conflict with the base branch, is behind the base, or has a failed check, code starts a builder run to fix it. No comment from you is necessary. The first message of that run holds what GitHub reports: the merge state, and the name, the conclusion and the link of each failed check. A review that asks for changes starts a builder run in the same way, with the text of the review. A repair can end ready with no new commit, for example when only a person can fix the check. When the run that ended ready before it left the same head, and no new comment or review came between the two, code starts no other run for that blocker: it sets `needs-owner` and asks you. A request of a person pays for at most 8 runs on an issue, and then Limen sets `needs-owner`. A new head gets its checks and its review again before the merge. When a builder run dies, code merges nothing and starts no review until the next builder run ends ready. When the gate has nothing to fix, a review starts when one is due, and then code merges by the rule.
+A conflict with the base, a branch behind the base, a failed check that a code change can fix, or a request for changes can start a builder repair without a comment. The repair receives the merge state and the failed checks' names, conclusions, links, and available annotations, or the review text.
+
+If every failing job never started, was cancelled, or timed out, Limen asks the owner to rerun the checks. Limen never reruns a job itself. If a repair leaves the same head and no new comment or review arrived, Limen asks instead of retrying the same blocker. If the check still fails, removing `needs-owner` alone can put it back. A new head gets fresh checks and review. A request can pay for at most eight runs by default.
+
+## Wake a bot
+
+A private repository can tell a bot when an issue needs a person, and when a pull request of a run is merged. A GitHub workflow sends one HTTPS request. Your machines hold no address.
+
+1. Copy [`limen-wake.mjs`](../templates/repository/limen-wake.mjs) to `.github/` and [`limen-wake.yml`](../templates/repository/limen-wake.yml) to `.github/workflows/` on the default branch. Use your own login: the Limen Apps cannot write workflows.
+2. In the repository settings, create the environment `limen-wake` and limit it to the default branch.
+3. Add the secrets `LIMEN_WAKE_URL` (an `https://` address) and `LIMEN_WAKE_AUTH` (`Bearer ` and the token). This is the default bot.
+
+The request holds the title of the issue, one line of the reason, the author and a link. Anyone who runs the bot can read them.
+
+### Work with friends
+
+**Each person can have their own bot. The person who opened the issue decides which bot hears about it.** Without a bot of their own, the default bot gets the wake, as before. A wake never goes to two bots.
+
+1. Give the person access to the repository. In a private repository without `taskOwnerIds`, anyone with write access can start runs on your machines and spend your model account.
+2. Find their numeric GitHub id. It stays the same when they rename the account:
+
+   ```sh
+   gh api users/THEIR_LOGIN --jq .id
+   ```
+
+3. Add two secrets to the environment `limen-wake`, with that id at the end: `LIMEN_WAKE_URL_4711` and `LIMEN_WAKE_AUTH_4711`. `gh` asks for each value and does not show it:
+
+   ```sh
+   gh secret set LIMEN_WAKE_URL_4711 --env limen-wake -R OWNER/REPO
+   gh secret set LIMEN_WAKE_AUTH_4711 --env limen-wake -R OWNER/REPO
+   ```
+
+- **An agent that writes with your login counts as you**, so your bot hears about its issues.
+- **Set both secrets or none.** With only one, nothing is sent and the workflow run is red.
+- **When a person leaves**, delete both secrets and their access. Later wakes of their issues go to the default bot.
+- **Keep only secrets of bots in this environment.** The job can read all of them.
+- **To check a route**, open the workflow run `limen-wake`. It says `goes to the bot of the author of the issue` or `goes to the default bot`, and the HTTP status. An accepted request does not prove that the bot acted.
+
+## An issue that needs another one first
+
+Add GitHub's "blocked by" relationship, not just a mention or parent link. Waiting consumes no slot or attempt. See [queue order](how-it-works.md#queue-order) for standalone work and [one draft for a specification](how-it-works.md#one-draft-for-a-specification) for dependencies within a shared draft. An `@limen` comment does not bypass a native dependency. For a standalone issue, a builder can also report a same-repository prerequisite in its `blocked` handoff. Check the watch log if an assigned issue does not start.
 
 ## Labels and stops
 
@@ -535,6 +722,7 @@ For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `e
 | Label | Meaning |
 |---|---|
 | `run:<place>` | Starts a run on a machine that serves the place. One at most for each issue. |
+| `engine:<name>` | Runs the issue with that [engine profile](#choose-an-engine-for-one-issue), on a machine that defines it. One at most for each issue. With none, the machine uses its default engine. |
 | `review` | Asks for a review, when the rule is `review: label`. |
 | `fast` | Only a person with write access adds it to an issue. Use it for a small, safe change. It skips review even under `review: always`. A builder can ask for the same shortcut with `ready-fast`, unless the issue or pull request has the `review` label. Neither shortcut overrides `merge: owner` or the protection of the rule file, `AGENTS.md` and files of `context`. |
 | `needs-owner` | No run starts and nothing merges until you answer on the issue or remove the label. Code never removes the label for another reason. |
@@ -542,16 +730,19 @@ For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `e
 
 Both shortcuts require a successful check run or commit status on the current head, with no pending or failed checks. Limen checks again just before merging. If no checks ran or all were skipped or neutral, `ready-fast` follows the normal review rule and `fast` asks the owner once.
 
-`bimen repo add` creates these five kinds of label in a repository, and so does `bimen watch` when it starts to serve the repository. Code also reads the label `role:<role>` on an issue. No command creates it, and an issue needs none: a run on an issue is a builder.
+`bimen repo add` and `bimen watch` create the labels needed for the repository. Code also reads `role:<role>` on an issue. No command creates it, and an issue needs none: a run on an issue is a builder.
 
 Limen sets `needs-owner` when:
 
-- a run ends blocked, or a builder finds nothing to do;
+- a run ends blocked and names no prerequisite, or a builder finds nothing to do;
 - the request needs another run but has used its budget: 8 runs by default across all machines. Every run except `stopped` counts, including `continue` and a death before the first tool call. Your answer gives a fresh budget. While runs remain, a death delays the next attempt by 1, 3 and then 10 minutes, or not at all after another machine took over an expired lease;
+- the issue has more than one `engine:` label;
 - the reviewer asked for changes more times than `mostReviewRounds`;
-- the pull request still conflicts with the base, is behind it, or has failed checks when the runs of the request are used up, or after a repair that made no new commit;
+- the pull request still conflicts with the base, is behind it, or has failed checks after a repair made no new commit or after the request used its run budget;
+- every failing check never started, was cancelled or timed out;
 - the pull request is ready, and it changes a file that code never merges: you merge it by hand;
 - the publication failed, for example because the push was refused;
+- a [prerequisite](#an-issue-that-needs-another-one-first) of the issue cannot be met as it stands;
 - the project text of the repository cannot be built.
 
 The comment next to the label gives the reason. It mentions the person who asked. Your next comment on the issue is the answer: code removes the label and starts a run with your answer. You can also remove the label by hand. A label that you remove by hand gives no new budget of runs: a comment does. Only a comment of a person with write access counts. An agent that writes with your login counts as you.
@@ -561,14 +752,17 @@ The comment next to the label gives the reason. It mentions the person who asked
 - **The sandbox.** Each shell command and each file tool of a run works in a sandbox: `sandbox-exec` on macOS, `bwrap` on Linux. The sandbox holds the checkout, and a home and temp folder of the run. The network is open.
 - **No token in a run.** The sandbox holds no token that can write to GitHub. Code on the host pushes the branch, opens the pull request and writes each comment.
 - **Two Apps.** The builder App writes: it pushes, opens pull requests, comments, sets labels and merges. The reviewer App submits reviews. Neither App has `workflows`, `administration`, `secrets` or `actions`. A test fails if a manifest asks for one of these.
-- **The rule is out of reach of a proposed change.** Code reads the rule and project text from the default branch and leaves changes to those files for manual merge. Protect the base branch independently.
-- **GitHub holds the state.** A run that works is the Git reference `refs/limen/lock/<issue>`, and an ended run is one comment on its issue. A dead run starts again from the issue and the branch. A local end alone never authorizes [workspace expiry](#what-can-actually-expire).
+- **The rule is out of reach of a proposed change.** Code reads the rule and project text from the selected base and leaves changes to those files for manual merge. Protect the base branch independently.
+- **GitHub holds the state.** The Git reference `refs/limen/lock/<issue>` records a claim. An issue comment records the end of a run. A dead run starts again from the issue and the branch. Local `record/over` records the end of the run, not successful publication or [workspace cleanup](#workspace-cleanup) eligibility.
 
 ## Troubleshooting
 
+- **The record exists but `work/` is gone.** Check whether [workspace cleanup](#workspace-cleanup) was enabled or someone removed the workspace. Check the issue, branch and PR for the result. A local path in a handoff is not a lasting copy of an artifact.
+- **A workspace stayed after publication.** By default the watch keeps it. If automatic cleanup is enabled, check the cleanup preview, watch log and checkout for reasons it may be ineligible. Do not clear locks or remove an unfamiliar folder to make the inventory pass.
 - **You changed `config.json`, and the watch ignores it.** [Check what the watch accepted](#check-what-a-watch-accepted). One edit can add a repository while leaving a new limit waiting for a restart.
 - **A push is refused for a missing permission.** The watch keeps each App token until it has less than 15 minutes left. A token lives one hour, so one token can serve for about 45 minutes. A permission that you add to an App on GitHub is not in a token that the watch already holds. Restart the watch to get a new token. Also note that the Apps have no `workflows` permission by design, so a push that changes a file in `.github/workflows/` is refused.
-- **The watch says that this machine starts no run.** Two local runs in a row failed before their first tool call. This machine pauses new starts for 5 minutes, then 15, then 30 if failures continue. It resumes automatically. Restarting the watch clears the pause, not the request count. Check the `run-died` comment for the engine error. `bimen doctor --engine` asks the model one question to test the provider and login. If the request reached its limit, answer on the issue once the problem is fixed.
+- **The watch says that this machine starts no run.** Two local runs in a row failed before their first tool call. This machine pauses new starts for 5 minutes, then 15, then 30 if failures continue. It resumes automatically. Restarting the watch clears the pause, not the request count. Check the `run-died` comment for the engine error. `bimen doctor --engine` checks the default engine and each named profile. If the request reached its limit, answer on the issue once the problem is fixed.
+- **An issue has its `run:` label and no run starts.** Check the watch log for [prerequisite holds](#an-issue-that-needs-another-one-first) and confirm that the watch serves the place and any selected engine.
 - **An issue waits with `needs-owner`.** Read the comment next to the label. Answer on the issue only if you want a new run.
 - **The push succeeded but publication stopped.** Limen checks GitHub after a failed create and can retry the create once, without another build. Leave `needs-owner` set. Check the pull request against the writer, repository, branch, commit and base in the comment. Check closed pull requests too. If one closed during publication, decide whether to reopen it. Only if none exists, open one by hand from the verified commit. Never overwrite a moved branch. Complete the required checks and review, merge and close the issue by hand. If the watch reports a lost lock, check the current run first: only its holder may finish publication.
 - **The watch ends at once.** Exit code 3 means that no builder App is stored. Exit code 4 means that the configuration is wrong. Exit code 5 means that the lock of the runs folder failed. It can also end with code 0 when another watch runs on the same runs folder.

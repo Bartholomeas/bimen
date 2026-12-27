@@ -6,7 +6,7 @@ import { dispatch } from "../bin/dispatch.ts";
 import { ROLES } from "../extension/roles.ts";
 import { execOf } from "../host/exec.ts";
 import { fixedPromptOfTheRun } from "../host/run-folder.ts";
-import { instructionsText, repositoryText } from "../machine/repository-templates.ts";
+import { instructionsText, repositoryText, VERSION_OF_THE_INSTRUCTIONS } from "../machine/repository-templates.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { commitFiles, repositoryWith } from "./project-repository.ts";
 import { mergeTheOpenPullRequest, prepareWorld, writesToGitHub } from "./repo-prepare-world.ts";
@@ -48,7 +48,7 @@ test("a new Rust repository: the careful rule, the instruction file and AGENTS.m
 	const config = JSON.parse(readFileSync(world.configFile, "utf8"));
 	assert.equal(config.readOnlyFolders, undefined);
 	assert.deepEqual(config.repositories, ["octo/alpha", "octo/beta"]);
-	assert.equal(world.gh.calls.length, 16, world.gh.calls.map((call) => call.argv.join(" ")).join("\n"));
+	assert.equal(world.gh.calls.length, 17, world.gh.calls.map((call) => call.argv.join(" ")).join("\n"));
 	assert.equal(writesToGitHub(world).length, 4);
 	assert.equal(github.requests.length, 2);
 });
@@ -135,7 +135,7 @@ test("after the merge the repository is prepared: each file is unchanged and no 
 	const { code, script } = await again(world, []);
 	assert.equal(code, 0);
 	const shown = script.shown();
-	assert.ok(shown.includes("  .github/limen.md    unchanged: version 18\n"), shown);
+	assert.ok(shown.includes(`  .github/limen.md    unchanged: version ${VERSION_OF_THE_INSTRUCTIONS}\n`), shown);
 	assert.ok(shown.includes("  AGENTS.md           unchanged: it points to .github/limen.md\n"));
 	assert.ok(shown.includes("  Pull request   not needed: the repository is prepared\n"));
 	assert.equal(writesToGitHub(world).length, writes);
@@ -188,16 +188,18 @@ test("AGENTS.md that points to the instruction file already is left alone, and a
 	);
 });
 
-test("an older instruction file is offered an update and project text is kept", async () => {
-	const older = prepareWorld(github, { files: { ".github/limen.md": "# Limen\n\nVersion 0 of this file.\n" } });
-	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], older.parts), 0);
-	assert.ok(older.script.shown().includes("  .github/limen.md    update: version 0 to 18\n"));
-	assert.equal(older.contents.pullRequests[0]?.files[".github/limen.md"], instructionsText());
-	const ofTheVersionBefore = instructionsText().replace("Version 18 of this file.", "Version 17 of this file.");
-	const before = prepareWorld(github, { files: { ".github/limen.md": ofTheVersionBefore } });
-	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], before.parts), 0);
-	assert.ok(before.script.shown().includes("  .github/limen.md    update: version 17 to 18\n"), before.script.shown());
-	assert.equal(before.contents.pullRequests[0]?.files[".github/limen.md"], instructionsText());
+test("older Limen instructions are offered an update and project text is kept", async () => {
+	for (const version of [0, 17, 18]) {
+		const previous = instructionsText().replace(/^Version \d+ of this file\./m, `Version ${version} of this file.`);
+		const before = prepareWorld(github, { files: { ".github/limen.md": previous } });
+		assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], before.parts), 0);
+		const shown = before.script.shown();
+		assert.ok(
+			shown.includes(`  .github/limen.md    update: version ${version} to ${VERSION_OF_THE_INSTRUCTIONS}\n`),
+			shown,
+		);
+		assert.equal(before.contents.pullRequests[0]?.files[".github/limen.md"], instructionsText());
+	}
 	const own = prepareWorld(github, { files: { ".github/limen.md": "# How we use Limen\n" } });
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], own.parts), 0);
 	assert.ok(own.script.shown().includes("  .github/limen.md    kept: the text of the project, with no version line\n"));
