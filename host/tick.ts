@@ -158,9 +158,9 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 				return false;
 			}
 			const tick = tickStateOf(host, read, runsHere);
-			const state = start.review ? tick : builderState(tick, settings, children.has(start.issue));
+			const state = start.review && !read.reviewScope ? tick : builderState(tick, settings, children.has(start.issue));
 			if (typeof state === "string") {
-				say(tick, { ...start, kind: "claim-and-start" }, `skipped builder: ${state}`);
+				say(tick, { ...start, kind: "claim-and-start" }, `skipped ${start.review ? "reviewer" : "builder"}: ${state}`);
 				return false;
 			}
 			candidates.set(start.issue, { state, oldestUnseen: start.oldestUnseen });

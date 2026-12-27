@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { type DeathOfARun, runDiedComment, runOverLimitComment, runStoppedComment } from "../github/documents.ts";
 import { commentOnIssue } from "../github/gh.ts";
 import { stopComment } from "../github/label-events.ts";
 import { STOP_LABEL } from "../github/names.ts";
 import { type CauseOfADeath, endedMarkLine } from "../github/run-mark.ts";
+import { withoutSecrets } from "../github/without-secrets.ts";
 import type { OverALimit } from "../loop/run-time.ts";
 import { OUTCOME_OF_A_DEAD_RUN, OUTCOME_OF_A_STOPPED_RUN } from "../loop/world.ts";
 import { endTheLocalRunWithNoPush, endTheProcessesAndPushTheCommits } from "./act-run.ts";
@@ -15,9 +17,10 @@ import {
 	lineOf,
 	lockMovedForTheEnd,
 } from "./end-of-a-run.ts";
-import { lastLinesOfTheEngineError } from "./engine.ts";
+import { lastLinesOfTheEngineError, secretsOfTheMachine } from "./engine.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { toolCallsIn } from "./outage.ts";
+import { readLocalRun } from "./run-folder.ts";
 import { recoverIntegration } from "./spec-recovery.ts";
 import { type ActionOf, localRunOf, loopOrigin, runInTheView, type TickState } from "./tick-state.ts";
 
@@ -40,27 +43,53 @@ export function sayStop(tick: TickState, action: ActionOf<"say-stop">): string {
 	return `starts no run on #${action.issue}: ${who}`;
 }
 
-function deathOf(tick: TickState, mark: EndedRun, whyTheStartFailed: string | undefined): DeathOfARun {
+function fingerprint(kind: string, evidence: readonly string[]) {
+	return `${kind}:${createHash("sha256").update(JSON.stringify(evidence)).digest("hex")}`;
+}
+
+function startupFailure(tick: TickState, message: string) {
+	const text = withoutSecrets(message, secretsOfTheMachine(tick.host.engine.environment));
+	const [summary, ...details] = text.split(/\r?\n/);
+	if (/^Git could not combine \S+ and \S+ due to a merge conflict\.$/.test(summary ?? "")) {
+		const separator = details.indexOf("");
+		const paths = separator < 0 ? details : details.slice(0, separator);
+		return { reason: "a Git merge conflict", failure: fingerprint("merge-conflict", paths.sort()) };
+	}
+	const reason = text.startsWith(`the project text of ${tick.host.repository} at `)
+		? text
+		: "the workspace or engine could not start";
+	return { reason, failure: fingerprint("start", [text]) };
+}
+
+function deathOf(
+	tick: TickState,
+	mark: EndedRun,
+	whyTheStartFailed: string | undefined,
+): DeathOfARun & { failure: string } {
 	const local = localRunOf(tick, mark.run);
 	const error = local ? lastLinesOfTheEngineError(local.folder.record, tick.host.engine.environment) : [];
 	if (whyTheStartFailed !== undefined) {
-		return { run: mark.run, reason: `the start failed: ${whyTheStartFailed}`, error };
+		const { reason, failure } = startupFailure(tick, whyTheStartFailed);
+		return { run: mark.run, reason: `the start failed: ${reason}`, error, failure };
 	}
 	if (!local) {
 		const expired = timeWithZone(mark.lastSeen + tick.host.limits.leaseMs);
 		const reason = `the lock of the run, which the machine ${mark.machine} holds, expired at ${expired}, and this machine holds no record of the run`;
-		return { run: mark.run, reason, error };
+		return { run: mark.run, reason, error, failure: fingerprint("lease", []) };
 	}
 	const wrote = error.length > 0 ? "" : ", and its output holds no error";
 	const how = mark.cause === undefined ? "with no handoff" : "with an error before its first tool call";
-	return { run: mark.run, reason: `the engine process ended ${how}${wrote}`, error };
+	const head = readLocalRun(local.folder.record)?.pushed ?? local.facts.pushed;
+	const failure = fingerprint("engine", [head, how, ...error]);
+	return { run: mark.run, reason: `the engine process ended ${how}${wrote}`, error, failure };
 }
 
 export function commentOnADeadRun(tick: TickState, mark: EndedRun, whyTheStartFailed?: string): string {
 	const { host } = tick;
 	const death = deathOf(tick, mark, whyTheStartFailed);
 	const lastLine = death.error.at(-1);
-	const comment = runDiedComment(host.templates, death, loopOrigin(tick), [endedMarkLine(lineOf(mark))]);
+	const line = endedMarkLine({ ...lineOf(mark), failure: death.failure });
+	const comment = runDiedComment(host.templates, death, loopOrigin(tick), [line]);
 	commentOnIssue(host.gh, host.repository, tick.read.view.number, comment);
 	return `, because ${death.reason}${lastLine === undefined ? "" : `; the engine wrote last: ${lastLine}`}`;
 }
@@ -69,7 +98,10 @@ const DIED_BEFORE_A_TOOL: { readonly cause: CauseOfADeath } = { cause: "no-tool-
 
 function commentOnARunOverALimit(tick: TickState, mark: EndedRun, over: OverALimit): string {
 	const { host } = tick;
-	const parts = [endedMarkLine(lineOf(mark))];
+	const local = localRunOf(tick, mark.run);
+	const head = local && (readLocalRun(local.folder.record)?.pushed ?? local.facts.pushed);
+	const failure = fingerprint(over.limit, head ? [head] : []);
+	const parts = [endedMarkLine({ ...lineOf(mark), failure })];
 	const comment = runOverLimitComment(host.templates, { run: mark.run, ...over }, loopOrigin(tick), parts);
 	commentOnIssue(host.gh, host.repository, tick.read.view.number, comment);
 	return `, because ${over.reason}`;

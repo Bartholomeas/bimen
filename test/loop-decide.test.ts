@@ -66,6 +66,23 @@ const machine = (fields: Partial<MachineView> = {}): MachineView => ({
 });
 const onRun = (attempt = 1) => ({ issue: 1712, run: `alpha-1712-builder-${attempt}` });
 
+test("only three consecutive failures of the next role and current request stop a retry, including scheduled reviews", () => {
+	const failure = `engine:${"a".repeat(64)}`;
+	const failed = (attempt: number) => diedAt(attempt, 1, { failure });
+	const deaths = [1, 2, 3].map(failed);
+	const choose = (fields: Partial<IssueView>) =>
+		decide([issue({ runs: deaths, ...fields })], machine(), limits, NOW)[0]?.kind;
+	assert.equal(choose({}), "ask-owner");
+	assert.equal(choose({ inputs: [request, newRequest] }), "claim-and-start");
+	assert.equal(choose({ runs: [failed(1), ended(2, "continue"), failed(3)] }), "claim-and-start");
+	const reviewer = diedAt(2, 1, { role: "reviewer", failure });
+	assert.equal(choose({ runs: [failed(1), reviewer, failed(3)] }), "claim-and-start");
+	const schedule = { review: 20, head: "head" };
+	assert.equal(choose({ schedule }), "claim-and-start");
+	const runs = deaths.map((mark) => ({ ...mark, role: "reviewer" as const }));
+	assert.equal(choose({ schedule, runs }), "ask-owner");
+});
+
 const died = (attempt = 1) => ({ kind: "end-run", ...onRun(attempt), outcome: "died" });
 const stopped = (attempt = 1) => ({ kind: "end-run", ...onRun(attempt), outcome: "stopped" });
 

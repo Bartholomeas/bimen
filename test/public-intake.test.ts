@@ -414,7 +414,7 @@ function watchUntil(review: ReviewWorld, gh: Exec, done: (tick: number) => boole
 }
 
 test(
-	"one pinned assignment builds dependent tickets and requires App approval on each head",
+	"one pinned assignment builds dependent tickets and requires App approval on the combined head",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const high = { name: "effort:high" };
@@ -468,10 +468,10 @@ test(
 			const approvals = review.reviewsByTheReviewer();
 			assert.deepEqual(
 				approvals.map((row) => row.state),
-				["APPROVED", "APPROVED"],
+				["APPROVED"],
 			);
-			assert.notEqual(approvals[0]?.commit_id, approvals[1]?.commit_id);
-			assert.equal(approvals[1]?.commit_id, review.headOfTheBranch());
+			assert.equal(approvals[0]?.commit_id, review.headOfTheBranch());
+			assert.equal(world.localRun("alpha-7-reviewer-1").model, "other/astra high");
 		} finally {
 			review.stopTheEngines();
 		}

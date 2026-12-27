@@ -45,6 +45,7 @@ export type QuestionToTheOwner = {
 	readonly fastTrackHold?: "no-check" | "held";
 	readonly mergeByHand?: MergeByHand;
 	readonly budgetRun?: string;
+	readonly repeatedFailure?: string;
 };
 export type WorkOnAPullRequest = { readonly review?: ReviewOfAPullRequest; readonly fix?: FixOfAPullRequest };
 

@@ -5,7 +5,7 @@ import { type Answer, type Exec, succeeded } from "./exec.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { isOver, type LocalRunFacts, writeLocalRun } from "./run-folder.ts";
 import { type ActionOf, type Host, localRunOf, type TickState } from "./tick-state.ts";
-import { REMOTE } from "./workspace.ts";
+import { containsCommit, REMOTE, workspacePlumbing } from "./workspace.ts";
 
 type BranchAsCodeKnowsTheRemote = {
 	readonly branch: string;
@@ -74,7 +74,7 @@ function afterAPushWhoseEndCodeDidNotWrite(host: Pick<Host, "git">, local: Local
 export function pushAndRemember(
 	host: Pick<Host, "git">,
 	local: LocalRunHere,
-	observeWrite?: (phase: "before" | "after") => void,
+	publication?: { readonly observeWrite: (phase: "before" | "after") => void },
 ): string | undefined {
 	if (local.facts.review) {
 		return undefined;
@@ -82,11 +82,30 @@ export function pushAndRemember(
 	const { folder } = local;
 	const record = openRunRecord(folder.record);
 	const remember = (facts: LocalRunFacts) => {
-		observeWrite?.("before");
+		publication?.observeWrite("before");
 		writeLocalRun(record, facts);
-		observeWrite?.("after");
+		publication?.observeWrite("after");
 	};
 	const head = headOfBranch(host.git, folder.code, local.facts.branch);
+	const { repair } = local.facts;
+	if (repair) {
+		const git = workspacePlumbing(host.git);
+		const merge = git({ argv: ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], cwd: folder.code });
+		if (merge.status !== 1) {
+			succeeded(merge, "git rev-parse MERGE_HEAD");
+		}
+		const merged =
+			merge.status === 1 &&
+			containsCommit(host.git, folder.code, head, repair.ticketHead) &&
+			containsCommit(host.git, folder.code, head, repair.draftHead) &&
+			!succeeded(git({ argv: ["ls-files", "--unmerged", "-z"], cwd: folder.code }), "git ls-files");
+		if (!merged) {
+			if (publication) {
+				throw new Error("Commit the resolved merge of the ticket and draft before publication.");
+			}
+			return undefined;
+		}
+	}
 	const aPushIsOpen = local.facts.pushing !== undefined;
 	const known = aPushIsOpen ? afterAPushWhoseEndCodeDidNotWrite(host, local) : local.facts;
 	if (head !== known.pushed) {

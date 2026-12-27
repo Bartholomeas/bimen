@@ -118,6 +118,29 @@ function deathsInARowOf(issue: IssueView): RunMark[] {
 	return runs.slice(runs.findLastIndex((mark) => !died(mark)) + 1);
 }
 
+const IDENTICAL_FAILURE_LIMIT = 3;
+
+export function repeatedFailureQuestion(issue: IssueView, role: RunMark["role"]): QuestionToTheOwner | undefined {
+	const last = issue.runs.at(-1);
+	if (!last?.failure || last.role !== role) {
+		return undefined;
+	}
+	const recent = issue.runs.slice(-IDENTICAL_FAILURE_LIMIT);
+	const request = newestRequestAt(issue);
+	if (
+		recent.length < IDENTICAL_FAILURE_LIMIT ||
+		recent.some((mark) => !died(mark) || mark.role !== role || mark.failure !== last.failure || mark.sawUpTo < request)
+	) {
+		return undefined;
+	}
+	const problem = last.failure.startsWith("merge-conflict:") ? "a merge conflict on the same paths" : "the same error";
+	return {
+		reason: `${IDENTICAL_FAILURE_LIMIT} consecutive ${role} runs failed with ${problem}. Check ${last.run} before retrying`,
+		budgetRun: last.run,
+		repeatedFailure: last.failure,
+	};
+}
+
 export function backoffOfTheStep(steps: readonly number[], failuresInARow: number): number {
 	return steps[Math.min(failuresInARow, steps.length) - 1] ?? 0;
 }

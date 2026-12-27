@@ -18,6 +18,7 @@ export type MarkLine = {
 	readonly endedAt: number | null;
 	readonly build?: string;
 	readonly cause?: CauseOfADeath;
+	readonly failure?: string;
 	readonly publicationFailed?: true;
 	readonly commit?: string;
 };
@@ -40,7 +41,13 @@ function markFrom(fields: Readonly<Record<string, unknown>>): EndedMark | undefi
 	const built = typeof build === "string" ? { build } : {};
 	const failed = fields.publicationFailed === true ? ({ publicationFailed: true } as const) : {};
 	const commit = typeof fields.commit === "string" && FULL_COMMIT.test(fields.commit) ? { commit: fields.commit } : {};
-	const optional = { ...built, ...failed, ...commit, ...(cause ? { cause } : {}) };
+	const failure =
+		outcome === "died" &&
+		typeof fields.failure === "string" &&
+		/^(merge-conflict|start|engine|lease|stallMs|mostRunMs):[a-f0-9]{64}$/.test(fields.failure)
+			? { failure: fields.failure }
+			: {};
+	const optional = { ...built, ...failed, ...commit, ...failure, ...(cause ? { cause } : {}) };
 	return { run, role, machine, state, outcome, sawUpTo, lastSeen, endedAt, ...optional };
 }
 

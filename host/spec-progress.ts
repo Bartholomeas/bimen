@@ -21,6 +21,7 @@ export type Progress = {
 	readonly gate: "open" | "pending" | "review" | "changes" | "failed" | "merged";
 	readonly feedback?: ReviewFacts;
 	readonly latest?: number;
+	readonly reviewScope?: readonly string[];
 };
 
 function verifiedTickets(host: Host, draft: SpecDraft, children: readonly IssueRead[]) {
@@ -124,12 +125,9 @@ function gateOf(
 	return { gate: required ? "review" : "open" };
 }
 
-function freshReviewChildren(host: Host, parent: number, draft: SpecDraft, known: readonly IssueRead[]) {
-	const reads = new Map(known.map((child) => [child.issue.number, child]));
+function freshReviewChildren(host: Host, parent: number, draft: SpecDraft) {
+	const reads: IssueRead[] = [];
 	for (const number of draft.tickets) {
-		if (reads.has(number)) {
-			continue;
-		}
 		const graph = readIssueGraph(host.gh, host.repository, number);
 		if (graph.incomplete) {
 			if (readIssueAtMerge(host, number).open) {
@@ -138,10 +136,21 @@ function freshReviewChildren(host: Host, parent: number, draft: SpecDraft, known
 			continue;
 		}
 		if (graph.parent === parent && !graph.total && !shaOfLock(host.locks, number)) {
-			reads.set(number, { ...readIssueForTick(host, number, true, parent), graph });
+			reads.push({ ...readIssueForTick(host, number, true, parent), graph });
 		}
 	}
-	return [...reads.values()];
+	return reads;
+}
+
+function reviewTicket({ issue, view, texts }: IssueRead) {
+	const lines = [`#${issue.number} ${issue.title}`, issue.body];
+	for (const input of view.inputs) {
+		const text = texts.get(input.id);
+		if (text?.body && input.kind !== "review") {
+			lines.push(`${input.kind} by @${text.author}: ${text.body}`);
+		}
+	}
+	return lines.join("\n");
 }
 
 export function specProgress(
@@ -168,10 +177,11 @@ export function specProgress(
 		}
 		draft = { ...draft, head: draft.recordedHead };
 	}
-	const integrated = verifiedTickets(host, draft, children);
+	const scope = options?.freshReview ? freshReviewChildren(host, parent.issue.number, draft) : children;
+	const integrated = verifiedTickets(host, draft, scope);
 	let latest = 0;
 	let newest = -1;
-	for (const child of children) {
+	for (const child of scope) {
 		if (integrated.has(child.issue.number)) {
 			const ended = child.view.runs.findLast((run) => run.role === "builder")?.endedAt ?? 0;
 			if (ended > newest) {
@@ -180,14 +190,18 @@ export function specProgress(
 			}
 		}
 	}
-	const head = draft;
-	const review = gateOf(host, parent, head, () => {
-		const scope = options?.freshReview ? freshReviewChildren(host, parent.issue.number, head, children) : children;
-		if (!scope.some((child) => hasLabel(child.issue.labels, REVIEW_LABEL))) {
-			return false;
+	const review = gateOf(host, parent, draft, () =>
+		scope.some((child) => integrated.has(child.issue.number) && hasLabel(child.issue.labels, REVIEW_LABEL)),
+	);
+	if (review.gate === "review" && parent.graph) {
+		if (!integrated.size || integrated.size !== parent.graph.total - parent.graph.closed) {
+			return { draft, integrated, latest, gate: "open" };
 		}
-		const done = options?.freshReview ? verifiedTickets(host, head, scope) : integrated;
-		return scope.some((child) => done.has(child.issue.number) && hasLabel(child.issue.labels, REVIEW_LABEL));
-	});
+		const reviewScope = scope
+			.filter((child) => integrated.has(child.issue.number))
+			.sort((a, b) => a.issue.number - b.issue.number)
+			.map(reviewTicket);
+		return { draft, integrated, latest, ...review, reviewScope };
+	}
 	return { draft, integrated, latest, ...review };
 }

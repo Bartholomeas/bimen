@@ -92,6 +92,17 @@ function asTicket(child: IssueRead, parent: IssueRead, progress: Progress): Issu
 	if (!graph || graph.total || view.role !== "builder" || progress.gate === "merged") {
 		return waiting(ticket);
 	}
+	const { draft, feedback } = progress;
+	if (draft && feedback?.blockingReview && feedback.inputs.every((input) => input.byTheReviewer)) {
+		if (!draft.tickets.includes(child.issue.number)) {
+			progress = { ...progress, latest: child.issue.number };
+		} else if (
+			progress.integrated.has(child.issue.number) &&
+			child.draftScope?.some((issue) => !draft.tickets.includes(issue.number))
+		) {
+			return waiting(ticket);
+		}
+	}
 	const repair = progress.latest === child.issue.number && (progress.gate === "changes" || progress.gate === "failed");
 	const accepted = progress.gate === "open" || repair ? progress.integrated : undefined;
 	if (blocked(graph, accepted)) {
@@ -127,14 +138,7 @@ function planSpec(
 	if (reviewUnavailable !== undefined) {
 		print(`${host.repository}#${parent.issue.number}: specification review waits: ${reviewUnavailable}`);
 	} else if (step && !alreadyReported(host, parent, step)) {
-		const context =
-			typeof step === "object" && "review" in step
-				? {
-						reviewScope: children
-							.filter((child) => progress.integrated.has(child.issue.number))
-							.map(({ issue }) => `#${issue.number} ${issue.title}\n${issue.body}`),
-					}
-				: {};
+		const context = progress.reviewScope ? { reviewScope: progress.reviewScope } : {};
 		issues.set(parent.issue.number, { ...parent, ...context, view: { ...parent.view, schedule: step } });
 	}
 	for (const child of children) {
@@ -239,7 +243,7 @@ function verifiedBlockers(host: Host, parent: IssueRead, graph: IssueGraph, publ
 			pending.add(dependency);
 		}
 	}
-	return specProgress(host, parent, reads, { publishing, freshReview: reads.length > 0 });
+	return specProgress(host, parent, reads, { publishing });
 }
 
 export function freshAssignment(host: Host, prior: IssueRead, publishing?: string): IssueRead | undefined {
@@ -260,8 +264,10 @@ export function freshAssignment(host: Host, prior: IssueRead, publishing?: strin
 		if (blocked(graph) || typeof step !== "object" || !("review" in step)) {
 			return undefined;
 		}
-		const { draft, gate } = specProgress(host, read, [], { freshReview: true });
+		const { draft, gate, reviewScope } = specProgress(host, { ...read, graph }, [], { freshReview: true });
 		return gate === "review" &&
+			isDeepStrictEqual(read.issue.labels, prior.issue.labels) &&
+			isDeepStrictEqual(reviewScope, prior.reviewScope) &&
 			draft?.head === step.head &&
 			draft.number === step.review &&
 			host.whyNoReviewerRun === undefined
@@ -305,7 +311,7 @@ function freshTicket(
 	) {
 		return undefined;
 	}
-	const progress = verifiedBlockers(host, parent, graph, publishing);
+	const progress = verifiedBlockers(host, { ...parent, graph: relation }, graph, publishing);
 	const repair =
 		progress.draft?.tickets.includes(number) && (progress.gate === "changes" || progress.gate === "failed");
 	const ticket = asTicket({ ...read, graph }, parent, repair ? { ...progress, latest: number } : progress);

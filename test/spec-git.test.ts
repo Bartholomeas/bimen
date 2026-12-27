@@ -16,9 +16,9 @@ const IDENTITY = { name: "Builder", email: "builder@example.com" };
 function specWorld() {
 	const world = hostWorld();
 	const source = { git, cloneUrl: world.bare, localCopy: undefined };
-	const child = (issue: number, name: string) => {
+	const child = (issue: number, name: string, repairConflicts = false) => {
 		const code = join(world.base, name);
-		return { code, ...prepareWorkspace(source, code, `run/${issue}`, IDENTITY, PARENT) };
+		return { code, ...prepareWorkspace(source, code, `run/${issue}`, IDENTITY, PARENT, { repairConflicts }) };
 	};
 	const commit = (code: string, file: string, text: string) => {
 		writeFileSync(join(code, file), text);
@@ -131,4 +131,22 @@ test("conflicting tickets leave the integrated branch intact and prevent an unsa
 	assert.equal(world.gitIn(right.code, "status", "--porcelain"), "");
 	assert.equal(readFileSync(join(right.code, "README.md"), "utf8"), "the incompatible version\n");
 	assert.equal(existsSync(join(world.base, "resumed", "README.md")), false);
+	const repair = world.child(12, "repair", true);
+	assert.equal(repair.head, b);
+	assert.deepEqual(repair.repair, { ticketHead: b, draftHead: a, paths: ["README.md"] });
+	assert.equal(world.gitIn(repair.code, "branch", "--show-current"), right.branch);
+	assert.equal(world.gitIn(repair.code, "rev-parse", "HEAD"), b);
+	assert.equal(world.gitIn(repair.code, "rev-parse", "MERGE_HEAD"), a);
+	assert.equal(world.gitIn(repair.code, "show", ":2:README.md"), "the incompatible version");
+	assert.equal(world.gitIn(repair.code, "show", ":3:README.md"), "the integrated version");
+	const resolved = world.commit(repair.code, "README.md", "resolved together\n");
+	assert.equal(world.gitIn(repair.code, "show", "-s", "--format=%P", resolved), `${b} ${a}`);
+	assert.equal(world.gitIn(world.bare, "rev-parse", PARENT_BRANCH), a);
+	assert.equal(world.gitIn(world.bare, "rev-parse", right.branch), b);
+	world.gitIn(repair.code, "push", "-q", "origin", right.branch);
+	const resumed = world.child(12, "resolved", true);
+	assert.equal(resumed.head, resolved);
+	assert.equal(resumed.repair, undefined);
+	assert.equal(world.gitIn(resumed.code, "status", "--porcelain"), "");
+	assert.equal(integrateTicket(git, resumed.code, PARENT, resolved, resumed.base), resolved);
 });

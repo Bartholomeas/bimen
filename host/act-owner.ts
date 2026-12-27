@@ -13,11 +13,12 @@ import { changeLabels, commentOnIssue, ensureLabels } from "../github/gh.ts";
 import { NEEDS_OWNER_LABEL } from "../github/names.ts";
 import { ID_OF_THE_ISSUE_AS_INPUT, type IssueRead } from "../github/read.ts";
 import { mayWrite } from "../github/triggers.ts";
-import { INPUTS_THAT_GIVE_A_NEW_BUDGET, runsAtTheLimit } from "../loop/budget.ts";
+import { INPUTS_THAT_GIVE_A_NEW_BUDGET, repeatedFailureQuestion, runsAtTheLimit } from "../loop/budget.ts";
 import type { RunMark } from "../loop/world.ts";
 import { FULL_COMMIT } from "./build.ts";
 import { issueStillMatches, readIssueForTick } from "./issue-read.ts";
 import { latestPublishedBuilderEnd } from "./previous-handoff.ts";
+import { freshAssignment } from "./spec-schedule.ts";
 import { type ActionOf, type Host, loopOrigin, type TickState } from "./tick-state.ts";
 
 function requesterOf(host: Host, read: IssueRead): string | undefined {
@@ -130,6 +131,32 @@ function questionComment(tick: TickState, action: ActionOf<"ask-owner">): string
 	return ownerNeededComment(host.templates, question, parts);
 }
 
+function stillAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last: RunMark): IssueRead | undefined {
+	const { host, read: prior } = tick;
+	const { specification } = prior;
+	const fresh =
+		action.repeatedFailure && (specification || prior.reviewScope)
+			? freshAssignment(host, prior)
+			: readIssueForTick(host, action.issue, true, specification?.number);
+	if (!fresh || fresh.view.role !== prior.view.role) {
+		return undefined;
+	}
+	const { view } = fresh;
+	const place = view.place ?? (specification && prior.view.place);
+	if (!view.open || view.stop || view.needsOwner || place !== prior.view.place) {
+		return undefined;
+	}
+	if (action.repeatedFailure) {
+		const repeated = repeatedFailureQuestion(view, last.role);
+		if (repeated?.budgetRun !== last.run || repeated.repeatedFailure !== action.repeatedFailure) {
+			return undefined;
+		}
+	} else if (runsAtTheLimit(view, host.limits)?.at(-1)?.run !== last.run) {
+		return undefined;
+	}
+	return specification ? { ...fresh, specification } : fresh;
+}
+
 function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last: RunMark): string {
 	const { host } = tick;
 	const { issue } = action;
@@ -141,14 +168,9 @@ function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last:
 		return `a lock holds #${issue}, so this machine asks nothing`;
 	}
 	try {
-		const { specification } = tick.read;
-		const fresh = readIssueForTick(host, issue, true, specification?.number);
-		const read = specification ? { ...fresh, specification } : fresh;
-		const { view } = read;
-		const stillExhausted = runsAtTheLimit(view, host.limits)?.at(-1)?.run === run;
 		const changed = `#${issue} changed since this tick read it, so this machine asks nothing`;
-		const place = view.place ?? (tick.read.specification && tick.read.view.place);
-		if (!view.open || view.stop || view.needsOwner || place !== tick.read.view.place || !stillExhausted) {
+		const read = stillAtTheLimit(tick, action, last);
+		if (!read) {
 			return changed;
 		}
 		const matchesQuestion = budgetQuestionFor(host.markAuthor, run);

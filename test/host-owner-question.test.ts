@@ -18,6 +18,7 @@ import { withOrigin } from "../github/documents.ts";
 import type { IssueRead } from "../github/read.ts";
 import type { EndedMark } from "../github/run-mark.ts";
 import { loadTemplates } from "../github/templates.ts";
+import { commentOnADeadRun } from "../host/act-end.ts";
 import { askOwner, MENTION_OF_A_MERGE_BY_HAND, partsThatAskTheOwner } from "../host/act-owner.ts";
 import { ENGINE_DEFAULTS } from "../host/engine.ts";
 import { withTokens } from "../host/github-token.ts";
@@ -135,6 +136,75 @@ function requestWithDeaths(t: TestContext, deaths = 8, laptopAheadMs = 0) {
 	const laptop = watch("laptop", laptopAheadMs);
 	return { github, issue, read, questions, addRun, studio: watch("studio"), laptop, remote };
 }
+
+function failedStarts(t: TestContext, messages: string[]) {
+	const request = requestWithDeaths(t, 0);
+	const host = hostFor(request.github);
+	for (const [index, message] of messages.entries()) {
+		const attempt = index + 1;
+		const endedAt = Date.parse(at(attempt));
+		const mark = {
+			run: `demo-40-builder-${attempt}`,
+			role: "builder",
+			machine: "studio",
+			state: "ended",
+			outcome: "died",
+			attempt,
+			sawUpTo: Date.parse(at(0)),
+			lastSeen: endedAt,
+			endedAt,
+		} as const;
+		commentOnADeadRun({ host, read: request.read(), runsHere: [] }, mark, message);
+	}
+	return request;
+}
+
+test("three startup conflicts on the same paths ask once despite changing commits, then an answer releases the request", (t) => {
+	const messages = ["a", "b", "c"].map(
+		(sha) =>
+			`Git could not combine ${sha.repeat(40)} and ${"d".repeat(40)} due to a merge conflict.\nprivate/file\n\nCONFLICT ${sha}`,
+	);
+	const { github, issue, questions, studio, laptop, read } = failedStarts(t, messages);
+	const stale = read();
+	studio(stale);
+	assert.deepEqual(issue.labels, ["run:mac", "needs-owner"]);
+	assert.match(questions()[0]?.body ?? "", /3 consecutive builder runs failed with a merge conflict on the same paths/);
+	assert.doesNotMatch(github.comments.map(({ body }) => body).join("\n"), /private\/file|CONFLICT|a{40}/);
+	github.addComment(40, "Try again.", { user: PERSON, created_at: at(31) });
+	github.now = () => Date.parse(at(32));
+	assert.deepEqual(studio().actions, [
+		{ kind: "owner-answered", issue: 40 },
+		{ kind: "claim-and-start", issue: 40, attempt: 4 },
+	]);
+	laptop(stale);
+	assert.equal(questions().length, 1);
+	assert.deepEqual(issue.labels, ["run:mac"]);
+});
+
+test("identical startup errors stop retries but a changed failure or conflict path does not", (t) => {
+	const failure = "private startup diagnostic";
+	const repeated = failedStarts(t, [failure, failure, failure]);
+	repeated.studio();
+	assert.match(repeated.questions()[0]?.body ?? "", /3 consecutive builder runs failed with the same error/);
+	assert.doesNotMatch(repeated.github.comments.map(({ body }) => body).join("\n"), /private startup diagnostic/);
+	const conflict = "Git could not combine abc and def due to a merge conflict.\n";
+	for (const messages of [
+		[failure, "another error", failure],
+		[`${conflict}a`, `${conflict}b`, `${conflict}a`],
+	]) {
+		const changed = failedStarts(t, messages);
+		assert.deepEqual(changed.studio().actions, [{ kind: "claim-and-start", issue: 40, attempt: 4 }]);
+	}
+});
+
+test("a new run before the owner lock is acquired cancels a stale repeated failure question", (t) => {
+	const request = failedStarts(t, ["failure", "failure", "failure"]);
+	const stale = request.read();
+	request.addRun(4, 31, "ready");
+	request.studio(stale);
+	assert.equal(request.questions().length, 0);
+	assert.deepEqual(request.issue.labels, ["run:mac"]);
+});
 
 function duringPermissionLookup(github: FakeGitHub, change: () => void) {
 	github.failWhen = (argv) => {

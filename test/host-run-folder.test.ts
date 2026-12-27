@@ -39,6 +39,15 @@ const facts: LocalRunFacts = {
 	sandbox: "sandbox-exec",
 };
 
+test("a restarted watch retains both required merge parents and rejects a damaged repair record", () => {
+	const { folder, record } = createRunFolder(tempFolderOfATest("limen-repair-"), facts.run);
+	const repair = { ticketHead: "a".repeat(40), draftHead: "b".repeat(40) };
+	writeLocalRun(record, { ...facts, specification: 3, repair });
+	assert.deepEqual(readLocalRun(folder.record)?.repair, repair);
+	writeLocalRun(record, { ...facts, specification: 3, repair: { ...repair, draftHead: "HEAD" } });
+	assert.throws(() => readLocalRun(folder.record), /Invalid merge repair commits/);
+});
+
 test("a run folder holds the work folder above the code folder, the fixed prompt once it is written, and an empty record with no message folder", () => {
 	const runsRoot = tempFolderOfATest("limen-runs-");
 	const { folder, record } = createRunFolder(runsRoot, "alpha-7-builder-1");

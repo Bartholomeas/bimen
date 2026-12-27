@@ -147,6 +147,7 @@ export type LocalRunFacts = {
 	readonly pushed: string;
 	readonly branchOnRemote: boolean;
 	readonly specification?: number;
+	readonly repair?: { readonly ticketHead: string; readonly draftHead: string };
 	readonly pushing?: string;
 	readonly prCreateAttempted?: true;
 	readonly started: number;
@@ -168,6 +169,16 @@ export const localRunText = (facts: LocalRunFacts) => `${JSON.stringify(facts, n
 
 export function writeLocalRun(record: RunRecord, facts: LocalRunFacts): void {
 	record.replaceWhole(LOCAL_RUN_FILE, localRunText(facts));
+}
+
+function repairIn(value: unknown, what: string) {
+	const fields = fieldsOf(value, `the merge repair of ${what}`);
+	const ticketHead = textIn(fields, "ticketHead", what);
+	const draftHead = textIn(fields, "draftHead", what);
+	if (!FULL_COMMIT.test(ticketHead) || !FULL_COMMIT.test(draftHead)) {
+		throw new Error(`Invalid merge repair commits in ${what}`);
+	}
+	return { ticketHead, draftHead };
 }
 
 function reviewIn(value: unknown, what: string): ReviewOfARun {
@@ -206,6 +217,7 @@ export function localRunFrom(content: string, what: string): LocalRunFacts {
 		pushed: text("pushed"),
 		branchOnRemote: writtenBeforeTheFact ? text("pushed") !== text("base") : fields.branchOnRemote === true,
 		...(fields.specification === undefined ? {} : { specification: number("specification") }),
+		...(fields.repair === undefined ? {} : { repair: repairIn(fields.repair, what) }),
 		...(pushing ? { pushing } : {}),
 		started: number("started"),
 		model: text("model"),

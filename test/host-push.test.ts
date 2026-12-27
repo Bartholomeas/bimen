@@ -42,6 +42,35 @@ function localRunIn(world: World, name: string, more: Partial<LocalRunFacts> = {
 	return { code: folder.code, here, base: workspace.base, record };
 }
 
+test("repair pushes wait for a commit containing both heads and publication fails closed", () => {
+	const world = hostWorld();
+	const { code, here: current, base } = localRunIn(world, "alpha-7-builder-1");
+	const ticketHead = commitIn(world, code, "ticket.txt");
+	pushAndRemember(ON_EVENTS, current());
+	world.gitIn(code, "switch", "-q", "-c", "draft", base);
+	const draftHead = commitIn(world, code, "draft.txt");
+	world.gitIn(code, "switch", "-q", BRANCH);
+	const here = () => {
+		const local = current();
+		return { ...local, facts: { ...local.facts, specification: 10, repair: { ticketHead, draftHead } } };
+	};
+	const publication = { observeWrite: () => assert.fail("no publication writes before repair") };
+	for (const onlyOne of [ticketHead, draftHead]) {
+		world.gitIn(code, "reset", "--hard", onlyOne);
+		assert.equal(pushAndRemember(ON_EVENTS, here()), undefined);
+		assert.throws(() => pushAndRemember(AT_A_RENEW, here(), publication), /resolved merge/);
+		assert.equal(branchHead(world.bare, BRANCH), ticketHead);
+	}
+	world.gitIn(code, ...IDENTITY, "merge", "--no-commit", ticketHead);
+	assert.equal(pushAndRemember(AT_A_RENEW, here()), undefined);
+	assert.throws(() => pushAndRemember(AT_A_RENEW, here(), publication), /resolved merge/);
+	world.gitIn(code, ...IDENTITY, "commit", "-qm", "Resolve draft and ticket");
+	const resolved = world.gitIn(code, "rev-parse", "HEAD");
+	assert.equal(pushAndRemember(ON_EVENTS, here()), resolved);
+	assert.equal(branchHead(world.bare, BRANCH), resolved);
+	assert.equal(pushAndRemember(AT_A_RENEW, here(), publication), undefined);
+});
+
 const knownOf = (local: LocalRunHere) => {
 	const { pushed, branchOnRemote, pushing } = local.facts;
 	return { pushed, branchOnRemote, pushing };

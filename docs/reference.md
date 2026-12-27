@@ -505,11 +505,15 @@ When the pull request has a conflict with the base branch, is behind the base, o
 
 ### Choose a builder model
 
-Add `model:astra` or another configured alias to the issue before `run:mac`. Optionally add `effort:low`, `effort:medium` or `effort:high`. Reviewers always use `engine`.
+Add `model:astra` or another configured alias to the issue before `run:mac`. Optionally add `effort:low`, `effort:medium` or `effort:high`. A shared draft reviewer uses the parent’s model and effort. Standalone reviewers use `engine`.
 
 For a native GitHub sub-issue, the builder reads each missing label from its direct parent in the same repository. For example, a parent with `model:astra` and `effort:high` gives a child with `effort:low` Astra at low effort. An explicit child model also keeps the parent's effort unless the child overrides it. If neither issue sets a model, the builder uses `engine`. Without an effort label, the selected profile's `thinking` applies.
 
-The parent does not need `run:mac`. Only the child’s own workflow labels control dispatch. In pinned repositories the pinned owner must establish the link and apply inherited labels. The watch checks the selection again before starting. `doctor --admission` checks only the labels you supply, not GitHub relationships.
+For separate pull requests, put `run:mac` on each child. For one shared draft, put `run:mac` on the parent. A dependent can start once its predecessor is in the draft and checks pass. The combined review waits for all open tickets and includes their owner decisions. A builder that verifies an already complete ticket reports `ready` with evidence, without an empty commit. Use `blocked` or `nothing-to-do` when the owner must decide.
+
+The builder can resolve conflicts between its ticket and the shared draft in its checkout. Both histories must survive before it can push. After three consecutive matching failures for the same request and role, the watch asks the owner before retrying.
+
+In pinned repositories the pinned owner must establish the link and apply inherited labels. The watch checks the selection again before starting. `doctor --admission` checks only the labels you supply, not GitHub relationships.
 
 Set `models` next to `engine` in the machine configuration. For example:
 

@@ -1,4 +1,4 @@
-import { countedRunsOfTheNewestRequest, died, waitsAfterADeath } from "./budget.ts";
+import { countedRunsOfTheNewestRequest, died, repeatedFailureQuestion, waitsAfterADeath } from "./budget.ts";
 import { landingActions, withTheGraceOfANewHead } from "./landing.ts";
 import { startOrReview } from "./review.ts";
 import { anAnswerWaits, claimsWithinRoom, servesThePlace, type WantsAStart } from "./start.ts";
@@ -95,7 +95,10 @@ function considerStart(
 		? specificationDecision(issue, machine, limits, now)
 		: startOrReview(issue, machine, limits, now);
 	if (decision?.kind === "wants-a-start") {
-		if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(decision))) {
+		const question = repeatedFailureQuestion(issue, decision.review ? "reviewer" : issue.role);
+		if (question) {
+			actions.push({ kind: "ask-owner", issue: issue.number, ...question });
+		} else if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(decision))) {
 			wantStarts.push(decision);
 		}
 	} else if (decision && decision.kind !== "nothing") {

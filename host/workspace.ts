@@ -137,6 +137,8 @@ export function containsCommit(git: Exec, code: string, integration: string, hea
 	return true;
 }
 
+class MergeConflict extends Error {}
+
 export function mergeWorkspaceHeads(git: Exec, code: string, target: string, source: string): string {
 	if (target === source || containsCommit(git, code, target, source)) {
 		return target;
@@ -148,7 +150,7 @@ export function mergeWorkspaceHeads(git: Exec, code: string, target: string, sou
 	const merged = plumbing({ argv: ["merge-tree", "--write-tree", "--name-only", target, source], cwd: code });
 	if (merged.status === 1) {
 		const conflicts = merged.stdout.slice(merged.stdout.indexOf("\n") + 1).trim();
-		throw new Error(`Git could not combine ${target} and ${source} due to a merge conflict.\n${conflicts}`);
+		throw new MergeConflict(`Git could not combine ${target} and ${source} due to a merge conflict.\n${conflicts}`);
 	}
 	const tree = succeeded(merged, "git merge-tree").trim();
 	return gitIn(plumbing, code)(
@@ -185,7 +187,28 @@ function remoteBranchesOf(git: Exec, code: string): RemoteBranch[] {
 const identityOfTheClone = (identity: GitIdentity | undefined) =>
 	identity ? ["--config", `user.name=${identity.name}`, "--config", `user.email=${identity.email}`] : [];
 
-export type WorkspaceWithRefs = Workspace & { readonly remoteHeads: ReadonlyMap<string, string> };
+type Repair = { readonly ticketHead: string; readonly draftHead: string; readonly paths: readonly string[] };
+export type WorkspaceWithRefs = Workspace & {
+	readonly remoteHeads: ReadonlyMap<string, string>;
+	readonly repair?: Repair;
+};
+
+function startRepair(git: Exec, code: string, ticketHead: string, draftHead: string): Repair {
+	const merge = git({
+		argv: [...MERGE_IDENTITY, "-c", "rerere.enabled=false", "merge", "--no-commit", "--no-ff", "--no-edit", draftHead],
+		cwd: code,
+	});
+	if (merge.status !== 1) {
+		succeeded(merge, "git merge");
+		throw new Error("Git did not reproduce the merge conflict.");
+	}
+	const files = succeeded(git({ argv: ["diff", "--name-only", "--diff-filter=U", "-z"], cwd: code }), "git diff");
+	const paths = files.split("\0").filter(Boolean);
+	if (!paths.length || gitIn(git, code)("git rev-parse", "rev-parse", "--verify", "MERGE_HEAD") !== draftHead) {
+		throw new Error("Git did not leave the draft merge open for repair.");
+	}
+	return { ticketHead, draftHead, paths };
+}
 
 export function prepareWorkspace(
 	source: Source,
@@ -193,6 +216,7 @@ export function prepareWorkspace(
 	branch: string,
 	identity?: GitIdentity,
 	parent?: number,
+	options?: { readonly repairConflicts: boolean },
 ): WorkspaceWithRefs {
 	const { git } = source;
 	cloneOf(source, ["--no-checkout", ...NO_SIGNING_IN_THE_CLONE, ...identityOfTheClone(identity)], code);
@@ -208,9 +232,19 @@ export function prepareWorkspace(
 	);
 	const existing = remoteHeads.get(branch);
 	const parentHead = parent === undefined ? undefined : remoteHeads.get(branchName(parent));
-	const head =
-		existing && parentHead ? mergeWorkspaceHeads(git, code, existing, parentHead) : (existing ?? parentHead ?? base);
 	const checkout = parent === undefined ? git : workspacePlumbing(git);
+	let head = existing ?? parentHead ?? base;
+	let pendingDraft: string | undefined;
+	if (existing && parentHead) {
+		try {
+			head = mergeWorkspaceHeads(git, code, existing, parentHead);
+		} catch (error) {
+			if (!options?.repairConflicts || !(error instanceof MergeConflict)) {
+				throw error;
+			}
+			pendingDraft = parentHead;
+		}
+	}
 	gitIn(checkout, code)("git switch", "switch", "--quiet", "--no-track", "-c", branch, head);
 	return {
 		branch,
@@ -219,5 +253,6 @@ export function prepareWorkspace(
 		head,
 		branchExisted: existing !== undefined,
 		remoteHeads,
+		...(pendingDraft && { repair: startRepair(checkout, code, head, pendingDraft) }),
 	};
 }

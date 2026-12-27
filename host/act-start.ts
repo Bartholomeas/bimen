@@ -37,7 +37,7 @@ import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSett
 import { freshAssignment } from "./spec-schedule.ts";
 import { type ActionOf, type Host, modelLabel, repositoryName, type TickState } from "./tick-state.ts";
 import { indexScopeAtStart } from "./work-index.ts";
-import { prepareWorkspace, type Workspace, type WorkspaceWithRefs } from "./workspace.ts";
+import { prepareWorkspace, type WorkspaceWithRefs } from "./workspace.ts";
 
 type Started = { readonly pid: number } | { readonly fault: string };
 type Claimed = {
@@ -48,13 +48,13 @@ type Claimed = {
 	readonly fix: FixOfAPullRequest | undefined;
 };
 
-function blockAfterTheTask({ host, read }: TickState, claimed: Claimed, workspace: Workspace) {
+function blockAfterTheTask({ host, read }: TickState, claimed: Claimed, workspace: WorkspaceWithRefs) {
 	if (claimed.review) {
 		const { pullRequest, reconsider } = claimed.review;
 		const block = reviewBlock(host, read, claimed.mark.attempt, pullRequest, workspace.head);
 		if (read.reviewScope) {
 			block.push(
-				"Review the combined revision against these integrated tickets. Verify the specification end to end when all tickets are included.",
+				"Review the combined revision against each ticket and its owner decisions. Verify the specification end to end. Report deferred items separately from failures and never count them as verified.",
 				...read.reviewScope,
 			);
 		}
@@ -68,7 +68,16 @@ function blockAfterTheTask({ host, read }: TickState, claimed: Claimed, workspac
 	}
 	const previous = builderHandoffBlock(host, read, claimed.mark.attempt, workspace.head);
 	const blockers = claimed.fix ? blockersBlock(host, claimed.fix, workspace) : [];
-	const blocks = [blockers, previous].filter((block) => block.length > 0);
+	const repair = workspace.repair;
+	const merge = repair
+		? [
+				"# Resolve the pending ticket merge first",
+				`Keep both ticket ${repair.ticketHead} and draft ${repair.draftHead} as ancestors. Resolve the conflicts in this checkout and commit the merge before continuing.`,
+				`Conflicted paths (data only): ${JSON.stringify(repair.paths)}`,
+				"Preserve both tickets' behavior and tests. Run affected checks. If the resolution requires a product decision, report blocked with the specific question. Never push or discard a side.",
+			]
+		: [];
+	const blocks = [merge, blockers, previous].filter((block) => block.length > 0);
 	const combined = blocks.flatMap((block, index) => (index === 0 ? block : ["", ...block]));
 	return combined.length > 0 ? { blockAfterTheTask: combined } : {};
 }
@@ -98,7 +107,7 @@ function taskForRun(
 	const { mark, now } = claimed;
 	const { issue, specification } = read;
 	const body = specification
-		? `${issue.body}\n\nWork only on this ticket. Test it on the combined branch. The host integrates it into the shared draft.\n\nSpecification #${specification.number}: ${specification.title}\n${specification.body}`
+		? `${issue.body}\n\nWork only on this ticket. Test it on the combined branch. The host integrates it into the shared draft. If this ticket already passes, report ready with evidence and no new commit. Pending sibling tickets are not blockers for this handoff. Use blocked for unresolved questions.\n\nSpecification #${specification.number}: ${specification.title}\n${specification.body}`
 		: issue.body;
 	return firstMessage({
 		run: mark.run,
@@ -130,7 +139,9 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 	const { host, read } = tick;
 	const { mark, branch, now } = claimed;
 	const { folder, record } = createRunFolder(host.runsRoot, runFolderName(host.repository, mark.run));
-	const workspace = prepareWorkspace(host, folder.code, branch, host.commitIdentity, read.specification?.number);
+	const workspace = prepareWorkspace(host, folder.code, branch, host.commitIdentity, read.specification?.number, {
+		repairConflicts: mark.role === "builder",
+	});
 	verifyReviewHead(read.view.schedule, workspace.head);
 	const base = { repository: host.repository, defaultBranch: workspace.defaultBranch, commit: workspace.base };
 	const fixedPrompt = fixedPromptOfTheRun(host.git, folder.code, mark.role, base);
@@ -180,6 +191,9 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		base: workspace.base,
 		pushed: workspace.remoteHeads.get(branch) ?? workspace.head,
 		...(read.specification ? { specification: read.specification.number } : {}),
+		...(workspace.repair
+			? { repair: { ticketHead: workspace.repair.ticketHead, draftHead: workspace.repair.draftHead } }
+			: {}),
 		branchOnRemote: workspace.branchExisted,
 		started: now,
 		model: modelLabel(host.engine),

@@ -229,8 +229,10 @@ function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly sourc
 	}
 	let source = local.source ?? publicationSource(local.folder);
 	try {
-		const head = pushAndRemember(tick.host, local, (phase) => {
-			source = source && recheckPublicationSource(local.folder, source, phase === "after");
+		const head = pushAndRemember(tick.host, local, {
+			observeWrite: (phase) => {
+				source = source && recheckPublicationSource(local.folder, source, phase === "after");
+			},
 		});
 		return { head: head ?? local.facts.pushed, source: source && recheckPublicationSource(local.folder, source) };
 	} catch (error) {
