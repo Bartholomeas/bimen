@@ -131,7 +131,7 @@ test("a builder that reports ready, ready-fast or continue with a file that is n
 	assert.deepEqual([run.session.shutdowns, run.status().state], [0, "working"]);
 	assert.match(run.log(), /finish refused: the checkout has files that are not committed/);
 	const refusedAsFast = await run.callTool("finish", { ...BUILDER_HANDOFF, outcome: "ready-fast" });
-	assert.equal(refusedAsFast.content[0]?.text.split("\n")[0], REFUSED_FINISH);
+	assert.equal(refusedAsFast.content[0]?.text?.split("\n")[0], REFUSED_FINISH);
 	assert.equal(existsSync(join(run.dir, "result.json")), false);
 	const refusedAsContinue = await run.callTool("finish", { ...BUILDER_HANDOFF, outcome: "continue" });
 	assert.equal(refusedAsContinue.content.map((part) => part.text).join("\n"), text);

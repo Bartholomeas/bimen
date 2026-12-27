@@ -1,4 +1,5 @@
-export type ToolResult = { content: { type: "text"; text: string }[]; details: object; terminate?: boolean };
+type ToolPart = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string; text?: never };
+export type ToolResult = { content: ToolPart[]; details: object; terminate?: boolean };
 type Part = { readonly type?: string; readonly text?: string };
 export type ResultContent = { readonly content?: readonly Part[] };
 type Message = { readonly role?: string };
