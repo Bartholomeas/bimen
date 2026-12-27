@@ -392,8 +392,36 @@ for (const { title, user, repair } of [
 	});
 }
 
+test("a failed shared head gets only one no-change repair", TEST_THAT_STARTS_PROCESSES, async () => {
+	const { world, github, ticket } = specification();
+	world.writeConfig({ repositories: [ALPHA], places: ["mac"], engine: FAKE_MODEL, limits: { mostRunsAtOneTime: 3 } });
+	ticket(8).body = "Fake engine: keep-hello-if-present";
+	ticket(9).body = "Fake engine: keep-hello-if-present";
+	let head: string | undefined;
+	let quiet = 0;
+	world.afterEachTick.push(() => {
+		const pull = github.pullRequests[0];
+		if (!pull?.body.includes("Closes #8") || !pull.body.includes("Closes #9")) {
+			return;
+		}
+		if (!head) {
+			head = branchHead(world.repositories[0]?.bare ?? "", pull.head);
+			assert.ok(head);
+			github.checks.set(head, [{ status: "completed", conclusion: "failure" }]);
+		}
+		if (runMarksOf(github, 8).length + runMarksOf(github, 9).length >= 3 && ++quiet === 4) {
+			world.controller.abort();
+		}
+	});
+	assert.equal(await world.watch(), 0);
+	assert.equal(quiet, 4, world.lines.join("\n"));
+	assert.equal(branchHead(world.repositories[0]?.bare ?? "", "run/7"), head);
+	assert.equal(runMarksOf(github, 8).length + runMarksOf(github, 9).length, 3, world.lines.join("\n"));
+	assert.deepEqual(localRunsHere(world.runsRoot), []);
+});
+
 test("required review is on the combined head and never auto-merges", TEST_THAT_STARTS_PROCESSES, async () => {
-	const review = reviewWorld(api, "Fake reviewer: request-changes 1");
+	const review = reviewWorld(api, "Fake reviewer: request-changes 1", { limits: { mostRunsAtOneTime: 3 } });
 	const { world, github } = review;
 	world.afterEachTick.push(({ number }) => {
 		if (number > 50) {
@@ -401,6 +429,7 @@ test("required review is on the combined head and never auto-merges", TEST_THAT_
 		}
 	});
 	github.addIssue({ number: 8, parent: 7 });
+	github.addIssue({ number: 9, parent: 7, blockers: [8] });
 	review.stopWhen(() => github.comments.some((row) => row.issue === 7 && row.body.includes("<!-- limen-spec ")));
 	try {
 		assert.equal(await world.watch(), 0);
@@ -409,7 +438,9 @@ test("required review is on the combined head and never auto-merges", TEST_THAT_
 			["alpha-7-reviewer-1 request-changes", "alpha-7-reviewer-2 approve"],
 			world.lines.join("\n"),
 		);
-		assert.match(review.task("alpha-8-builder-2"), /One line is missing/);
+		assert.equal(runMarksOf(github, 8, BUILDER.login).length, 1, world.lines.join("\n"));
+		assert.equal(runMarksOf(github, 9, BUILDER.login).length, 2);
+		assert.match(review.task("alpha-9-builder-2"), /One line is missing/);
 		assert.notEqual(review.reviewsByTheReviewer()[0]?.commit_id, review.headOfTheBranch());
 		assert.equal(review.reviewsByTheReviewer()[1]?.commit_id, review.headOfTheBranch());
 		assert.equal(github.pullRequests[0]?.state, "open");

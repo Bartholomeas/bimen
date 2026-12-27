@@ -3,7 +3,7 @@ import { readObject } from "../github/api-json.ts";
 import { checksOrNoCheckOf, repositoryHasWorkflows } from "../github/checks.ts";
 import { shaOfLock } from "../github/claim.ts";
 import { permissionsLookedUpOnce } from "../github/comments.ts";
-import { hasLabel, REVIEW_LABEL } from "../github/names.ts";
+import { hasLabel, parseRunId, REVIEW_LABEL } from "../github/names.ts";
 import type { IssueRead } from "../github/read.ts";
 import { readRepositoryRule } from "../github/repository-rule.ts";
 import { type ReviewFacts, reviewFactsOf } from "../github/reviews.ts";
@@ -13,6 +13,7 @@ import { inputsNoRunHandled } from "../loop/start.ts";
 import { currentRunOf } from "../loop/world.ts";
 import { readIssueAtMerge, readIssueForTick } from "./issue-read.ts";
 import { pullReviews } from "./pull-inputs.ts";
+import { integrationOf } from "./spec-receipt.ts";
 import type { Host } from "./tick-state.ts";
 
 export type Progress = {
@@ -20,7 +21,7 @@ export type Progress = {
 	readonly integrated: ReadonlySet<number>;
 	readonly gate: "open" | "pending" | "review" | "changes" | "failed" | "merged";
 	readonly feedback?: ReviewFacts;
-	readonly latest?: number;
+	readonly repair?: { readonly ticket: number; readonly run: string };
 	readonly reviewScope?: readonly string[];
 };
 
@@ -153,6 +154,22 @@ function reviewTicket({ issue, view, texts }: IssueRead) {
 	return lines.join("\n");
 }
 
+function repairForHead(host: Host, parent: IssueRead, draft: SpecDraft) {
+	// A claim temporarily removes its ticket from integrated. The receipt that
+	// introduced this head stays the same, even after a no-change handoff.
+	for (const row of parent.comments) {
+		const entry = integrationOf(host, row, parent.issue.number);
+		if (entry?.head !== draft.head || entry.previous === entry.head) {
+			continue;
+		}
+		const ticket = parseRunId(entry.run)?.issue;
+		if (ticket && draft.tickets.includes(ticket)) {
+			return { ticket, run: entry.run };
+		}
+	}
+	throw new Error(`Cannot identify the ticket that introduced ${draft.head} on draft #${draft.number}.`);
+}
+
 export function specProgress(
 	host: Host,
 	parent: IssueRead,
@@ -179,29 +196,21 @@ export function specProgress(
 	}
 	const scope = options?.freshReview ? freshReviewChildren(host, parent.issue.number, draft) : children;
 	const integrated = verifiedTickets(host, draft, scope);
-	let latest = 0;
-	let newest = -1;
-	for (const child of scope) {
-		if (integrated.has(child.issue.number)) {
-			const ended = child.view.runs.findLast((run) => run.role === "builder")?.endedAt ?? 0;
-			if (ended > newest) {
-				newest = ended;
-				latest = child.issue.number;
-			}
-		}
-	}
 	const review = gateOf(host, parent, draft, () =>
 		scope.some((child) => integrated.has(child.issue.number) && hasLabel(child.issue.labels, REVIEW_LABEL)),
 	);
+	if (review.gate === "failed" || review.gate === "changes") {
+		return { draft, integrated, ...review, repair: repairForHead(host, parent, draft) };
+	}
 	if (review.gate === "review" && parent.graph) {
 		if (!integrated.size || integrated.size !== parent.graph.total - parent.graph.closed) {
-			return { draft, integrated, latest, gate: "open" };
+			return { draft, integrated, gate: "open" };
 		}
 		const reviewScope = scope
 			.filter((child) => integrated.has(child.issue.number))
 			.sort((a, b) => a.issue.number - b.issue.number)
 			.map(reviewTicket);
-		return { draft, integrated, latest, ...review, reviewScope };
+		return { draft, integrated, ...review, reviewScope };
 	}
-	return { draft, integrated, latest, ...review };
+	return { draft, integrated, ...review };
 }

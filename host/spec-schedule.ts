@@ -56,7 +56,7 @@ function parentStep(graph: IssueGraph, progress: Progress): IssueView["schedule"
 
 function ticketWithFeedback(child: IssueRead, progress: Progress): IssueRead {
 	const { feedback, draft, gate } = progress;
-	if (!draft || progress.latest !== child.issue.number) {
+	if (!draft) {
 		return child;
 	}
 	if (feedback) {
@@ -69,7 +69,7 @@ function ticketWithFeedback(child: IssueRead, progress: Progress): IssueRead {
 	if (gate !== "failed") {
 		return child;
 	}
-	const mark = child.view.runs.findLast((run) => run.role === "builder" && run.state === "ended");
+	const mark = child.view.runs.find((run) => run.run === progress.repair?.run && run.state === "ended");
 	if (!mark?.endedAt) {
 		return child;
 	}
@@ -93,9 +93,10 @@ function asTicket(child: IssueRead, parent: IssueRead, progress: Progress): Issu
 		return waiting(ticket);
 	}
 	const { draft, feedback } = progress;
+	let repair = progress.repair?.ticket === child.issue.number;
 	if (draft && feedback?.blockingReview && feedback.inputs.every((input) => input.byTheReviewer)) {
 		if (!draft.tickets.includes(child.issue.number)) {
-			progress = { ...progress, latest: child.issue.number };
+			repair = true;
 		} else if (
 			progress.integrated.has(child.issue.number) &&
 			child.draftScope?.some((issue) => !draft.tickets.includes(issue.number))
@@ -103,12 +104,11 @@ function asTicket(child: IssueRead, parent: IssueRead, progress: Progress): Issu
 			return waiting(ticket);
 		}
 	}
-	const repair = progress.latest === child.issue.number && (progress.gate === "changes" || progress.gate === "failed");
 	const accepted = progress.gate === "open" || repair ? progress.integrated : undefined;
 	if (blocked(graph, accepted)) {
 		return waiting(ticket);
 	}
-	return ticketWithFeedback(ticket, progress);
+	return repair ? ticketWithFeedback(ticket, progress) : ticket;
 }
 
 function planSpec(
@@ -297,7 +297,6 @@ function freshTicket(
 	publishing?: string,
 ) {
 	const spec = specification.number;
-	const number = read.issue.number;
 	const parent = readIssueForTick(host, spec, true);
 	const relation = readIssueGraph(host.gh, host.repository, spec);
 	if (
@@ -312,8 +311,6 @@ function freshTicket(
 		return undefined;
 	}
 	const progress = verifiedBlockers(host, { ...parent, graph: relation }, graph, publishing);
-	const repair =
-		progress.draft?.tickets.includes(number) && (progress.gate === "changes" || progress.gate === "failed");
-	const ticket = asTicket({ ...read, graph }, parent, repair ? { ...progress, latest: number } : progress);
+	const ticket = asTicket({ ...read, graph }, parent, progress);
 	return ticket.view.schedule || ticket.view.stop ? undefined : ticket;
 }
