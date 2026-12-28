@@ -6,7 +6,6 @@ import type { Pi, SettleEvent, ToolResult } from "./pi-api.ts";
 import { RESULT_FILE, type RunRecord } from "./record.ts";
 import { finishParameters, outcomeOf, type Role, whatTheOutcomeDoes } from "./roles.ts";
 import type { RunStatus } from "./status.ts";
-import { type Decision, visualReviewFor } from "./visual-review.ts";
 
 type Ending = {
 	readonly role: Role;
@@ -63,20 +62,6 @@ function accept(run: Ending, handoff: Handoff, shutdown?: () => void): ToolResul
 	return { ...reply("done"), terminate: true };
 }
 
-function afterVisualReview(run: Ending, handoff: Handoff, result: Decision, shutdown?: () => void) {
-	if (result.kind === "retry") {
-		return reply(result.message);
-	}
-	if (result.kind === "blocked") {
-		return accept(run, { outcome: "blocked", summary: result.message }, shutdown);
-	}
-	const dirty = refusalOf(run, handoff);
-	if (dirty) {
-		return reply(dirty);
-	}
-	return accept(run, { ...handoff, summary: `${handoff.summary}\n\n${result.message}` }, shutdown);
-}
-
 function askerForFinish(run: Ending) {
 	let asked = false;
 	return (event: SettleEvent) => {
@@ -93,9 +78,6 @@ function askerForFinish(run: Ending) {
 export function wireEnding(pi: Pi, run: Ending) {
 	const reminder = readFileSync(new URL("../prompts/reflection.md", import.meta.url), "utf8").trim();
 	let reflection: "due" | "sent" | "seen" = "due";
-	const visual =
-		run.role === "builder" && !run.attended ? visualReviewFor(run.record, run.checkouts[0], undefined, pi) : undefined;
-	let reviewing = false;
 	pi.registerTool({
 		name: "finish",
 		label: "Finish",
@@ -105,12 +87,8 @@ export function wireEnding(pi: Pi, run: Ending) {
 			if (run.status.phase() === "finished") {
 				return reply("This run has finished. Its first handoff stands.");
 			}
-			const cancel = signal instanceof AbortSignal ? signal : undefined;
-			if (cancel?.aborted) {
+			if (signal instanceof AbortSignal && signal.aborted) {
 				return reply("finish was cancelled.");
-			}
-			if (reviewing) {
-				return reply("Visual review is already running. Wait for its verdict.");
 			}
 			const refusal = refusalOf(run, handoff);
 			if (refusal) {
@@ -124,18 +102,7 @@ export function wireEnding(pi: Pi, run: Ending) {
 			if (reflection === "sent") {
 				return reply("This call was in the same answer. Call finish in your next answer.");
 			}
-			if (!visual || !whatTheOutcomeDoes(run.role, outcomeOf(run.role, handoff)).publishesAPullRequest) {
-				return accept(run, handoff, session.shutdown);
-			}
-			reviewing = true;
-			try {
-				const result = await visual(session, cancel);
-				return cancel?.aborted
-					? reply("finish was cancelled.")
-					: afterVisualReview(run, handoff, result, session.shutdown);
-			} finally {
-				reviewing = false;
-			}
+			return accept(run, handoff, session.shutdown);
 		},
 	});
 	return {

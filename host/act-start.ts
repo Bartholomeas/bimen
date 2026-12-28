@@ -1,7 +1,6 @@
 import { basename } from "node:path";
 import { missingPin } from "../extension/knowledge.ts";
 import { TASK_FILE } from "../extension/record.ts";
-import { prepareVisualReview } from "../extension/visual-plan.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
 import { ensureLabels } from "../github/gh.ts";
 import { branchName, isKnowledgeMaintenance, modelRequest, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
@@ -37,7 +36,6 @@ import {
 import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSettings } from "./sandbox-choice.ts";
 import { freshAssignment } from "./spec-schedule.ts";
 import { type ActionOf, type Host, modelLabel, repositoryName, type TickState } from "./tick-state.ts";
-import { acceptedVisualHead } from "./visual-approval.ts";
 import { indexScopeAtStart } from "./work-index.ts";
 import { prepareWorkspace, type WorkspaceWithRefs } from "./workspace.ts";
 
@@ -167,10 +165,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		...(knowledge ? { knowledge } : {}),
 		...(managedE2e ? { managedE2e } : {}),
 	};
-	const visual = prepareVisualReview(record, mark.role, fixedPrompt.text, read.issue.body, workspace.base, (plan) =>
-		acceptedVisualHead(host, read, workspace.head, plan),
-	);
-	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, sandbox, folder.code) + visual);
+	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, sandbox, folder.code));
 	if (review === undefined) {
 		writeTheIssueTextOfTheRun(record, read.issue);
 	}

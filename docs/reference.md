@@ -347,35 +347,6 @@ After an approved edit, check the startup line and later `config:` lines locally
 
 After a restart, replacement or rollback, check the new lock holder from its own startup, even on the same build. If evidence is missing, stale or partial, including on older installations, leave the result unknown. Verifying more would require that watch to compare its effective settings with the approved change and report only differences by field. Check grants for the particular start.
 
-### Optional visual acceptance
-
-To require design matching, put `<!-- limen:visual-review -->` on its own line in the project's base `AGENTS.md`. Assign the exact targets on the **ticket**, not just its parent specification. For example:
-
-```text
-Visual reference: docs/design/account.png
-Visual reference: https://www.figma.com/design/abc/Account?node-id=12-34
-Visual reference: prototypes/account.html
-```
-
-Only unattended builders with assigned targets get `visual_compare`. A bare link, a bug screenshot or an ordinary UI task does not request this check. Code reviewers never run it. `ready` and `ready-fast` keep their normal review policies.
-
-Opting in allows the builder's configured image-capable model to receive both images. Use fictional data and approved resources only. For each numbered target the builder saves `actual.png` and `head.txt` (full commit) in `../tmp/visual/<commit>/<number>/` relative to the checkout. PNG, JPEG and WebP designs come directly from the base commit. For other sources the builder supplies `reference.png` from an authorized export or isolated render. Bimen cannot authenticate those exports or the capture's contents.
-
-`visual_compare` shows the originals without optional packages. For side-by-side, overlay and diff views, follow `node bin/visual-compare.ts --help` from the trusted Bimen installation. The same optional utility works outside a run:
-
-```sh
-node bin/visual-compare.ts --reference design.png --actual http://127.0.0.1:3000/account --out comparison
-```
-
-Use a new output directory. Local HTML rendering requires Chromium. No pixel threshold decides acceptance. At handoff a separate request uses the same model without builder history or tools. Missing evidence, unsupported providers (including the Claude bridge) and provider failures cannot approve a design.
-
-After the initial rejection and three rejected corrections on distinct commits, `needs-owner` points to `record/visual-report.html` under the named run. Open it on the worker. Keep the adjacent images private. The record survives workspace cleanup. Reply on the issue using an account authorized to answer:
-
-- `Accept visual <full commit>` as the entire reply accepts only that appearance for the same base and targets. The next builder needs the original machine's record. A different commit requires fresh evidence.
-- `Iterate visual` with optional feedback starts another builder run with a fresh correction budget. Other replies do not grant approval.
-
-Neither answer approves code or authorizes a merge.
-
 ### Optional local second opinion
 
 `ask_local` is off by default. It gives a sandboxed builder one text request per run, not a new engine or a review. A continuation is a new run. Concurrent runs can each make one request, subject to the machine's run limit. Reviewers never get the tool.
