@@ -93,6 +93,8 @@ const CONFIG_VALUES: Record<string, readonly string[]> = {
 	"core.precomposeunicode": ["true", "false"],
 	"commit.gpgsign": ["false"],
 	"tag.gpgsign": ["false"],
+	"gc.auto": ["0"],
+	"maintenance.auto": ["false"],
 	"remote.origin.fetch": ["+refs/heads/*:refs/remotes/origin/*"],
 };
 

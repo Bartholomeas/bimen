@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { type Exec, succeeded } from "../host/exec.ts";
 import { type Fields, fieldsOf, listOf, numberIn, parseJson, textIn } from "./api-json.ts";
+import type { BlockingIssue } from "./blocked-by.ts";
 import { sameName } from "./names.ts";
-import { REPOSITORY_FIELDS, TITLE_FIELDS, titlesForRun } from "./nearby-titles.ts";
+import { type NearbyTitles, nearbyTitles, REPOSITORY_FIELDS, TITLE_FIELDS } from "./nearby-titles.ts";
+import { observedParents, observeIdentity } from "./observed-parents.ts";
 import { graphErrorRows, incomplete, recordIssues } from "./poll-issues.ts";
-import type { ListedPullRequest } from "./pull-requests.ts";
+import { hasExpectedBase, type ListedPullRequest } from "./pull-requests.ts";
 import { ISSUE_GRAPH_FIELDS, type IssueGraph } from "./spec-graph.ts";
 
 export { ISSUE_LABELS_IN_THE_POLL } from "./spec-graph.ts";
@@ -111,6 +113,7 @@ function polledPullRequestOf(
 	value: unknown,
 	repository: string,
 	defaultBranch: string | undefined,
+	targetBranch: string | undefined,
 ): ObservedPullRequest {
 	const node = fieldsOf(value, A_POLLED_PULL_REQUEST);
 	const head = textIn(node, "headRefOid", A_POLLED_PULL_REQUEST);
@@ -126,7 +129,11 @@ function polledPullRequestOf(
 		fromThisRepository:
 			headRepository !== undefined &&
 			sameName(textIn(headRepository, "nameWithOwner", A_POLLED_PULL_REQUEST), repository),
-		toTheDefaultBranch: textIn(node, "baseRefName", A_POLLED_PULL_REQUEST) === defaultBranch,
+		toTheDefaultBranch: hasExpectedBase(
+			textIn(node, "baseRefName", A_POLLED_PULL_REQUEST),
+			defaultBranch,
+			targetBranch,
+		),
 		author: authorOf(node),
 		labels,
 		updatedAt,
@@ -142,11 +149,11 @@ export type ListedIssue = {
 	readonly change: string;
 	readonly updatedAt: string;
 	readonly graph?: IssueGraph;
+	readonly blockedBy: readonly BlockingIssue[];
 };
-export type PollEvidence = {
+export type PollEvidence = NearbyTitles & {
 	readonly parents: ReadonlyMap<number, number>;
 	readonly defaultHead: string | undefined;
-	readonly titles: ReadonlyMap<number, string>;
 	readonly repeated: ReadonlySet<number>;
 	readonly unverifiedPulls: ReadonlySet<number>;
 	readonly localHeadsAgree: (branch: string, head: string) => boolean;
@@ -264,38 +271,6 @@ function defaultHeadOf({ repository }: Observation) {
 		: undefined;
 }
 
-function nodeId(value: unknown) {
-	if (
-		value &&
-		typeof value === "object" &&
-		"id" in value &&
-		typeof value.id === "string" &&
-		/^\S{1,128}$/.test(value.id)
-	) {
-		return value.id;
-	}
-	return undefined;
-}
-
-function observeIdentity(numbers: Map<string, number | undefined>, node: Fields, number: number) {
-	const id = nodeId(node);
-	if (id) {
-		numbers.set(id, numbers.has(id) || !Number.isSafeInteger(number) || number <= 0 ? undefined : number);
-	}
-}
-
-function observedParents(issues: ReadonlyMap<number, Fields>, numbers: ReadonlyMap<string, number | undefined>) {
-	const parents = new Map<number, number>();
-	for (const [number, issue] of issues) {
-		const id = nodeId(issue);
-		const parent = numbers.get(nodeId(issue.parent) ?? "");
-		if (id && numbers.get(id) === number && parent && parent !== number && issues.has(parent)) {
-			parents.set(number, parent);
-		}
-	}
-	return parents;
-}
-
 function evidenceForRun(
 	gh: Exec | undefined,
 	pages: readonly Observation[],
@@ -339,13 +314,14 @@ function evidenceForRun(
 	if (current !== undefined) {
 		candidates.delete(current);
 	}
-	const titles = consistent ? titlesForRun(gh, first, candidates) : new Map<number, string>();
+	const titles = nearbyTitles(gh, consistent ? first : {}, candidates);
 	const heads = new Set(pages.map(defaultHeadOf));
 	const defaultHead = heads.size === 1 ? heads.values().next().value : undefined;
-	return { titles, parents, repeated, unverifiedPulls, localHeadsAgree, defaultHead };
+	return { ...titles, parents, repeated, unverifiedPulls, localHeadsAgree, defaultHead };
 }
 
-export function pollRepository(gh: Exec, repository: string, check?: (page: Observation) => void): Poll {
+type CheckPage = (page: Observation) => void;
+export function pollRepository(gh: Exec, repository: string, check?: CheckPage, targetBranch?: string): Poll {
 	const issues = new Map<number, ListedIssue>();
 	const pullRequests: ObservedPullRequest[] = [];
 	let repositoryId: number | undefined;
@@ -371,7 +347,9 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 		const defaultBranch = defaultBranchOf(page.repository);
 		recordIssues(observation, repository, issues);
 		pullRequests.push(
-			...listOf(pullsOfThePage?.nodes ?? [], WHAT).map((node) => polledPullRequestOf(node, repository, defaultBranch)),
+			...listOf(pullsOfThePage?.nodes ?? [], WHAT).map((node) =>
+				polledPullRequestOf(node, repository, defaultBranch, targetBranch),
+			),
 		);
 		pages = {
 			issues: issuesOfThePage && nextPageOf(issuesOfThePage),
@@ -379,7 +357,7 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 		};
 	}
 	const evidence = (name: string, base: string, current?: number) => {
-		if (repositoryId === undefined || !sameName(name, repository)) {
+		if (targetBranch !== undefined || repositoryId === undefined || !sameName(name, repository)) {
 			return undefined;
 		}
 		const first = scopeOf(observations, name, base);

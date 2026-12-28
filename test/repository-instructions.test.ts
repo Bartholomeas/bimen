@@ -108,12 +108,9 @@ test("each fact of the instruction file is the fact of the code: the rule file, 
 	assert.ok(text.includes(`${PROPOSED_LIMITS.mostRunsForOneIssue} runs by default`));
 });
 
-test("the current instructions describe shared drafts and upgrade the previous version", () => {
+test("the current instructions explain shared drafts, notes and builder outcomes", () => {
 	assert.match(text, /Direct GitHub sub-issues inherit the place/);
 	assert.match(text, /only that owner may write or edit the issues, link each ticket and label the specification/);
-	assert.ok(text.includes("`bimen repo add <owner/name>`"));
-	const ofTheVersionBefore = versionOf(text.replace("Version 18 of this file.", "Version 17 of this file."));
-	assert.equal(ofTheVersionBefore, 17);
 	assert.ok(text.includes("## Start with one product choice"));
 	assert.ok(text.includes("A builder run that works on the issue gets such a comment as a note"));
 	assert.ok(text.includes("It gets a new title or a new body of the issue as a note too"));

@@ -128,7 +128,6 @@ function disposition(mergedPR: Merge, layout: string) {
 	return /^(cargo-layout|pnpm-store-layout|pnpm-metadata|matching-)/.test(layout) ? "contents-unverified" : layout;
 }
 
-// Inventory is separate from proof-bearing rows. Neither layout nor a lockfile authenticates local file contents.
 export function artifactInventory(
 	root: string,
 	git: Exec,

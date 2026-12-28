@@ -23,13 +23,16 @@ import { CLEANUP_CLOSURE } from "../host/cleanup-closure.ts";
 import { cleanupHandshake, cleanupScopeKey, cleanupSocketPath } from "../host/cleanup-protocol.ts";
 import { readMachineConfig } from "../host/config.ts";
 import type { Call } from "../host/exec.ts";
+import { expireMergedRun, MERGE_RETENTION_MS } from "../host/expire-merged-run.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
+import { assessWork } from "../host/retirement.ts";
 import type { CleanupReport, CleanupRun } from "../host/retirement-record.ts";
 import { localRunText, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 import { settingsOf } from "../host/settings.ts";
 import { watchCommand } from "../host/watch.ts";
-import type { WatchParts } from "../host/watch-hosts.ts";
+import { hostOf, type WatchParts } from "../host/watch-hosts.ts";
+import { writerFor } from "../host/writer.ts";
 import { commandWorld } from "./command-world.ts";
 import { newPullRequestFields } from "./fake-gh.ts";
 import { putRun } from "./runs-world.ts";
@@ -53,7 +56,7 @@ export async function cleanup(parts: WatchParts, mode: "status" | "preview" | "a
 }
 
 async function fixture(legacy = false, socket = false) {
-	const { world, parts, run } = commandWorld();
+	const { world, parts, run } = commandWorld("commit-and-finish", ["run:studio"]);
 	if (legacy) {
 		world.github.pullRequests.push({
 			...newPullRequestFields(8),
@@ -67,7 +70,7 @@ async function fixture(legacy = false, socket = false) {
 		});
 	}
 	const cloneUrl = () => pathToFileURL(world.bare).href;
-	assert.equal(await run({ cloneUrl }, !legacy), 0);
+	assert.equal(await run({ cloneUrl, platform: process.platform }, !legacy), 0);
 	let root = realpathSync(world.runsRoot);
 	if (socket) {
 		const parent = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
@@ -82,6 +85,7 @@ async function fixture(legacy = false, socket = false) {
 	let beforeGit: ((call: Call) => void) | undefined;
 	const watch = {
 		...parts,
+		platform: process.platform,
 		cloneUrl,
 		git: (call: Call) => {
 			beforeGit?.(call);
@@ -131,7 +135,10 @@ test("preview preserves the checkout; apply removes only the named work and leav
 		(await command("apply", "--candidate", confirm, "--candidate", confirm)).error,
 		"invalid-or-duplicate-candidate",
 	);
-	const report = await command("apply", "--candidate", confirm);
+	const report = await retryProcessRefusal(
+		() => command("apply", "--candidate", confirm),
+		(result) => result.runs[0]?.reason === "process" && existsSync(folder.code),
+	);
 	assert.equal(report.code, 0, JSON.stringify(report));
 	assert.deepEqual(
 		report.runs.map(({ id, state }) => [id, state]),
@@ -145,6 +152,115 @@ test("preview preserves the checkout; apply removes only the named work and leav
 	);
 	assert.equal((await command("status")).runs.find((row) => row.id === id)?.state, "removed");
 	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.state, "absent");
+});
+
+async function retiredAttempt() {
+	const { root, folder, id, watch, config } = await fixture();
+	const facts = readLocalRun(folder.record);
+	assert.ok(facts);
+	const parsed = readMachineConfig({ path: config }, watch);
+	if (typeof parsed === "string") {
+		assert.fail(parsed);
+	}
+	const writer = await writerFor(watch, [facts.repository]);
+	if (typeof writer === "string") {
+		assert.fail(writer);
+	}
+	const settings = settingsOf(parsed, { machine: undefined, places: undefined }, watch);
+	const host = hostOf({ ...watch, memory: new Map() }, facts.repository, settings, writer);
+	const scope = { root, platform: watch.platform, key: "test", now: watch.now, held: () => true, host: () => host };
+	const applied = await retryProcessRefusal(
+		async () => assessWork(scope, id, false, "automatic"),
+		(row) => row.reason === "process",
+	);
+	assert.equal(applied.state, "removed", JSON.stringify(applied));
+	const repo = { full_name: facts.repository, default_branch: "main" };
+	const mergedAt = Math.ceil(Date.now() / 1000) * 1000 + 60_000;
+	const pull = {
+		number: 8,
+		state: "closed",
+		head: { ref: "run/7", sha: facts.pushed, repo },
+		base: { ref: "main", repo },
+		merged: false,
+		merged_at: new Date(mergedAt).toISOString().replace(".000Z", "Z"),
+		merge_commit_sha: "a".repeat(40),
+	};
+	const gh = (call: Call) => {
+		const path = call.argv[3];
+		if (path === `repos/${facts.repository}`) {
+			return { status: 0, stdout: JSON.stringify(repo), stderr: "" };
+		}
+		if (path?.includes("/compare/")) {
+			return { status: 0, stdout: '{"status":"diverged","behind_by":1}', stderr: "" };
+		}
+		if (path?.startsWith(`repos/${facts.repository}/pulls`)) {
+			return { status: 0, stdout: JSON.stringify(path.endsWith("/8") ? pull : [pull]), stderr: "" };
+		}
+		return host.gh(call);
+	};
+	return { root, folder, id, watch, facts, host, gh, mergedAt, pull };
+}
+
+test("only a merged, archived attempt expires after three days, including after a retry", async () => {
+	const { root, folder, id, watch, facts, host, gh, mergedAt, pull } = await retiredAttempt();
+	let now = mergedAt + MERGE_RETENTION_MS - 1;
+	const scope = {
+		root,
+		platform: watch.platform,
+		key: "test",
+		now: () => now,
+		held: () => true,
+		host: () => ({ ...host, gh }),
+	};
+	const lines: string[] = [];
+	const expire = () =>
+		expireMergedRun(
+			scope,
+			id,
+			watch.home,
+			() => true,
+			(line) => lines.push(line),
+		);
+	assert.ok((expire() ?? 0) > now + 1);
+	pull.merged = true;
+	pull.head.sha = "b".repeat(40);
+	assert.ok((expire() ?? 0) > now + 1);
+	pull.head.sha = facts.pushed;
+	assert.equal(expire(), now + 1);
+	now++;
+	const extra = join(folder.root, "fake-engine.gitconfig");
+	expire();
+	assert.ok(existsSync(extra), "unexpected files outside record must survive");
+	rmSync(extra);
+	expire();
+	assert.ok(existsSync(folder.record), "missing exporter preserves record");
+	const bin = join(watch.home, ".local/libexec/bimen");
+	mkdirSync(bin, { recursive: true });
+	const row = {
+		repo: facts.repository,
+		issue: facts.issue,
+		attempt: facts.attempt,
+		run: facts.run,
+		role: "builder",
+		started: new Date(facts.started),
+		head: facts.pushed,
+		usage: "complete",
+		models: [{ model: "test/model" }],
+	};
+	const data = JSON.stringify({ version: 2, complete: true, runs: [row] });
+	writeFileSync(join(bin, "tui"), `#!/bin/sh\nprintf '%s' '${data}'\n`, { mode: 0o700 });
+	const archived = join(root, ".analytics", `${id}.json`);
+	mkdirSync(join(root, ".analytics"), { recursive: true });
+	writeFileSync(archived, "different");
+	expire();
+	assert.ok(existsSync(folder.record), "conflicting summary preserves record");
+	rmSync(archived);
+	await retryProcessRefusal(
+		async () => expire(),
+		() => existsSync(folder.root),
+	);
+	assert.ok(!existsSync(folder.root), lines.join("\n"));
+	assert.equal(readFileSync(archived, "utf8"), data);
 });
 
 function readFileSyncOrNull(path: string) {
@@ -162,7 +278,11 @@ test("changed scope, unknown work, expiry and a legacy watch lock never authoriz
 	const { root, config, folder, preview, command, advance } = await fixture();
 	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
-	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.reason, "proof-changed");
+	const changed = await retryProcessRefusal(
+		() => command("apply", "--candidate", confirm),
+		(result) => result.runs[0]?.reason === "process" && existsSync(folder.code),
+	);
+	assert.equal(changed.runs[0]?.reason, "proof-changed");
 	const file = join(folder.code, "untracked");
 	writeFileSync(file, "unexported data");
 	const dirty = await preview();

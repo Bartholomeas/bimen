@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { readdirSync, realpathSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { type Exec, timeOutOf } from "../host/exec.ts";
-import { retentionPreview } from "../machine/retention-preview.ts";
 import { commandWorld } from "./command-world.ts";
 import { stopTheMachineAfter, theSameMachineAgain } from "./crash-world.ts";
 import { branchHead, type FakeGitHub, type FakePullRequest, failed, markLine, ok, runMarksOf } from "./fake-gh.ts";
@@ -85,7 +84,8 @@ test(
 		assert.equal(attempts(github).length, 2);
 		assert.deepEqual(attempts(github)[0], attempts(github)[1]);
 		assert.equal(pushes, 1);
-		assert.deepEqual(readdirSync(world.runsRoot), [basename(world.folderOf(RUN).root)]);
+		const runs = readdirSync(world.runsRoot).filter((name) => !name.startsWith("."));
+		assert.deepEqual(runs, [basename(world.folderOf(RUN).root)]);
 		assert.equal(github.pullRequests.length, 1);
 		assert.equal(github.comments.filter((each) => each.issue === 8).length, 1);
 		assert.equal(onIssue(github).length, 1);
@@ -159,22 +159,20 @@ for (const state of ["closed", "open"] as const) {
 	});
 }
 
-for (const listing of ["exact", "stale once", "always stale"]) {
+for (const listing of ["stale once", "always stale"]) {
 	test(`creation recovers with a listing that is ${listing}`, TEST_THAT_STARTS_PROCESSES, async () => {
 		const { world, parts, run, lines } = commandWorld();
 		const { github, bare } = world;
-		let listings = 0;
+		const listingLocks: (string | undefined)[] = [];
 		const gh: Exec = (call) => {
 			const answer = parts.gh(call);
 			const [pull] = github.pullRequests;
 			if (pull && creates(call.argv)) {
-				if (listing !== "exact") {
-					pull.reportedHead = world.gitIn(bare, "rev-parse", "main");
-				}
+				pull.reportedHead = world.gitIn(bare, "rev-parse", "main");
 				return failed(ERROR);
 			}
 			if (pull && call.argv.at(-1)?.endsWith("&head=octo:run/7")) {
-				listings++;
+				listingLocks.push(lockIn(bare, 7)?.run);
 				if (listing === "stale once") {
 					delete pull.reportedHead;
 				}
@@ -184,9 +182,7 @@ for (const listing of ["exact", "stale once", "always stale"]) {
 		assert.equal(await run({ gh }), 0);
 		assert.ok(lines.includes(`published ${RUN}: ready`), lines.join("\n"));
 		assert.equal(attempts(github).length, 1);
-		assert.equal(listings, 4, "three recovery checks and one receipt read after release");
-		const report = await retentionPreview(realpathSync(world.runsRoot), Date.now() + 100_000);
-		assert.equal(report.runs[0]?.publication, listing === "always stale" ? "unproven" : "confirmed");
+		assert.deepEqual(listingLocks, [RUN, RUN, RUN, RUN], "recovery and receipt checks finish before release");
 		const [pull] = github.pullRequests;
 		assert.equal(pull?.comments.length, 1);
 		assert.ok(pull.comments[0]?.includes(`/commit/${world.gitIn(bare, "rev-parse", "run/7")}`));

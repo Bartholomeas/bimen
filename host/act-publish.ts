@@ -1,28 +1,12 @@
 import { basename } from "node:path";
 import { DASHBOARD_PUBLISHED, inPrivateRecord, saveOnce } from "../extension/record.ts";
-import { commentOfARun } from "../github/comments.ts";
-import { commentOnIssue } from "../github/gh.ts";
-import type { Handoff } from "../github/handoff.ts";
-import { isKnowledgeMaintenance, sameName } from "../github/names.ts";
-import { originOfDocument } from "../github/origin.ts";
-import {
-	endsWithAQuestionToTheOwner,
-	type FinishedRun,
-	opensAPullRequest,
-	type PublicationStep,
-	planPublication,
-	runPublication,
-} from "../github/publication.ts";
+import { opensAPullRequest } from "../github/publication.ts";
 import { ensureSpecDraft, readSpecDraft } from "../github/spec-draft.ts";
-import { partsThatAskTheOwner } from "./act-owner.ts";
 import { recordCleanupClosure } from "./cleanup-closure.ts";
 import {
-	commentOfFailedPublication,
-	type EndOfARun,
 	endOfThePublication,
 	endThatIsWritten,
 	labelAndReleaseTheLock,
-	lineOf,
 	lockMovedForTheEnd,
 	type Pushed,
 	requireLiveLock,
@@ -31,207 +15,37 @@ import { messageOf } from "./error-facts.ts";
 import { engineAfterItsHandoff } from "./handoff-engine.ts";
 import { readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
-import {
-	headBeforeFailureComment,
-	openForPublication,
-	type Publication,
-	pullRequestsOf,
-	requireRecoveredPullRequest,
-	WRONG_TIP,
-} from "./pr-create.ts";
+import { type Publication, pullRequestsOf } from "./pr-create.ts";
+import { type Documents, prepareFailure, writeTheDocuments } from "./publication-documents.ts";
 import {
 	type PublicationSource,
 	publicationSource,
 	recheckPublicationSource,
 	recordPublication,
 } from "./publication-receipt.ts";
-import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { pushAndRemember } from "./push.ts";
 import { matchesRunFolder, runFolderOf } from "./run-folder.ts";
 import { integrateTicket } from "./spec-git.ts";
 import { integrationOf, recordIntegration } from "./spec-receipt.ts";
 import { freshAssignment } from "./spec-schedule.ts";
 import { currentScope, withSpecLock } from "./spec-status.ts";
+import { confirmRecordedTarget } from "./target-guard.ts";
 import { type ActionOf, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
-type FactsOfThePlan = Pick<FinishedRun, "review" | "openPullRequest" | "previousBody" | "questionToTheOwner"> & {
-	readonly closed?: readonly number[];
-	readonly listedHead?: string;
-	readonly conflict?: boolean;
-};
+type PublicationPush =
+	| { readonly head: string; readonly source: PublicationSource | undefined }
+	| Extract<Pushed, { problem: string }>;
 
-function factsOfThePlan(publication: Publication, handoff: Handoff): FactsOfThePlan {
-	const { tick, end } = publication;
-	if (end.review) {
-		return { review: end.review };
-	}
-	if (endsWithAQuestionToTheOwner(handoff)) {
-		return { questionToTheOwner: partsThatAskTheOwner(tick.host, tick.read) };
-	}
-	if (!opensAPullRequest(handoff)) {
-		return {};
-	}
-	const { previousBody, ...listing } = pullRequestsOf(publication);
-	return !listing.conflict && listing.listedHead === end.code.head && previousBody !== undefined
-		? { ...listing, previousBody }
-		: listing;
-}
-
-function reviewedBy(tick: TickState, pullRequest: number, run: string): boolean {
-	const { reviewerLogin, markAuthor } = tick.host;
-	const reviewer = reviewerLogin ?? markAuthor;
-	return pullReviews(tick.host, tick.read.issue.number, pullRequest).some(
-		(review) => sameName(review.login, reviewer) && originOfDocument(review.body)?.run === run,
-	);
-}
-
-function withoutWhatIsDone(tick: TickState, run: string, pullRequest: number | undefined, steps: PublicationStep[]) {
-	const { host, read } = tick;
-	const previous =
-		pullRequest === undefined
-			? undefined
-			: commentOfARun(
-					pullComments(host, read.specification?.number ?? read.issue.number, pullRequest),
-					host.markAuthor,
-					run,
-				);
-	const remaining = steps
-		.filter((step) => step.kind !== "open-pull-request")
-		.filter((step) => {
-			if (step.kind === "review") {
-				return !reviewedBy(tick, step.pullRequest, run);
-			}
-			return step.kind !== "comment-on-pull-request" || !previous;
-		});
-	return { steps: remaining, commentId: previous?.id };
-}
-
-type Writes =
-	| { readonly problem: string }
-	| {
-			readonly wroteListedCommit: boolean;
-			readonly pullRequest?: number;
-			readonly created?: number;
-			readonly complete: boolean;
-			readonly endCommentId?: number;
-	  };
-type Documents = Writes & { readonly asks: boolean; readonly mark: EndOfARun["mark"] };
-
-const NO_HANDOFF_AND_NO_PROBLEM = "the run left no handoff";
-
-function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfThePlan): Writes {
-	const { tick, end, local, lock } = publication;
-	const { host, read } = tick;
+function pushed(tick: TickState, local: LocalRunHere): PublicationPush {
 	try {
-		const plan = planPublication(host.templates, handoff, {
-			repository: host.repository,
-			issue: { number: read.issue.number, title: read.issue.title },
-			origin: end.origin,
-			code: { repository: host.repository, head: end.code.branch, base: end.code.base },
-			commit: end.code.head,
-			baseCommit: local.facts.base,
-			knowledgeMaintenance: local.facts.knowledgeMaintenance || isKnowledgeMaintenance(read.issue.labels),
-			mark: lineOf(end.mark),
-			...facts,
-		});
-		const create = plan.find((step) => step.kind === "open-pull-request");
-		const closed = facts.closed ?? [];
-		const opened = create && openForPublication(publication, create, closed);
-		const number = opened?.number ?? facts.openPullRequest;
-		if (host.taskOwnerId && create && !number) {
-			return { problem: "No verified pull request number for the builder handoff" };
+		if (tick.host.targetBranch && (local.facts.specification || tick.read.reviewScope)) {
+			throw new Error("Shared specification drafts require the repository default branch.");
 		}
-		const existing = opened?.recovered || host.taskOwnerId ? number : facts.openPullRequest;
-		const { steps, commentId } = withoutWhatIsDone(tick, end.mark.run, existing, plan);
-		const recovering = host.taskOwnerId || opened?.recovered || local.facts.prCreateAttempted;
-		const check = (action: PublicationStep) => {
-			if (action.kind === "update-pull-request") {
-				requireRecoveredPullRequest(publication, closed, action.pullRequest, facts.previousBody);
-			} else if (recovering && number !== undefined && !local.facts.specification) {
-				requireRecoveredPullRequest(publication, closed, number);
-			}
-		};
-		let endCommentId: number | undefined;
-		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId, (issue, id) => {
-			if (issue === lock.issue) {
-				endCommentId = id;
-			}
-		});
-		if (problem) {
-			return { problem };
+		confirmRecordedTarget(tick.host, local.facts);
+		if (local.facts.prCreateAttempted) {
+			return { head: local.facts.pushed, source: local.source };
 		}
-		const wroteCommit = steps.some((step) => step.kind === "comment-on-pull-request");
-		return {
-			wroteListedCommit: wroteCommit && !facts.conflict && facts.listedHead === end.code.head,
-			complete:
-				!facts.conflict &&
-				!opened?.recovered &&
-				!local.facts.prCreateAttempted &&
-				(!opensAPullRequest(handoff) || number !== undefined) &&
-				steps.length === plan.length - Number(create !== undefined),
-			...(opened && number && wroteCommit ? { created: number } : {}),
-			...(number ? { pullRequest: number } : {}),
-			...(endCommentId === undefined ? {} : { endCommentId }),
-		};
-	} catch (error) {
-		return { problem: `the publication stopped: ${messageOf(error)}` };
-	}
-}
-
-function prepareFailure(publication: Publication, problem: string) {
-	const { tick, end, lock } = publication;
-	const recovery =
-		!tick.read.specification && !end.problem && end.handoff && opensAPullRequest(end.handoff)
-			? { ...end.code, baseCommit: publication.local.facts.base }
-			: undefined;
-	const mark = { ...end.mark, publicationFailed: true } as const;
-	const comment = commentOfFailedPublication(tick, problem, end.origin, lineOf(mark), recovery);
-	const head = recovery && headBeforeFailureComment(publication);
-	const write = (): Documents => {
-		commentOnIssue(tick.host.gh, tick.host.repository, lock.issue, comment);
-		return { asks: true, mark, problem };
-	};
-	return { head, write };
-}
-
-function writeTheDocuments(publication: Publication, integrated?: FactsOfThePlan): Documents {
-	const { end, local } = publication;
-	const { handoff } = end;
-	if (!handoff || end.problem !== undefined) {
-		return prepareFailure(publication, end.problem ?? NO_HANDOFF_AND_NO_PROBLEM).write();
-	}
-	let facts: FactsOfThePlan;
-	try {
-		facts = integrated ?? factsOfThePlan(publication, handoff);
-	} catch (error) {
-		return prepareFailure(publication, `the publication stopped: ${messageOf(error)}`).write();
-	}
-	if (
-		facts.openPullRequest !== undefined &&
-		(facts.conflict || facts.listedHead !== end.code.head) &&
-		!local.facts.prCreateAttempted
-	) {
-		const failure = prepareFailure(publication, `the publication stopped: ${WRONG_TIP}`);
-		if (failure.head !== end.code.head) {
-			return failure.write();
-		}
-	}
-	const writes = documentsOf(publication, handoff, facts);
-	if ("problem" in writes) {
-		if (integrated) {
-			throw new Error(writes.problem);
-		}
-		return prepareFailure(publication, writes.problem).write();
-	}
-	return { ...writes, asks: endsWithAQuestionToTheOwner(handoff), mark: end.mark };
-}
-
-function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly source: PublicationSource | undefined } {
-	if (local.facts.prCreateAttempted) {
-		return { head: local.facts.pushed, source: local.source };
-	}
-	let source = local.source ?? publicationSource(local.folder);
-	try {
+		let source = local.source ?? publicationSource(local.folder);
 		const head = pushAndRemember(tick.host, local, {
 			observeWrite: (phase) => {
 				source = source && recheckPublicationSource(local.folder, source, phase === "after");
@@ -239,7 +53,7 @@ function pushed(tick: TickState, local: LocalRunHere): Pushed & { readonly sourc
 		});
 		return { head: head ?? local.facts.pushed, source: source && recheckPublicationSource(local.folder, source) };
 	} catch (error) {
-		return { problem: `the push of the branch failed: ${messageOf(error)}`, source: undefined };
+		return { problem: `the push of the branch failed: ${messageOf(error)}` };
 	}
 }
 
@@ -359,7 +173,7 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	const seen = { ...current, sawUpTo: lock.data.sawUpTo };
 	const push = pushed(tick, local);
 	const end = endOfThePublication(tick, local, seen, push);
-	let source = push.source;
+	let source = "head" in push ? push.source : undefined;
 	const observeCreation = (updated: boolean) => {
 		source = source && recheckPublicationSource(local.folder, source, updated);
 	};
@@ -368,6 +182,13 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	if (!documents) {
 		return `publication of ${action.run} waits for specification #${local.facts.specification}`;
 	}
+	const listedCreation =
+		source !== undefined &&
+		local.source !== undefined &&
+		!local.facts.specification &&
+		!("problem" in documents) &&
+		documents.created !== undefined &&
+		listedAfterCreation(publication, documents.created);
 	const released = labelAndReleaseTheLock(tick, lock, {
 		...documents,
 		...("head" in push ? { candidate: push.head } : {}),
@@ -379,7 +200,7 @@ export function publish(tick: TickState, action: ActionOf<"publish">): string {
 	}
 	if (released && source && completedAt < lock.data.expiresAt) {
 		if (!local.facts.specification) {
-			recordCompletedPublication(publication, documents, source, completedAt);
+			recordCompletedPublication(publication, documents, listedCreation, source, completedAt);
 		}
 		recordDashboardPublication(publication, source, completedAt);
 	}
@@ -412,16 +233,14 @@ function recordDashboardPublication({ tick, local, end }: Publication, source: P
 function recordCompletedPublication(
 	publication: Publication,
 	documents: Exclude<Documents, { problem: string }>,
+	listedCreation: boolean,
 	source: PublicationSource,
 	completedAt: number,
 ) {
 	const { tick, local, end } = publication;
-	if (local.source) {
-		const created = documents.created !== undefined && listedAfterCreation(publication, documents.created);
-		if (documents.wroteListedCommit || created) {
-			const facts = created ? { ...local.facts, prCreateAttempted: true as const } : local.facts;
-			recordPublication(tick, { ...local, facts }, end, source, completedAt);
-		}
+	if (local.source && (documents.wroteListedCommit || listedCreation)) {
+		const facts = listedCreation ? { ...local.facts, prCreateAttempted: true as const } : local.facts;
+		recordPublication(tick, { ...local, facts }, end, source, completedAt);
 	}
 	if (documents.complete) {
 		recordCleanupClosure(publication, source, completedAt, documents.endCommentId);

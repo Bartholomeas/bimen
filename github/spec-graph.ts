@@ -1,5 +1,6 @@
 import { type Exec, succeeded } from "../host/exec.ts";
 import { type Fields, fieldsOf, listOf, numberIn, parseJson, textIn } from "./api-json.ts";
+import { STATE_OF_AN_ISSUE } from "./blocked-by.ts";
 import { sameName } from "./names.ts";
 
 export type IssueGraph = {
@@ -27,7 +28,7 @@ export const ISSUE_GRAPH_FIELDS = `
   subIssues(first: 1) { totalCount }
   issueDependenciesSummary { blockedBy totalBlockedBy }
   blockedBy(first: ${MOST_BLOCKERS}) {
-    totalCount pageInfo { hasNextPage } nodes { number state stateReason repository { nameWithOwner } }
+    totalCount pageInfo { hasNextPage } nodes { ${STATE_OF_AN_ISSUE} }
   }
   labels(first: ${ISSUE_LABELS_IN_THE_POLL}) { totalCount pageInfo { hasNextPage } nodes { name } }`;
 

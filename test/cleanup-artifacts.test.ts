@@ -380,7 +380,6 @@ async function checkManualStore(
 	assert.equal(existsSync(store), false);
 }
 
-// A transiently incomplete macOS process census can block an idle fixture. Never retry apply.
 function idlePreview(read: () => CleanupReport) {
 	let report = read();
 	for (let left = 2; left > 0 && report.runs.some((row) => row.reason === "process"); left--) {
@@ -478,7 +477,6 @@ test(
 			["custom cargo data\n", "custom tauri data\n", "custom dependency data\n"],
 		);
 
-		// Incremental cleanup cannot authorize deleting an entire target, or accept its ID.
 		const artifactId = `cargo-release+${id}`;
 		const artifactReport = idlePreview(() => performCleanup(scope, cleanupRequest("artifact-preview", false, [], [])));
 		const artifactProof = artifactReport.runs.find((r) => r.id === artifactId)?.proof;

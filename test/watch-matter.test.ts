@@ -9,6 +9,7 @@ const listed = (fields: Partial<ListedIssue> & { readonly number: number }): Lis
 	labels: [],
 	change: "c",
 	updatedAt: "",
+	blockedBy: [],
 	...fields,
 });
 

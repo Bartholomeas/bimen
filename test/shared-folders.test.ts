@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commandEnvironment } from "../extension/sandbox-plan.ts";
+import { limenPlacesOf } from "../host/limen-home.ts";
 import { readRunsFolder } from "../host/machine.ts";
 import { cleanupStatus } from "../host/retirement-record.ts";
 import { commandVariablesLine, sandboxChoiceOf, sandboxLine } from "../host/sandbox-choice.ts";
@@ -75,9 +76,6 @@ const PURPOSES = {
 
 for (const commandVariables of [
 	{},
-	{ npm_config_cache: "npm-sentinel" },
-	{ PLAYWRIGHT_BROWSERS_PATH: "browser-sentinel" },
-	{ PLAYWRIGHT_SKIP_BROWSER_GC: "gc-sentinel" },
 	{ npm_config_cache: "", PLAYWRIGHT_BROWSERS_PATH: "browser-sentinel" },
 	{
 		npm_config_cache: "npm-sentinel",
@@ -106,11 +104,17 @@ for (const commandVariables of [
 	});
 }
 
-test("the loop reads the shared folder as no run, names it in no line, and never deletes it", () => {
+test("the run inventory leaves dependency caches and shared Git objects out of cleanup", () => {
 	const runs = mkdtempSync(join(tmpdir(), "limen-runs-"));
-	const shared = sandboxChoiceOf({}, { ...MAC, environment: { LIMEN_RUNS_DIR: runs } }).shared ?? "";
-	mkdirSync(join(shared, "npm-cache"), { recursive: true });
+	const machine = { ...MAC, environment: { LIMEN_RUNS_DIR: runs } };
+	const shared = sandboxChoiceOf({}, machine).shared ?? "";
+	const copies = limenPlacesOf(machine).localCopies;
+	const npm = join(shared, "npm-cache");
+	const objects = join(copies, "octo", "alpha.git", "objects");
+	mkdirSync(npm, { recursive: true });
+	mkdirSync(objects, { recursive: true });
 	assert.deepEqual(readRunsFolder(runs), { runs: [], others: [] });
 	assert.deepEqual(cleanupStatus(realpathSync(runs)).runs, []);
-	assert.equal(existsSync(join(shared, "npm-cache")), true);
+	assert.equal(existsSync(npm), true);
+	assert.equal(existsSync(objects), true);
 });

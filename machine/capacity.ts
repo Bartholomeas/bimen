@@ -7,8 +7,13 @@ import { limenPlacesOf } from "../host/limen-home.ts";
 import { DRAIN_FILE } from "../host/machine.ts";
 import { OPERATOR_PAUSE_FILE } from "../host/operator-pause.ts";
 import { processPresence } from "../host/process.ts";
-import { MOST_LOCAL_BYTES } from "../host/publication-receipt.ts";
-import { type LocalRunFacts, localRunFrom, matchesRunFolder, RECORD_FOLDER } from "../host/run-folder.ts";
+import {
+	type LocalRunFacts,
+	localRunFrom,
+	MOST_LOCAL_BYTES,
+	matchesRunFolder,
+	RECORD_FOLDER,
+} from "../host/run-folder.ts";
 import { settingsOf } from "../host/settings.ts";
 import { repositoryName } from "../host/tick-state.ts";
 import type { WatchParts } from "../host/watch-hosts.ts";
@@ -104,7 +109,13 @@ function endedIn(record: Folder, started: number, now: number) {
 }
 
 function slot(record: Folder, name: string, now: number, commits: string[]) {
-	const { text } = smallText(record, LOCAL_RUN_FILE, MOST_LOCAL_BYTES);
+	const text = optionalText(record, LOCAL_RUN_FILE, MOST_LOCAL_BYTES);
+	if (text === undefined && hasRunIdShape(name)) {
+		return "interrupted";
+	}
+	if (text === undefined) {
+		throw Error("Unknown entry");
+	}
 	const facts = localRunFrom(text, LOCAL_RUN_FILE);
 	const { repository, issue, attempt, review, started, pid } = facts;
 	const role = review ? "reviewer" : "builder";
@@ -141,10 +152,11 @@ function countsIn(root: Folder, now: number) {
 	const counts = { liveBuilders: 0, liveReviewers: 0, unfinishedWithoutLiveEngine: 0 };
 	const commits: string[] = [];
 	let remaining = MOST_ROOT_ENTRIES;
+	let interrupted = 0;
 	try {
 		for (const name of namesIn(root)) {
 			if (--remaining < 0) {
-				return UNKNOWN_COUNTS;
+				return { ...counts, truncated: true };
 			}
 			if (name.startsWith(".") && !hasRunIdShape(name)) {
 				continue;
@@ -158,9 +170,11 @@ function countsIn(root: Folder, now: number) {
 				counts.liveReviewers++;
 			} else if (state === "unfinished") {
 				counts.unfinishedWithoutLiveEngine++;
+			} else if (state === "interrupted") {
+				interrupted++;
 			}
 		}
-		return { ...counts, liveRunCommits: commits.sort() };
+		return interrupted ? { ...counts, interrupted } : { ...counts, liveRunCommits: commits.sort() };
 	} catch {
 		return UNKNOWN_COUNTS;
 	}
@@ -184,6 +198,27 @@ async function inspectRuns(path: string, now: number) {
 	}
 }
 
+function inventoryDiagnostics(inventory: Awaited<ReturnType<typeof inspectRuns>>, diagnostics: string[]) {
+	if (!inventory) {
+		diagnostics.push("Runs folder unavailable or changing.");
+		return;
+	}
+	if (inventory.watchLock === "unknown") {
+		diagnostics.push("Watch lock unreadable or invalid.");
+	}
+	if (inventory.drain === "unknown") {
+		diagnostics.push("Drain marker unreadable or invalid.");
+	}
+	if (inventory.operatorPause === "unknown") {
+		diagnostics.push("Operator pause marker unreadable or invalid.");
+	}
+	if (inventory.liveBuilders === null) {
+		diagnostics.push("Run inventory incomplete.");
+	} else if ("interrupted" in inventory || "truncated" in inventory) {
+		diagnostics.push("Run inventory incomplete. Counts are lower bounds; missing records or scan limit reached.");
+	}
+}
+
 export async function capacityReport(facts: CapacityFacts) {
 	const { home, environment } = facts;
 	const now = facts.now();
@@ -199,22 +234,7 @@ export async function capacityReport(facts: CapacityFacts) {
 	if (!config) {
 		diagnostics.push("Configuration unavailable or invalid.");
 	}
-	if (!inventory) {
-		diagnostics.push("Runs folder unavailable or changing.");
-	} else {
-		if (inventory.watchLock === "unknown") {
-			diagnostics.push("Watch lock unreadable or invalid.");
-		}
-		if (inventory.drain === "unknown") {
-			diagnostics.push("Drain marker unreadable or invalid.");
-		}
-		if (inventory.operatorPause === "unknown") {
-			diagnostics.push("Operator pause marker unreadable or invalid.");
-		}
-		if (inventory.liveBuilders === null) {
-			diagnostics.push("Run inventory incomplete.");
-		}
-	}
+	inventoryDiagnostics(inventory, diagnostics);
 	const { liveBuilders, liveReviewers } = inventory ?? UNKNOWN_COUNTS;
 	const physicalHeadroom =
 		diagnostics.length || configuredCeiling === null || liveBuilders === null || liveReviewers === null
