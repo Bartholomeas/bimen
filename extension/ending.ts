@@ -6,7 +6,6 @@ import type { Pi, SettleEvent, ToolResult } from "./pi-api.ts";
 import { RESULT_FILE, type RunRecord } from "./record.ts";
 import { finishParameters, outcomeOf, type Role, whatTheOutcomeDoes } from "./roles.ts";
 import type { RunStatus } from "./status.ts";
-import { unpushedWorkflowFilesOf } from "./workflow-commits.ts";
 
 type Ending = {
 	readonly role: Role;
@@ -19,10 +18,6 @@ type Handoff = Readonly<Record<string, unknown>>;
 
 export const MOST_UNCOMMITTED_FILES_LISTED = 40;
 export const REFUSED_FINISH = "finish did not end the run. The checkout has files that are not committed:";
-export const REFUSED_WORKFLOWS =
-	"finish did not end the run. GitHub refuses a push that changes these files, so your commits cannot be published:";
-const AFTER_THE_WORKFLOW_REFUSAL =
-	"Take these changes out of your unpushed commits; a revert commit on top may not be enough. Describe the needed change in the summary for the owner. If you cannot, call finish with the outcome blocked.";
 const AFTER_THE_REFUSAL =
 	"Commit what belongs to the task and delete the rest, then call finish again. If you cannot, call finish with the outcome blocked.";
 const ASK_FOR_FINISH =
@@ -43,15 +38,9 @@ function leavesItsWorkOnTheBranch(run: Ending, handoff: Handoff): boolean {
 }
 
 function refusalOf(run: Ending, handoff: Handoff): string | undefined {
-	if (!leavesItsWorkOnTheBranch(run, handoff)) {
-		return undefined;
-	}
-	const files = run.checkouts.flatMap(uncommittedFilesOf);
+	const files = leavesItsWorkOnTheBranch(run, handoff) ? run.checkouts.flatMap(uncommittedFilesOf) : [];
 	if (files.length === 0) {
-		const workflows = run.checkouts.flatMap(unpushedWorkflowFilesOf);
-		return workflows.length === 0
-			? undefined
-			: [REFUSED_WORKFLOWS, ...workflows, AFTER_THE_WORKFLOW_REFUSAL].join("\n");
+		return undefined;
 	}
 	const listed = files.slice(0, MOST_UNCOMMITTED_FILES_LISTED);
 	const notListed = files.length > listed.length ? [`and ${files.length - listed.length} more`] : [];
@@ -103,10 +92,7 @@ export function wireEnding(pi: Pi, run: Ending) {
 			}
 			const refusal = refusalOf(run, handoff);
 			if (refusal) {
-				const why = refusal.startsWith(REFUSED_WORKFLOWS)
-					? "the commits change GitHub workflows"
-					: "the checkout has files that are not committed";
-				run.record.log(`finish refused: ${why}`);
+				run.record.log("finish refused: the checkout has files that are not committed");
 				return reply(refusal);
 			}
 			if (reflection === "due") {
