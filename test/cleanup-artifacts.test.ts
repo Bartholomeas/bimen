@@ -271,7 +271,7 @@ function artifactCommands(root: string, scope: CleanupScope) {
 		config,
 		JSON.stringify({
 			repositories: [REPO],
-			models: { workhorse: { provider: "fake", model: "fake-model", thinking: "medium" } },
+			engine: { provider: "fake", model: "fake-model", thinking: "medium" },
 			cleanup: { work: false },
 		}),
 	);
@@ -652,7 +652,7 @@ function previewClient(root: string) {
 		config,
 		JSON.stringify({
 			repositories: [REPO],
-			models: { workhorse: { provider: "fake", model: "fake-model", thinking: "medium" } },
+			engine: { provider: "fake", model: "fake-model", thinking: "medium" },
 		}),
 	);
 	const watch = {

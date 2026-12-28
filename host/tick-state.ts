@@ -63,7 +63,8 @@ export type Host = {
 	readonly denyWorkIndex?: (repository: string) => void;
 };
 export type TickState = {
-	readonly parentRequest?: { readonly alias: string | undefined; readonly effort: string | undefined };
+	readonly parentSelection?: { readonly engine: string | undefined; readonly effort: string | undefined };
+	readonly startEngine?: EngineChoice;
 	readonly host: Host;
 	readonly read: IssueRead;
 	readonly nearby?: NearbyWork;
@@ -77,12 +78,16 @@ export const modelLabel = (engine: EngineChoice) => `${engine.provider}/${engine
 export const engineInTheOrigin = (model: string, profile: string | undefined) =>
 	profile === undefined ? model : `${model} (${engineLabel(profile)})`;
 
-export function engineOfTheIssue(host: Host, { engines: [name, another] = [] }: IssueView): EngineChoice | undefined {
+export function engineOfTheIssue(
+	host: Host,
+	{ engines: [name, another] = [] }: Pick<IssueView, "engines">,
+): EngineChoice | undefined {
 	if (name === undefined) {
 		return host.engine;
 	}
-	const named = (host.engines ?? []).find(({ profile }) => profile !== undefined && sameName(profile, name));
-	return another === undefined ? named : undefined;
+	return name && another === undefined
+		? host.engines?.find(({ profile }) => profile !== undefined && sameName(profile, name))
+		: undefined;
 }
 
 export const repositoryName = (repository: string) => repository.split("/").at(-1) ?? repository;
@@ -92,7 +97,7 @@ function engineOfTheLoop(tick: TickState, run: string | undefined): string {
 	if (facts) {
 		return engineInTheOrigin(facts.model, facts.engineProfile);
 	}
-	const engine = engineOfTheIssue(tick.host, tick.read.view) ?? tick.host.engine;
+	const engine = tick.startEngine ?? engineOfTheIssue(tick.host, tick.read.view) ?? tick.host.engine;
 	return engineInTheOrigin(modelLabel(engine), engine.profile);
 }
 

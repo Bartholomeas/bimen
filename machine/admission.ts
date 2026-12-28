@@ -1,4 +1,4 @@
-import { ENGINE_PREFIX, modelRequest, PLACE_PREFIX, placeLabel, ROLE_PREFIX, readLabels } from "../github/names.ts";
+import { builderSelection, ENGINE_PREFIX, PLACE_PREFIX, placeLabel, ROLE_PREFIX, readLabels } from "../github/names.ts";
 import { NAME_IN_A_LABEL } from "../host/config-fields.ts";
 import { settingsOf } from "../host/settings.ts";
 import { definesItsEngine } from "../loop/start.ts";
@@ -41,16 +41,13 @@ export async function admissionOf(labels: readonly string[], local: CapacityFact
 	if (!config) {
 		return "unknown-configuration";
 	}
-	const request = modelRequest(labels);
-	if (typeof request === "string") {
-		return request;
-	}
-	if (request.alias && !config.models?.has(request.alias)) {
-		return "unserved-model";
-	}
 	const { machine } = settingsOf(config, { machine: undefined, places: undefined }, local);
 	if (!machine.places.some((place) => labels.includes(placeLabel(place)))) {
 		return "unserved-place";
+	}
+	const selection = builderSelection(labels);
+	if (typeof selection === "string") {
+		return selection;
 	}
 	return definesItsEngine(parsed, machine) ? "served" : "unserved-engine";
 }

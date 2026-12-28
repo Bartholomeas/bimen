@@ -4,11 +4,10 @@ import { type Fields, fieldsOf, parseJson } from "./api-json.ts";
 import { type CommentOnGitHub, permissionsLookedUpOnce } from "./comments.ts";
 import {
 	assignmentOf,
+	builderSelection,
 	EFFORT_PREFIX,
 	ENGINE_PREFIX,
 	isKnowledgeMaintenance,
-	MODEL_PREFIX,
-	modelRequest,
 	NEEDS_OWNER_LABEL,
 	PLACE_PREFIX,
 	REVIEW_LABEL,
@@ -85,7 +84,6 @@ function verifyTitle(events: readonly Fields[], title: string, pin: number) {
 const controlled = (name: string) =>
 	name.startsWith(PLACE_PREFIX) ||
 	name.startsWith(ROLE_PREFIX) ||
-	name.startsWith(MODEL_PREFIX) ||
 	name.startsWith(EFFORT_PREFIX) ||
 	name.startsWith(ENGINE_PREFIX) ||
 	[NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL].includes(name) ||
@@ -150,10 +148,10 @@ const PARENT_MODEL = `query ParentModel($owner: String!, $name: String!, $number
   }
 }`;
 
-type ModelSource = Source & { readonly taskOwnerId?: number | undefined };
-type ModelIssue = { readonly number: number; readonly labels: readonly string[] };
+type SelectionSource = Source & { readonly taskOwnerId?: number | undefined };
+type SelectionIssue = { readonly number: number; readonly labels: readonly string[] };
 
-function parentLabels(source: ModelSource, number: number, controls: (name: string) => boolean) {
+function parentLabels(source: SelectionSource, number: number, controls: (name: string) => boolean) {
 	const { gh, repository, taskOwnerId: pin } = source;
 	const [login, name] = repository.split("/");
 	const argv = [
@@ -170,7 +168,7 @@ function parentLabels(source: ModelSource, number: number, controls: (name: stri
 		"-F",
 		`pinned=${pin !== undefined}`,
 	];
-	const what = "the parent issue model";
+	const what = "the parent issue selection";
 	const answer = fieldsOf(parseJson(succeeded(gh({ argv }), what), what), what);
 	const repo = part(part(answer, "data"), "repository");
 	const issue = part(repo, "issue");
@@ -197,18 +195,23 @@ function parentLabels(source: ModelSource, number: number, controls: (name: stri
 	return labels;
 }
 
-export function builderRequest(source: ModelSource, issue: ModelIssue, parent: boolean | ModelIssue["labels"]) {
-	const child = modelRequest(issue.labels);
-	if (parent === false || typeof child === "string" || (child.alias && child.effort)) {
+export function builderRequest(
+	source: SelectionSource,
+	issue: SelectionIssue,
+	parent: boolean | SelectionIssue["labels"],
+) {
+	const child = builderSelection(issue.labels);
+	if (parent === false || typeof child === "string" || (child.engine !== undefined && child.effort !== undefined)) {
 		return child;
 	}
 	const missing = (name: string) =>
-		(!child.alias && name.startsWith(MODEL_PREFIX)) || (!child.effort && name.startsWith(EFFORT_PREFIX));
+		(child.engine === undefined && name.startsWith(ENGINE_PREFIX)) ||
+		(child.effort === undefined && name.startsWith(EFFORT_PREFIX));
 	const inherited =
 		parent === true
 			? parentLabels(source, issue.number, missing)
 			: parent.filter((name) => missing(name.toLowerCase()));
-	return inherited.length ? modelRequest([...issue.labels, ...inherited]) : child;
+	return inherited.length ? builderSelection([...issue.labels, ...inherited]) : child;
 }
 
 function commentsOf(rows: Map<number, Fields>, writer: string, pin?: number) {

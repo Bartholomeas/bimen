@@ -49,14 +49,14 @@ test("bimen repo add --no-prepare shows the checks and one plan, creates the mis
 			"The plan",
 			"",
 			"  Labels         create on Octo/Beta: run:studio, run:mac, needs-owner, stop,",
-			"                 fast",
+			"                 fast, effort:low, effort:medium, effort:high",
 			"  Configuration  change ~/.config/limen/config.json: add Octo/Beta",
 			"",
 			"Optional: initialize project knowledge with your agent. Copy the prompt from:",
 			join(import.meta.dirname, "..", "docs", "initialize.md"),
 			"",
 			"  ✓ done     Labels         Created run:studio, run:mac, needs-owner, stop,",
-			"                            fast.",
+			"                            fast, effort:low, effort:medium, effort:high.",
 			"  ✓ done     Configuration  Wrote ~/.config/limen/config.json.",
 			"",
 			"To start a run, put the label run:studio on an issue of Octo/Beta. This machine",
@@ -69,12 +69,31 @@ test("bimen repo add --no-prepare shows the checks and one plan, creates the mis
 		].join("\n"),
 	);
 	assert.deepEqual(JSON.parse(readFileSync(world.configFile, "utf8")).repositories, ["octo/alpha", "Octo/Beta"]);
-	assert.deepEqual(labelsCreated(world), ["run:studio", "run:mac", "needs-owner", "stop", "fast"]);
+	assert.deepEqual(labelsCreated(world), [
+		"run:studio",
+		"run:mac",
+		"needs-owner",
+		"stop",
+		"fast",
+		"effort:low",
+		"effort:medium",
+		"effort:high",
+	]);
 });
 
 test("limen repo add creates a label for each engine profile of this machine, and the doctor warns while one is missing", async () => {
 	const engines = { deep: { provider: "one", model: "large-model", thinking: "high" } };
-	const labels = ["run:studio", "run:mac", "needs-owner", "review", "stop", "fast"];
+	const labels = [
+		"run:studio",
+		"run:mac",
+		"needs-owner",
+		"review",
+		"stop",
+		"fast",
+		"effort:low",
+		"effort:medium",
+		"effort:high",
+	];
 	const world = machineWorld(github, {
 		config: { ...ONE, engines },
 		repositories: [repository("octo/alpha", { labels })],
@@ -154,7 +173,17 @@ test("a repository that is in the configuration already is said so, still gets i
 	);
 	assert.ok(!world.script.shown().includes("anyway"));
 	assert.equal(readFileSync(world.configFile, "utf8"), content);
-	assert.deepEqual(labelsCreated(world), ["run:studio", "run:mac", "needs-owner", "review", "stop", "fast"]);
+	assert.deepEqual(labelsCreated(world), [
+		"run:studio",
+		"run:mac",
+		"needs-owner",
+		"review",
+		"stop",
+		"fast",
+		"effort:low",
+		"effort:medium",
+		"effort:high",
+	]);
 });
 
 test("a first bimen repo add on a machine with no configuration file creates the file", async () => {

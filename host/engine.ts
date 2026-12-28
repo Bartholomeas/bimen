@@ -95,7 +95,7 @@ export function packagesOfTheEngine({ provider, bridge, extensions = [] }: Packa
 }
 
 export const ENGINE_BINARY_WHEN_NONE_IS_NAMED = "pi";
-export const ENGINE_DEFAULTS = { provider: "pi-claude", model: "claude-opus-5-5", thinking: "high" } as const;
+export const ENGINE_DEFAULTS = { provider: "pi-claude", model: "claude-opus-5-5", thinking: "medium" } as const;
 export const EXTENSION_OF_THIS_PACKAGE = join(dirname(fileURLToPath(import.meta.url)), "..", "extension", "run.ts");
 const VARIABLES_OF_THE_SANDBOX_BEFORE_ITS_SETTINGS_FILE = [
 	"LIMEN_SANDBOX",

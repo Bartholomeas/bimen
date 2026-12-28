@@ -50,7 +50,10 @@ test("the watch creates each missing label of the machine as the builder App whe
 		}
 	});
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
-	assert.deepEqual([...alpha.labels.keys()], ["run:mac", "run:gpu", "needs-owner", "review", "stop", "fast"]);
+	assert.deepEqual(
+		[...alpha.labels.keys()],
+		["run:mac", "run:gpu", "needs-owner", "review", "stop", "fast", "effort:low", "effort:medium", "effort:high"],
+	);
 	assert.deepEqual(labelWrites(world.calls), [
 		`label create run:mac --repo ${ALPHA}`,
 		`label create run:gpu --repo ${ALPHA}`,
@@ -58,10 +61,16 @@ test("the watch creates each missing label of the machine as the builder App whe
 		`label create review --repo ${ALPHA}`,
 		`label create stop --repo ${ALPHA}`,
 		`label create fast --repo ${ALPHA}`,
+		`label create effort:low --repo ${ALPHA}`,
+		`label create effort:medium --repo ${ALPHA}`,
+		`label create effort:high --repo ${ALPHA}`,
 		`label create run:mac --repo ${BETA}`,
 		`label create run:gpu --repo ${BETA}`,
 		`label create needs-owner --repo ${BETA}`,
 		`label create fast --repo ${BETA}`,
+		`label create effort:low --repo ${BETA}`,
+		`label create effort:medium --repo ${BETA}`,
+		`label create effort:high --repo ${BETA}`,
 	]);
 	const writers = world.calls
 		.filter((call) => call.argv[0] === "label")
@@ -76,13 +85,21 @@ test("the watch creates each missing label of the machine as the builder App whe
 		],
 		"a label that exists keeps its name and its color, also when its name differs in case",
 	);
-	assert.deepEqual([...beta.labels.keys()].slice(3), ["run:mac", "run:gpu", "needs-owner", "fast"]);
+	assert.deepEqual([...beta.labels.keys()].slice(3), [
+		"run:mac",
+		"run:gpu",
+		"needs-owner",
+		"fast",
+		"effort:low",
+		"effort:medium",
+		"effort:high",
+	]);
 	assert.deepEqual(ticksThatAsk(world, labelsPath(ALPHA)), [1]);
 	assert.deepEqual(ticksThatAsk(world, labelsPath(BETA)), [3], "the first tick that serves the new repository");
 	assert.deepEqual(ticksThatAsk(world, pollOf(BETA)), [3, 4, 5]);
 	assert.deepEqual(labelLines(world.lines), [
-		`${ALPHA}: ${CREATED}: run:mac, run:gpu, needs-owner, review, stop, fast.`,
-		`${BETA}: ${CREATED}: run:mac, run:gpu, needs-owner, fast.`,
+		`${ALPHA}: ${CREATED}: run:mac, run:gpu, needs-owner, review, stop, fast, effort:low, effort:medium, effort:high.`,
+		`${BETA}: ${CREATED}: run:mac, run:gpu, needs-owner, fast, effort:low, effort:medium, effort:high.`,
 	]);
 });
 
@@ -95,7 +112,19 @@ test("the watch creates one engine label for each profile of its machine, and no
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.deepEqual(
 		[...alpha.labels.keys()],
-		["engine:other", "run:mac", "engine:deep", "engine:quick", "needs-owner", "review", "stop", "fast"],
+		[
+			"engine:other",
+			"run:mac",
+			"engine:deep",
+			"engine:quick",
+			"needs-owner",
+			"review",
+			"stop",
+			"fast",
+			"effort:low",
+			"effort:medium",
+			"effort:high",
+		],
 	);
 });
 
@@ -117,8 +146,8 @@ test("a read of the labels that fails does not stop the watch: one line names th
 	alpha.failWhen = (argv) => (argv.includes(labelsPath(ALPHA)) ? "HTTP 502: Bad Gateway" : undefined);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.deepEqual(labelLines(world.lines), [
-		`${ALPHA}: the labels of this machine were not read: run:mac, run:gpu, needs-owner, review, stop, fast. ${NOT_AGAIN} bimen repo add ${ALPHA} creates each missing label. The reason: the label read failed (exit 1): HTTP 502: Bad Gateway`,
-		`${BETA}: ${CREATED}: run:mac, run:gpu, needs-owner, review, stop, fast.`,
+		`${ALPHA}: the labels of this machine were not read: run:mac, run:gpu, needs-owner, review, stop, fast, effort:low, effort:medium, effort:high. ${NOT_AGAIN} bimen repo add ${ALPHA} creates each missing label. The reason: the label read failed (exit 1): HTTP 502: Bad Gateway`,
+		`${BETA}: ${CREATED}: run:mac, run:gpu, needs-owner, review, stop, fast, effort:low, effort:medium, effort:high.`,
 	]);
 	assert.deepEqual(ticksThatAsk(world, labelsPath(ALPHA)), [1]);
 	assert.deepEqual([...alpha.labels.keys()], []);
@@ -132,18 +161,23 @@ test("a label that cannot be created does not stop the watch: the other labels a
 	alpha.failWhen = (argv) => (argv[0] === "label" && ["review", "stop"].includes(argv[2] ?? "") ? REFUSED : undefined);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.deepEqual(labelLines(world.lines), [
-		`${ALPHA}: ${CREATED}: run:mac, run:gpu, needs-owner, fast. labels of this machine are missing: review, stop. ${NOT_AGAIN} bimen repo add ${ALPHA} creates each missing label. The reason: the label review failed (exit 1): ${REFUSED}; the label stop failed (exit 1): ${REFUSED}`,
+		`${ALPHA}: ${CREATED}: run:mac, run:gpu, needs-owner, fast, effort:low, effort:medium, effort:high. labels of this machine are missing: review, stop. ${NOT_AGAIN} bimen repo add ${ALPHA} creates each missing label. The reason: the label review failed (exit 1): ${REFUSED}; the label stop failed (exit 1): ${REFUSED}`,
 	]);
-	assert.deepEqual([...alpha.labels.keys()], ["run:mac", "run:gpu", "needs-owner", "fast"]);
+	assert.deepEqual(
+		[...alpha.labels.keys()],
+		["run:mac", "run:gpu", "needs-owner", "fast", "effort:low", "effort:medium", "effort:high"],
+	);
 	assert.deepEqual(ticksThatAsk(world, labelsPath(ALPHA)), [1]);
-	assert.equal(labelWrites(world.calls).length, 6, "one create for each missing label, in the first tick only");
+	assert.equal(labelWrites(world.calls).length, 9, "one create for each missing label, in the first tick only");
 	assert.deepEqual(ticksThatAsk(world, pollOf(ALPHA)), [1, 2, 3, 4], "each tick still serves the repository");
 });
 
 test("a repository whose writer does not work is not checked, and it is checked once in the first tick in which its writer works", () => {
 	const github = fakeGitHub(ALPHA, join(mkdtempSync(join(tmpdir(), "limen-watch-labels-")), "alpha.git"));
 	const lines: string[] = [];
-	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(labelsOfAMachine(["mac"]), (line) => lines.push(line));
+	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(labelsOfAMachine(["mac"], ["deep"]), (line) =>
+		lines.push(line),
+	);
 	const host = { gh: github.exec, repository: ALPHA };
 	makeSureOfTheLabels([ALPHA], new Map([[ALPHA, "The App is not installed."]]));
 	makeSureOfTheLabels([], new Map([[ALPHA, host]]));
@@ -153,10 +187,16 @@ test("a repository whose writer does not work is not checked, and it is checked 
 	assert.deepEqual(requestsOf(github.calls), [
 		labelsPath(ALPHA),
 		`label create run:mac --repo ${ALPHA}`,
+		`label create engine:deep --repo ${ALPHA}`,
 		`label create needs-owner --repo ${ALPHA}`,
 		`label create review --repo ${ALPHA}`,
 		`label create stop --repo ${ALPHA}`,
 		`label create fast --repo ${ALPHA}`,
+		`label create effort:low --repo ${ALPHA}`,
+		`label create effort:medium --repo ${ALPHA}`,
+		`label create effort:high --repo ${ALPHA}`,
 	]);
-	assert.deepEqual(lines, [`${ALPHA}: ${CREATED}: run:mac, needs-owner, review, stop, fast.`]);
+	assert.deepEqual(lines, [
+		`${ALPHA}: ${CREATED}: run:mac, engine:deep, needs-owner, review, stop, fast, effort:low, effort:medium, effort:high.`,
+	]);
 });

@@ -105,7 +105,7 @@ Edit the generated `~/.config/limen/config.json`. Keep your actual repository an
   "machine": "desk",
   "places": ["desk"],
   "runsFolder": "/PATH/TO/YOUR/RUNS",
-  "engine": { "provider": "YOUR_PROVIDER", "model": "YOUR_MODEL", "thinking": "high" },
+  "engine": { "provider": "YOUR_PROVIDER", "model": "YOUR_MODEL", "thinking": "medium" },
   "limits": { "mostRunsAtOneTime": 1 }
 }
 ```

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	branchName,
+	builderSelection,
 	engineLabel,
 	faultOfTheLabels,
 	labelsOfAMachine,
@@ -62,12 +63,17 @@ test("the labels of an issue say where it runs and in which role, and that a per
 });
 
 test("the engine labels of an issue name their profiles, also more than one, so a live run keeps its issue readable", () => {
+	assert.deepEqual(builderSelection(["engine:Deep", "effort:HIGH"]), { engine: "deep", effort: "high" });
+	assert.equal(builderSelection(["effort:turbo"]), "unsupported-effort");
+	assert.equal(builderSelection(["effort:low", "effort:high"]), "conflicting-efforts");
+	assert.equal(builderSelection(["engine:deep", "engine:quick"]), "conflicting-engines");
+	assert.deepEqual(builderSelection(["fast"]), { engine: undefined, effort: undefined });
 	assert.equal(engineLabel("deep"), "engine:deep");
 	assert.deepEqual(readLabels(["run:mac", "engine:deep", "bug"]).engines, ["deep"]);
 	assert.deepEqual(readLabels(["run:mac", "Engine:Deep"]).engines, ["Deep"]);
 	assert.deepEqual(readLabels(["run:mac", "engine:deep", "engine:quick"]).engines, ["deep", "quick"]);
 	assert.equal(faultOfTheLabels(["run:mac", "engine:deep", "engine:quick"]), undefined);
-	assert.deepEqual(labelsOfAMachine(["mac"], [], ["deep", "quick"]).slice(0, 3), [
+	assert.deepEqual(labelsOfAMachine(["mac"], ["deep", "quick"]).slice(0, 3), [
 		"run:mac",
 		"engine:deep",
 		"engine:quick",

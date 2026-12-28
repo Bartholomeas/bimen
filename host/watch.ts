@@ -205,10 +205,7 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 	const sayTheDrain = sayerOfTheDrain(runsRoot, settings.machine.machine, parts.print);
 	const sayUnservedRuns = sayerOfUnservedRuns(runsRoot, parts.print);
 	const { places, engines } = settings.machine;
-	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(
-		labelsOfAMachine(places, [...(settings.models?.keys() ?? [])], engines),
-		parts.print,
-	);
+	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(labelsOfAMachine(places, engines), parts.print);
 	try {
 		while (!stop.aborted && lock.held()) {
 			indexes.beginTick(runsRoot);

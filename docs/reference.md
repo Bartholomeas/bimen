@@ -158,6 +158,8 @@ On GitHub:
 
 ### Check proposed issue labels
 
+`bimen doctor --admission run:mac engine:deep effort:low` checks the labels you supply, not the issue or its parent. Include any inherited values yourself. Two effort labels return `conflicting-efforts`. An empty or unsupported value returns `unsupported-effort`.
+
 Use `bimen doctor --admission run:mac role:builder --json` before assigning work. Pass the proposed labels separately (up to 100). Omit `--json` for a short line. `served` (exit 0) means the local configuration on disk serves the place and any named engine profile. A stopped, held, unsupported, conflicting, missing or unserved request, or an unreadable configuration, exits 1. `unserved-engine` means this machine serves the place but does not define the profile. `conflicting-engines` means more than one `engine:` label. Bad command usage exits 2. A proposed `role:researcher` is unsupported. Do not remove it to get a builder: that changes the intended access. No issue is read or changed. This does not inspect the running watch, capacity, permissions or any other machine.
 
 ### See what needs a decision
@@ -329,7 +331,7 @@ Setting both fields lets watch check the pinned default builder at most once an 
 	"repositories": ["octo/alpha", "octo/beta"],
 	"machine": "studio",
 	"places": ["studio", "mac"],
-	"engine": { "provider": "pi-claude", "model": "claude-opus-5-5", "thinking": "high" },
+	"engine": { "provider": "pi-claude", "model": "claude-opus-5-5", "thinking": "medium" },
 	"limits": { "mostRunsAtOneTime": 2, "stallMs": 900000, "mostRunMs": 3600000 },
 	"sandbox": "sandbox-exec",
 	"runsFolder": "/Volumes/Work/runs"
@@ -341,7 +343,7 @@ Setting both fields lets watch check the pinned default builder at most once an 
 | `repositories` | The repositories whose issues this machine runs. `bimen repo add` adds one. To remove one, delete it here. | none |
 | `machine` | The name of this machine. The lock and the origin line of each run name it. | the short host name |
 | `places` | The places that this machine serves. An issue with `run:<place>` runs on a machine with that place. | the machine name, and `mac` or `linux` |
-| `engine` | The provider, model and thinking of a run. Also, when the Claude bridge is not where Limen looks for it: `bridge`, the absolute path of the folder of its package, and `bridgeProviders`, the list of the providers that need it. `extensions` lists absolute paths of Pi packages to load, for a provider that comes from a package. | `pi-claude`, `claude-opus-5-5`, `high`; the package `pi-claude-bridge` in `~/.pi/agent/npm/node_modules`, for the provider `pi-claude`. Install it once with `pi install npm:@vanillagreen/pi-claude-bridge` |
+| `engine` | The provider, model and thinking of a run. Also, when the Claude bridge is not where Limen looks for it: `bridge`, the absolute path of the folder of its package, and `bridgeProviders`, the list of the providers that need it. `extensions` lists absolute paths of Pi packages to load, for a provider that comes from a package. | `pi-claude`, `claude-opus-5-5`, `medium`; the package `pi-claude-bridge` in `~/.pi/agent/npm/node_modules`, for the provider `pi-claude`. Install it once with `pi install npm:@vanillagreen/pi-claude-bridge` |
 | `engines` | Named engine profiles that an issue can [choose with a label](#choose-an-engine-for-one-issue). | none |
 | `limits` | The budgets of the loop. `stallMs`: a run whose engine writes nothing for this time ends as died. `mostRunMs`: a run older than this ends as died. `leaseMs`: after this time with no renew, another machine takes a run over. A file that still names `accountWaitMs` or `mostDeathsInARow` is wrong: both fields are gone. | tick 15 s, lease 5 min, stall 15 min, run time 60 min, 2 runs at one time, 2 review rounds, 8 runs for one request on an issue |
 | `pushOnEvents` | Repositories whose run branch is pushed when it moves, not at each renew. | none |
@@ -379,7 +381,7 @@ Name the engines of a machine in `engines`. `engine` stays the default.
 
 ```json
 {
-	"engine": { "provider": "pi-claude", "model": "claude-opus-5-5", "thinking": "high" },
+	"engine": { "provider": "pi-claude", "model": "claude-opus-5-5", "thinking": "medium" },
 	"engines": {
 		"deep": {
 			"provider": "example",
@@ -397,7 +399,9 @@ Name the engines of a machine in `engines`. `engine` stays the default.
 4. Restart the watch. It creates the label `engine:deep` in each repository it serves. `bimen repo add` creates it too.
 5. Add `engine:deep` to an issue **before** the `run:<place>` label, because work can start immediately.
 
-The builder and the reviewer of the issue both use the profile. The comment that ends a run names it, for example `example/example-large high (engine:deep)`. A label changed during a run applies to the next run.
+The builder and standalone reviewer both use the issue's explicit profile. Only the builder [inherits missing labels](#engine-and-effort-on-sub-issues) and applies `effort:` overrides. A shared draft reviewer uses the specification's own engine and effort, not a ticket's. The final comment names the actual selection, for example `example/example-large high (engine:deep)`. Label changes apply to the next run.
+
+To migrate from `models`, pause new starts on every machine. Move each entry into `engines`. Copy any required `bridge`, `bridgeProviders` and `extensions` into each profile. Profiles do not inherit them from `engine`. If an issue already has both labels, choose one profile with the required model and packages. Rename the remaining `model:<name>` labels to `engine:<name>` before resuming. Bimen rejects `models` in the config and ignores old `model:` labels. Before rolling back, restore the previous labels and configuration together. Older builds may not inherit parent engines.
 
 Only a machine that serves the place **and** defines the profile claims the issue. Otherwise the issue waits, with no comment. Two `engine:` labels on one issue get `needs-owner`: keep one, then answer or remove `needs-owner`. An older Limen refuses a configuration with `engines`: update the machine first, and remove the field before a rollback.
 
@@ -721,11 +725,11 @@ Add GitHub's "blocked by" relationship, not just a mention or parent link. Waiti
 
 ## Labels and stops
 
-### Choose a builder model
+### Engine and effort on sub-issues
 
-Add `model:astra` or another configured alias to the issue before `run:mac`. Optionally add `effort:low`, `effort:medium` or `effort:high`. A shared draft reviewer uses the parent’s model and effort. Standalone reviewers use `engine`.
+A builder reads each missing `engine:` or `effort:` label from the native GitHub sub-issue's direct parent in the same repository. It never follows another parent. For example, if the parent has `engine:deep` and `effort:high`, a child with `effort:low` uses `deep` at low effort. A child with only `engine:quick` uses `quick` at high effort.
 
-For a native GitHub sub-issue, the builder reads each missing label from its direct parent in the same repository. For example, a parent with `model:astra` and `effort:high` gives a child with `effort:low` Astra at low effort. An explicit child model also keeps the parent's effort unless the child overrides it. If neither issue sets a model, the builder uses `engine`. Without an effort label, the selected profile's `thinking` applies.
+If neither issue names an engine, the builder uses `engine`. Without an effort label, the selected engine's `thinking` applies. The built-in default is `medium`. An unknown engine, unsupported effort or conflict in a field the child needs prevents a claim. Check the parent as well as the child when a sub-issue stays unclaimed. An explicit child value overrides even conflicting parent labels for that field.
 
 For separate pull requests, put `run:mac` on each child. For one shared draft, put `run:mac` on the parent. A dependent can start once its predecessor is in the draft and checks pass. The combined review waits for all open tickets and includes their owner decisions. A builder that verifies an already complete ticket reports `ready` with evidence, without an empty commit. Use `blocked` or `nothing-to-do` when the owner must decide.
 
@@ -733,25 +737,13 @@ The builder can resolve conflicts between its ticket and the shared draft in its
 
 In pinned repositories the pinned owner must establish the link and apply inherited labels. The watch checks the selection again before starting. `doctor --admission` checks only the labels you supply, not GitHub relationships.
 
-Set `models` next to `engine` in the machine configuration. For example:
-
-```json
-{
-  "models": {
-    "astra": { "provider": "openai-codex", "model": "gpt-6.3-astra", "thinking": "medium" },
-    "sonnet": { "provider": "claude-bridge", "model": "claude-sonnet-5-6", "thinking": "medium" }
-  }
-}
-```
-
-For the Claude Code bridge, include `"bridgeProviders": ["claude-bridge"]` in `engine`. Restart the watch after editing the config. With aliases configured, the watch creates missing model and effort labels. Label changes apply to the next builder attempt, not a running process. Use at most one label of each kind. Conflicts, unsupported efforts and aliases unknown to this machine prevent a builder claim. Another machine serving the same place can take an alias it knows. Check locally with `bimen doctor --admission run:mac model:astra effort:high`.
-
 ### Issue labels
 
 | Label | Meaning |
 |---|---|
 | `run:<place>` | Starts a run on a machine that serves the place. One at most for each issue. |
-| `engine:<name>` | Runs the issue with that [engine profile](#choose-an-engine-for-one-issue), on a machine that defines it. One at most for each issue. With none, the machine uses its default engine. |
+| `engine:<name>` | Selects one [engine profile](#choose-an-engine-for-one-issue). Builders can inherit it from the direct parent. Otherwise the machine uses its default engine. |
+| `effort:low`, `effort:medium`, `effort:high` | Overrides thinking for the builder or shared draft review. Use at most one. These labels also work without named profiles. |
 | `review` | Asks for a review, when the rule is `review: label`. |
 | `fast` | Only a person with write access adds it to an issue. Use it for a small, safe change. It skips review even under `review: always`. A builder can ask for the same shortcut with `ready-fast`, unless the issue or pull request has the `review` label. Neither shortcut overrides `merge: owner` or the protection of the rule file, `AGENTS.md` and files of `context`. |
 | `needs-owner` | No run starts and nothing merges until you answer on the issue or remove the label. Code never removes the label for another reason. |

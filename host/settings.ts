@@ -52,7 +52,6 @@ export type Settings = {
 	readonly tickMs: number;
 	readonly limits: Limits;
 	readonly model: EngineModel;
-	readonly models?: ReadonlyMap<string, EngineModel>;
 	readonly bridge: BridgeOfTheConfiguration;
 	readonly extensions?: readonly string[];
 	readonly engines?: readonly EngineProfile[];
@@ -105,7 +104,6 @@ export function settingsOf(
 		tickMs: tickMs ?? defaults.tickMs ?? TICK_MS,
 		limits: { ...(defaults.limits ?? PROPOSED_LIMITS), ...limits },
 		...engineSettingsOf(config?.engine ?? {}),
-		...(config?.models ? { models: config.models } : {}),
 		...(engines.length > 0 ? { engines } : {}),
 		sandbox: sandboxChoiceOf(config ?? {}, {
 			platform: defaults.platform,

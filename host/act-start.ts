@@ -6,11 +6,11 @@ import { TASK_FILE } from "../extension/record.ts";
 import { prepareVisualReview } from "../extension/visual-plan.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
 import { ensureLabels } from "../github/gh.ts";
-import { branchName, isKnowledgeMaintenance, modelRequest, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
+import { branchName, builderSelection, isKnowledgeMaintenance, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
 import { builderRequest } from "../github/owner-task.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
-import type { IssueView, RunMark } from "../loop/world.ts";
+import type { RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
@@ -196,20 +196,17 @@ function lockOfTheClaim(host: Host, issue: number, mark: RunMark): Lock | undefi
 	return created.lock === "written" ? { issue, sha: created.sha, data } : undefined;
 }
 
-function sameBuilderRequest(tick: TickState, fresh: TickState["read"]) {
+function sameBuilderSelection(tick: TickState, fresh: TickState["read"]) {
 	const { host, read } = tick;
-	const before = tick.parentRequest ?? modelRequest(read.issue.labels);
-	const parent = fresh.specification?.labels ?? tick.parentRequest !== undefined;
+	const before = tick.parentSelection ?? builderSelection(read.issue.labels);
+	const parent = fresh.specification?.labels ?? tick.parentSelection !== undefined;
 	const after = builderRequest(host, fresh.issue, parent);
-	if (
-		typeof before === "string" ||
-		typeof after === "string" ||
-		before.alias !== after.alias ||
-		before.effort !== after.effort
-	) {
-		return false;
-	}
-	return true;
+	return (
+		typeof before !== "string" &&
+		typeof after !== "string" &&
+		before.engine === after.engine &&
+		before.effort === after.effort
+	);
 }
 
 function claimStillDue(tick: TickState, lock: Lock, attempt: number): boolean {
@@ -232,7 +229,7 @@ function claimStillDue(tick: TickState, lock: Lock, attempt: number): boolean {
 		if (!available || !sameTask || !nextAttempt || !inBudget) {
 			return false;
 		}
-		if (lock.data.role === "builder" && !sameBuilderRequest(tick, fresh)) {
+		if (lock.data.role === "builder" && !sameBuilderSelection(tick, fresh)) {
 			return false;
 		}
 		if (read.blockedBy !== undefined && !linksAreAsRead(host, read)) {
@@ -289,10 +286,10 @@ function startOrWhyNot(tick: TickState, claimed: Claimed): Started | { readonly 
 	}
 }
 
-function engineThatCanStart(host: Host, issue: IssueView): EngineChoice {
-	const engine = engineOfTheIssue(host, issue);
+function engineThatCanStart({ host, read, startEngine }: TickState): EngineChoice {
+	const engine = startEngine ?? engineOfTheIssue(host, read.view);
 	if (!engine) {
-		throw new Error(`this machine defines no engine profile ${issue.engines?.join(", ")}`);
+		throw new Error(`this machine defines no engine profile ${read.view.engines?.join(", ")}`);
 	}
 	packagesOfTheEngine(engine);
 	refuseANewEngineWithItsOwnTools(engine);
@@ -310,7 +307,7 @@ export function claimAndStart(unclaimed: TickState, action: ActionOf<"claim-and-
 		});
 	}
 	host.sandboxAtStart?.();
-	const engine = engineThatCanStart(host, unclaimed.read.view);
+	const engine = engineThatCanStart(unclaimed);
 	const mark = markOfTheClaim(unclaimed, action);
 	const lock = lockOfTheClaim(host, issue, mark);
 	if (!lock) {

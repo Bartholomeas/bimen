@@ -135,8 +135,8 @@ export function readingOf(facts: DoctorFacts): Reading {
 	const config = once(() => readConfig(facts));
 	const settings = once(() => settingsFrom(facts, config()));
 	const labelsNeeded = once(() => {
-		const { machine, models } = settings();
-		return labelsOfAMachine(machine.places, [...(models?.keys() ?? [])], machine.engines);
+		const { machine } = settings();
+		return labelsOfAMachine(machine.places, machine.engines);
 	});
 	const targetBranch = (name: string) => settings().targetBranches?.[name.toLowerCase()];
 	const gh = facts.program(GH);

@@ -33,7 +33,7 @@ const writer = { __typename: "Bot", login: "builder" };
 const config = { repositories: [ALPHA], engine: FAKE_MODEL, limits: TIMES_LONGER_THAN_A_TEST };
 const pinned = { ...config, taskOwnerIds: { [ALPHA]: pin } };
 const astra = { provider: "other", model: "astra", thinking: "medium" };
-const astraLabel = { name: "model:astra" };
+const astraLabel = { name: "engine:astra" };
 const original = { lastEditedAt: null, editor: null };
 const page = (nodes: readonly unknown[]) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
 const label = { name: "run:mac" };
@@ -124,7 +124,7 @@ test("pinned sub-issues trust only owner-applied parent labels and an owner-crea
 		assert.ok(child);
 		child.parent = 6;
 		world.github.addIssue({ number: 6, labels: [astraLabel.name] });
-		world.writeConfig({ ...pinned, models: { astra } });
+		world.writeConfig({ ...pinned, engines: { astra } });
 		assert.equal(await world.run(), 0, world.lines.join("\n"));
 		if (linkActor === owner && labelActor === owner) {
 			assert.equal(world.localRun("alpha-7-builder-1").model, "other/astra medium");
@@ -133,6 +133,22 @@ test("pinned sub-issues trust only owner-applied parent labels and an owner-crea
 			assert.match(world.lines.join("\n"), /pinned owner/);
 		}
 	}
+});
+
+test("a foreign parent cannot supply a pinned builder's engine or effort", async () => {
+	const parent = {
+		id: "foreign",
+		repository: { nameWithOwner: BETA },
+		labels: page([astraLabel, { name: "effort:high" }]),
+	};
+	const world = scene("PUBLIC", { ...task, parent });
+	const child = world.github.issues.get(ISSUE);
+	assert.ok(child);
+	child.parent = 6;
+	world.github.addIssue({ number: 6, labels: [] });
+	world.writeConfig({ ...pinned, engines: { astra } });
+	assert.equal(await world.run(), 0, world.lines.join("\n"));
+	assert.equal(world.localRun("alpha-7-builder-1").model, "fake/fake-model off");
 });
 
 test("pins name listed repositories and positive user IDs without duplicate keys", () => {
@@ -211,7 +227,7 @@ test("no claim for a labelled report, unverified edit, outside assignment or inc
 		{ lastEditedAt: createdAt },
 		{ lastEditedAt: undefined },
 		{ timelineItems: page([{ ...assigned, actor: outsider }]) },
-		...["Model:astra", "Effort:high"].map((name) => ({
+		...["Engine:astra", "Effort:high"].map((name) => ({
 			timelineItems: page([assigned, { ...assigned, actor: outsider, label: { name } }]),
 			labels: page([label, { name }]),
 		})),
@@ -267,18 +283,17 @@ test(
 	async () => {
 		const engine = { name: "engine:deep" };
 		const engines = { deep: { ...FAKE_MODEL, model: "large-model" } };
-		for (const [actor, override, started] of [
-			[owner, false, [["fake/large-model off", "deep"]]],
-			[owner, true, [["other/astra medium", "deep"]]],
-			[outsider, false, []],
+		for (const [actor, labels, started] of [
+			[owner, [engine], [["fake/large-model off", "deep"]]],
+			[owner, [astraLabel, { name: "effort:high" }], [["other/astra high", "astra"]]],
+			[outsider, [engine], []],
 		] as const) {
-			const labels = [engine, ...(override ? [astraLabel] : [])];
 			const world = scene("PUBLIC", {
 				...task,
 				labels: page([label, ...labels]),
 				timelineItems: page([assigned, ...labels.map((label) => ({ ...assigned, actor, label }))]),
 			});
-			world.writeConfig({ ...pinned, engines, models: { astra } });
+			world.writeConfig({ ...pinned, engines: { ...engines, astra } });
 			assert.equal(await world.run(), 0);
 			const models = localRunsHere(world.runsRoot).map(({ facts }) => [facts.model, facts.engineProfile]);
 			assert.deepEqual(models, started, world.lines.join("\n"));
@@ -478,7 +493,7 @@ test(
 			rule: '{"review":"never","merge":"ready"}',
 		});
 		const { github, world } = review;
-		world.writeConfig({ ...pinned, models: { astra } });
+		world.writeConfig({ ...pinned, engines: { astra } });
 		github.addIssue({ number: 9, parent: ISSUE, labels: [] });
 		github.addIssue({ number: 8, parent: ISSUE, labels: [low.name] }).blockers = [9];
 		github.addComment(9, "visitor text", { user: visitor });

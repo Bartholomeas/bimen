@@ -62,10 +62,10 @@ test("the engine is Pi in JSON mode with no project trust, only the instructions
 		"--model",
 		"claude-opus-5-5",
 		"--thinking",
-		"high",
+		"medium",
 		`@${join(record, "task.md")}`,
 	]);
-	assert.deepEqual(ENGINE_DEFAULTS, { provider: "pi-claude", model: "claude-opus-5-5", thinking: "high" });
+	assert.deepEqual(ENGINE_DEFAULTS, { provider: "pi-claude", model: "claude-opus-5-5", thinking: "medium" });
 });
 
 test("the bridge is named only for the pi-claude provider, and that provider without the bridge stops the start", () => {

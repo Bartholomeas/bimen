@@ -87,7 +87,8 @@ test(
 			],
 			others.join("\n"),
 		);
-		const created = "created the labels of this machine that were missing: run:mac, needs-owner, review, stop, fast.";
+		const created =
+			"created the labels of this machine that were missing: run:mac, needs-owner, review, stop, fast, effort:low, effort:medium, effort:high.";
 		assert.deepEqual(
 			others.filter((line) => line.includes("the labels of this machine")),
 			[`${ALPHA}: ${created}`, `${BETA}: ${created}`],

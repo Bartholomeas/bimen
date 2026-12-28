@@ -310,9 +310,9 @@ test(
 			repositories: [ALPHA],
 			places: ["mac"],
 			engine: FAKE_MODEL,
-			models: { astra: { provider: "other", model: "astra-v1", thinking: "medium" } },
+			engines: { astra: { provider: "other", model: "astra-v1", thinking: "medium" } },
 		});
-		review.issue()?.labels.push("model:astra");
+		review.issue()?.labels.push("engine:astra");
 		github.addComment(8, "Use the small size.", { user: OWNER, created_at: "2020-01-01T00:00:00Z" });
 		github.addComment(8, "<!-- limen-owner-needed -->", {
 			user: { login: BUILDER.login, type: "Bot" },
@@ -337,6 +337,7 @@ test(
 			assert.equal(await world.watch(), 0);
 			assert.deepEqual(review.marks(), ["alpha-7-reviewer-1 approve"], world.lines.join("\n"));
 			assert.equal(world.localRun("alpha-7-reviewer-1").model, "other/astra-v1 medium");
+			assert.equal(world.localRun("alpha-7-reviewer-1").engineProfile, "astra");
 			const task = review.task("alpha-7-reviewer-1");
 			assert.match(task, /Review the combined revision against each ticket and its owner decisions\./);
 			assert.match(task, /comment by @octo: Use the small size\./);

@@ -13,7 +13,17 @@ export function prepareWorld(
 	const contents: FakeContents = fakeContents(options.files ?? RUST_PROJECT);
 	const beta: FakeRepository = repository("octo/beta", {
 		contents,
-		labels: ["run:studio", "run:mac", "needs-owner", "review", "stop", "fast"],
+		labels: [
+			"run:studio",
+			"run:mac",
+			"needs-owner",
+			"review",
+			"stop",
+			"fast",
+			"effort:low",
+			"effort:medium",
+			"effort:high",
+		],
 		...(options.ruleFile === undefined ? {} : { ruleFile: options.ruleFile }),
 	});
 	const world = machineWorld(github, {

@@ -23,7 +23,6 @@ export const FAST_LABEL = "fast";
 export const KNOWLEDGE_MAINTENANCE_LABEL = "knowledge-maintenance";
 export const PLACE_PREFIX = "run:";
 export const ROLE_PREFIX = "role:";
-export const MODEL_PREFIX = "model:";
 export const EFFORT_PREFIX = "effort:";
 export const EFFORTS = ["low", "medium", "high"] as const;
 export const ENGINE_PREFIX = "engine:";
@@ -61,11 +60,7 @@ export const hasLabel = (labels: readonly string[], name: string) => labels.some
 export const isKnowledgeMaintenance = (labels: readonly string[]) =>
 	labels.some((label) => sameName(label, KNOWLEDGE_MAINTENANCE_LABEL));
 
-export function labelsOfAMachine(
-	places: readonly string[],
-	aliases: readonly string[] = [],
-	engines: readonly string[] = [],
-): string[] {
+export function labelsOfAMachine(places: readonly string[], engines: readonly string[] = []): string[] {
 	const labels = [
 		...places.map(placeLabel),
 		...engines.map(engineLabel),
@@ -73,10 +68,8 @@ export function labelsOfAMachine(
 		REVIEW_LABEL,
 		STOP_LABEL,
 		FAST_LABEL,
+		...EFFORTS.map((level) => EFFORT_PREFIX + level),
 	];
-	if (aliases.length) {
-		labels.push(...aliases.map((name) => MODEL_PREFIX + name), ...EFFORTS.map((level) => EFFORT_PREFIX + level));
-	}
 	return labels.filter((label, index) => labels.findIndex((each) => sameName(each, label)) === index);
 }
 
@@ -91,16 +84,16 @@ function oneValueOf(labels: readonly string[], prefix: string): string | undefin
 	return values[0];
 }
 
-export function modelRequest(labels: readonly string[]) {
-	let alias: string | undefined;
+export function builderSelection(labels: readonly string[]) {
+	let engine: string | undefined;
 	let effort: string | undefined;
 	for (const label of labels) {
 		const name = label.toLowerCase();
-		if (name.startsWith(MODEL_PREFIX)) {
-			if (alias !== undefined) {
-				return "conflicting-models";
+		if (name.startsWith(ENGINE_PREFIX)) {
+			if (engine !== undefined) {
+				return "conflicting-engines";
 			}
-			alias = name.slice(MODEL_PREFIX.length);
+			engine = name.slice(ENGINE_PREFIX.length);
 		}
 		if (name.startsWith(EFFORT_PREFIX)) {
 			if (effort !== undefined) {
@@ -109,13 +102,10 @@ export function modelRequest(labels: readonly string[]) {
 			effort = name.slice(EFFORT_PREFIX.length);
 		}
 	}
-	if (alias === "") {
-		return "invalid-model";
-	}
 	if (effort !== undefined && !EFFORTS.some((level) => level === effort)) {
 		return "unsupported-effort";
 	}
-	return { alias, effort };
+	return { engine, effort };
 }
 
 export const isRoleLabel = (label: string) => label.toLowerCase().startsWith(ROLE_PREFIX);

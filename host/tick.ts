@@ -106,33 +106,21 @@ export const tickStateOf = (host: Host, read: IssueRead, runsHere: readonly Loca
 
 type Repository = Pick<TickState, "host" | "runsHere" | "nearby"> & { readonly order: number };
 
-function builderState(tick: TickState, settings: Settings, hasParent: boolean): TickState | string {
+function selectionState(tick: TickState, parent: boolean | IssueRead["issue"]["labels"]): TickState | string {
 	const { host, read } = tick;
-	const parent = read.specification?.labels ?? hasParent;
 	try {
-		const request = builderRequest(host, read.issue, parent);
-		if (typeof request === "string") {
-			return request;
+		const selection = builderRequest(host, read.issue, parent);
+		if (typeof selection === "string") {
+			return selection;
 		}
-		const { alias, effort } = request;
-		if (!alias && !effort) {
-			return parent ? { ...tick, parentRequest: request } : tick;
-		}
-		const selected = engineOfTheIssue(host, read.view);
+		const { engine, effort } = selection;
+		const selected = engineOfTheIssue(host, engine === undefined ? read.view : { engines: [engine] });
 		if (!selected) {
 			return "unserved-engine";
 		}
-		const model = alias ? settings.models?.get(alias) : selected;
-		if (!model) {
-			return "unserved-model";
-		}
-		const { provider, model: name, thinking } = model;
-		const engine = { ...selected, provider, model: name, thinking: effort ?? thinking };
-		const configured =
-			selected.profile === undefined
-				? { ...host, engine }
-				: { ...host, engines: host.engines?.map((profile) => (profile === selected ? engine : profile)) ?? [] };
-		return { ...tick, host: configured, ...(parent ? { parentRequest: request } : {}) };
+		const startEngine =
+			effort === undefined || effort === selected.thinking ? selected : { ...selected, thinking: effort };
+		return { ...tick, startEngine, ...(parent ? { parentSelection: selection } : {}) };
 	} catch (error) {
 		return messageOf(error);
 	}
@@ -170,7 +158,8 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 				return false;
 			}
 			const tick = tickStateOf(host, read, runsHere);
-			const state = start.review && !read.reviewScope ? tick : builderState(tick, settings, children.has(start.issue));
+			const parent = !start.review && (read.specification?.labels ?? children.has(start.issue));
+			const state = start.review && !read.reviewScope ? tick : selectionState(tick, parent);
 			if (typeof state === "string") {
 				say(tick, { ...start, kind: "claim-and-start" }, `skipped ${start.review ? "reviewer" : "builder"}: ${state}`);
 				return false;
@@ -193,7 +182,7 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 			}
 			continue;
 		}
-		const state = candidate?.state ?? tickStateOf(host, read, runsHere);
+		const state = tickStateOf(host, read, runsHere);
 		const line = applyOne(state, action);
 		appliedAnAction = true;
 		if (line) {

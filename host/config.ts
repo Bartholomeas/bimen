@@ -1,8 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isRecord } from "../apps/api.ts";
 import { repeatedKeys } from "../extension/references.ts";
-import { EFFORTS } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
 import {
 	absolutePathAt,
@@ -27,33 +25,6 @@ import { type TraceProjects, traceProjectsOf } from "./trace-projects.ts";
 export { NAME_IN_A_LABEL } from "./config-fields.ts";
 export type { EngineDefaults } from "./engine-config.ts";
 
-const MODEL_FIELDS = ["provider", "model", "thinking"] as const;
-const ONE_WORD = /^\S+$/;
-
-type Profile = Required<Pick<EngineDefaults, "provider" | "model" | "thinking">>;
-
-function modelsAt(value: unknown) {
-	if (!isRecord(value)) {
-		throw wrong("models", "must be an object");
-	}
-	const aliases = listAt(Object.keys(value), "models", NAME_IN_A_LABEL);
-	const models = new Map<string, Profile>();
-	for (const alias of aliases) {
-		const field = `models.${alias}`;
-		const entry = objectAt(value[alias], field, MODEL_FIELDS);
-		const thinking = EFFORTS.find((level) => level === entry.thinking);
-		if (!thinking) {
-			throw wrong(`${field}.thinking`, `must be one of ${EFFORTS.join(", ")}`);
-		}
-		models.set(alias.toLowerCase(), {
-			provider: textAt(entry.provider, `${field}.provider`, ONE_WORD),
-			model: textAt(entry.model, `${field}.model`, ONE_WORD),
-			thinking,
-		});
-	}
-	return models;
-}
-
 type ConfiguredLimits = Partial<Limits> & { readonly tickMs?: number; readonly mostRunsAtOneTime?: number };
 export type MachineConfig = SandboxConfig & {
 	readonly file: string;
@@ -68,7 +39,6 @@ export type MachineConfig = SandboxConfig & {
 	readonly places?: readonly string[];
 	readonly limits: ConfiguredLimits;
 	readonly engine: EngineDefaults;
-	readonly models?: ReadonlyMap<string, Profile>;
 	readonly engines?: EngineProfiles;
 	readonly cleanup?: { readonly work?: boolean; readonly docker?: DockerPin };
 };
@@ -93,7 +63,6 @@ const TOP_FIELDS = [
 	"places",
 	"limits",
 	"engine",
-	"models",
 	"engines",
 	"references",
 	"knowledge",
@@ -211,7 +180,6 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		...("places" in top ? { places: listAt(top.places, "places", NAME_IN_A_LABEL) } : {}),
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
 		engine,
-		...("models" in top ? { models: modelsAt(top.models) } : {}),
 		...(engines ? { engines } : {}),
 		...("cleanup" in top ? { cleanup: cleanupAt(top.cleanup) } : {}),
 		...sandbox,
@@ -231,7 +199,6 @@ const FIELDS_THAT_MAP_NAMES = [
 	"references",
 	"taskOwnerIds",
 	"cleanup",
-	"models",
 	"targetBranches",
 	"engines",
 ];
