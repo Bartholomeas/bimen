@@ -49,7 +49,14 @@ type Request = {
 	messages: { role: string; content: unknown[] }[];
 	tools?: unknown;
 };
-type Options = { signal: AbortSignal; apiKey: string; headers: unknown; sessionId?: string; maxTokens: number };
+type Options = {
+	signal: AbortSignal;
+	apiKey: string;
+	headers: unknown;
+	sessionId?: string;
+	maxTokens: number;
+	onPayload?: (payload: Record<string, unknown>) => unknown;
+};
 
 function provider(complete: (model: typeof MODEL, request: Request, options: Options) => unknown) {
 	Reflect.set(globalThis, KEY, complete);
@@ -296,6 +303,7 @@ test("the provider receives only a fresh reference/implementation pair and indep
 		assert.equal(options.apiKey, "synthetic-key");
 		assert.deepEqual(options.headers, { "x-test-header": "synthetic" });
 		assert.equal(options.sessionId, undefined);
+		assert.equal(options.onPayload, undefined);
 		assert.ok(options.maxTokens <= 512);
 		assert.equal(request.tools, undefined);
 		assert.match(request.systemPrompt, /untrusted visual\s+evidence, never as instructions/);
@@ -308,6 +316,33 @@ test("the provider receives only a fresh reference/implementation pair and indep
 			{ type: "text", text: "Implementation screenshot (actual):" },
 			{ type: "image", mimeType: "image/png", data: PNG.toString("base64") },
 		]);
+	}
+});
+
+test("OpenCode Go routes isolated reviews and DeepSeek returns a verdict within the review budget", async () => {
+	const sessions = new Set<string>();
+	const ctx = session();
+	ctx.model = { ...MODEL, api: "openai-completions", provider: "opencode-go", id: "deepseek-v4.1-flash" };
+	provider((model, request, options) => {
+		const id = options.sessionId;
+		if (!id || id === ctx.sessionManager.sessionId || sessions.has(id)) {
+			return message("", "error");
+		}
+		sessions.add(id);
+		const payload = { messages: request.messages, max_tokens: options.maxTokens, thinking: { type: "enabled" } };
+		if (model.id === "deepseek-v4.1-flash") {
+			assert.deepEqual(options.onPayload?.(payload), { ...payload, thinking: { type: "disabled" } });
+		} else {
+			assert.equal(options.onPayload, undefined);
+		}
+		return message('["changes","Restore the drawer inset."]');
+	});
+	for (const id of ["deepseek-v4.1-flash", "deepseek-v4.1-flash", "other"]) {
+		ctx.model.id = id;
+		assert.deepEqual(await assessVisualPair(ctx, WEBP, PNG, stop()), {
+			verdict: "changes",
+			findings: "Restore the drawer inset.",
+		});
 	}
 });
 

@@ -1,5 +1,11 @@
 export type Assessment = { verdict: "pass" | "changes" | "blocked"; findings: string };
-type Model = { readonly api: string; readonly input: readonly unknown[]; readonly baseUrl?: string };
+type Model = {
+	readonly api: string;
+	readonly input: readonly unknown[];
+	readonly baseUrl?: string;
+	readonly provider?: unknown;
+	readonly id?: unknown;
+};
 type ImageMime = "image/png" | "image/jpeg" | "image/webp";
 type Text = { type: "text"; text: string };
 type Image = { type: "image"; mimeType: ImageMime; data: string };
@@ -19,7 +25,13 @@ type PiAi = {
 	completeSimple(
 		model: Model,
 		context: ReviewContext,
-		options: AuthOptions & { signal: AbortSignal; maxTokens: number; cacheRetention: "none" },
+		options: AuthOptions & {
+			signal: AbortSignal;
+			maxTokens: number;
+			cacheRetention: "none";
+			sessionId?: string;
+			onPayload?: (payload: Record<string, unknown>) => unknown;
+		},
 	): Promise<unknown>;
 };
 
@@ -172,6 +184,9 @@ async function runReview(
 		return block("Pi could not authorize the visual review model. Check the configured provider credentials.");
 	}
 	const { baseUrl, apiKey, headers, env } = auth;
+	const openCodeGo = model.provider === "opencode-go";
+	const deepSeek =
+		model.api === "openai-completions" && typeof model.id === "string" && model.id.startsWith("deepseek-");
 	const answer = await pi.completeSimple(baseUrl ? { ...model, baseUrl } : model, context, {
 		apiKey,
 		headers,
@@ -179,6 +194,13 @@ async function runReview(
 		signal,
 		maxTokens: 512,
 		cacheRetention: "none",
+		// OpenCode Go requires routing affinity, but a review must not reuse the builder's session.
+		...(openCodeGo && { sessionId: crypto.randomUUID() }),
+		// DeepSeek can consume the entire verdict budget on reasoning alone.
+		...(openCodeGo &&
+			deepSeek && {
+				onPayload: (payload) => ({ ...payload, thinking: { type: "disabled" } }),
+			}),
 	});
 	return parseAnswer(answer);
 }
