@@ -367,7 +367,10 @@ test("a stale listing permits the update but gives no receipt for the pushed com
 	assert.equal(marks.length, 1);
 	assert.equal(marks[0]?.outcome, "ready");
 	assert.equal(marks[0]?.publicationFailed, undefined);
-	assert.deepEqual(readRunsFolder(world.runsRoot).runs.map(({ name }) => name), [basename(world.folderOf(RUN).root)]);
+	assert.deepEqual(
+		readRunsFolder(world.runsRoot).runs.map(({ name }) => name),
+		[basename(world.folderOf(RUN).root)],
+	);
 	assert.equal(existsSync(join(world.folderOf(RUN).record, PUBLICATION_RECEIPT)), false);
 });
 
