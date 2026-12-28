@@ -138,7 +138,7 @@ function darwinSnapshot(
 ): WorkPresence | "incomplete" {
 	const awaiting = darwinCensus(uid, enough);
 	if (!awaiting) {
-		return "unknown";
+		return "incomplete";
 	}
 	const answer = execOf(LSOF)({
 		argv: ["-nP", "-a", "-u", String(uid), "-F0pftn"],
@@ -152,13 +152,15 @@ function darwinSnapshot(
 	return darwinDescriptors(answer.stdout, usesDescriptor, awaiting, enough);
 }
 
-function withDarwinDescriptors(usesDescriptor: WorkDescriptor, uid: number, enough: () => boolean): WorkPresence {
-	const snapshot = darwinSnapshot(usesDescriptor, uid, enough);
-	if (snapshot !== "incomplete") {
-		return snapshot;
+function withDarwinDescriptors(usesDescriptor: WorkDescriptor, uid: number, inTime: () => boolean): WorkPresence {
+	for (let attempt = 0; attempt < 3 && inTime(); attempt++) {
+		let left = MOST_PROCESS_ENTRIES;
+		const snapshot = darwinSnapshot(usesDescriptor, uid, () => --left >= 0 && inTime());
+		if (snapshot !== "incomplete") {
+			return snapshot;
+		}
 	}
-	const observed = darwinSnapshot(usesDescriptor, uid, enough);
-	return observed === "incomplete" ? "unknown" : observed;
+	return "unknown";
 }
 
 function linuxProcessStat(folder: string) {
@@ -288,7 +290,8 @@ export function workProcessPresence(work: string, pid: number, platform: string,
 	try {
 		const start = performance.now();
 		let left = MOST_PROCESS_ENTRIES;
-		const enough = () => --left >= 0 && performance.now() - start <= MOST_MS_TO_LIST_THE_PROCESSES;
+		const inTime = () => performance.now() - start <= MOST_MS_TO_LIST_THE_PROCESSES;
+		const enough = () => --left >= 0 && inTime();
 		const list = processesOfTheUser(platform);
 		if (!enough()) {
 			return "unknown";
@@ -309,7 +312,7 @@ export function workProcessPresence(work: string, pid: number, platform: string,
 			insideWorkPath(path, work) && !(owner === process.pid && fd === ownFd && path === pin?.path);
 		const result =
 			platform === "darwin"
-				? withDarwinDescriptors(usesDescriptor, uid, enough)
+				? withDarwinDescriptors(usesDescriptor, uid, inTime)
 				: withLinuxDescriptors(work, uid, enough, usesDescriptor);
 		if (!enough() || processPresence(pid) !== "gone" || (result === "gone" && !list.processes)) {
 			return "unknown";
