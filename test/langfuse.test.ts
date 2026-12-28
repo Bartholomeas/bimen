@@ -541,13 +541,22 @@ test(
 		await once(server, "close");
 		const { world, github, bare } = oneIssue(ISSUE);
 		Object.assign(world.parts.environment, environment);
-		let starts = 0;
+		const submissions: number[] = [];
 		let exited = false;
 		function observe(worker: Worker) {
-			starts++;
-			worker.once("message", () => worker.terminate().catch(assert.fail));
-			worker.once("exit", () => {
-				exited = true;
+			const { postMessage } = worker;
+			t.mock.method(worker, "postMessage", (message: unknown) => {
+				if (isRecord(message) && isRecord(message.attempt) && typeof message.attempt.issue === "number") {
+					submissions.push(message.attempt.issue);
+					worker.once("message", (reply: unknown) => {
+						assert.ok(isRecord(reply) && reply.result === "unavailable (delivery unknown)");
+						worker.once("exit", () => {
+							exited = true;
+						});
+						worker.terminate().catch(assert.fail);
+					});
+				}
+				postMessage.call(worker, message);
 			});
 		}
 		process.on("worker", observe);
@@ -561,7 +570,7 @@ test(
 			}
 		});
 		assert.equal(await world.watch(), 0);
-		assert.equal(starts, 1);
+		assert.deepEqual(submissions, [7]);
 		assert.equal(github.pullRequests.length, 2);
 		for (const issue of [7, 8]) {
 			assert.equal(lockIn(bare, issue), undefined);

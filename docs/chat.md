@@ -49,11 +49,13 @@ Choose the next action
   relevant promise and one acceptance example in each trusted assignment.
   When preparing several existing children in a trusted Limen checkout,
   use the outcome command's --draft mode below with the approved brief.
-  For one combined draft, put `run:<place>` on the parent. Check all direct
-  tickets first. They inherit the place. If the repository pins a task owner,
-  only that owner may write or edit the issues, link the tickets and label
-  the parent. Use `stop` to hold a ticket and native GitHub dependencies to order
-  the work. Keep decisions that change the product with me.
+  A link alone won't give either role the example. For one combined draft,
+  put `run:<place>` on the parent. Check all direct tickets first. They
+  inherit the place. If the repository pins a task owner, only that owner may
+  write or edit the issues, link the tickets and label the parent. Use `stop`
+  to hold a ticket and GitHub's "blocked by" relationship to order the work.
+  Parentage and references in prose do not order tickets. Keep decisions that
+  change the product with me.
 - Before dispatch, verify a trusted private target, an eligible place for
   this repo and the review and merge policy. A place is a capability, not a
   model. A label's existence isn't proof. For example, on a relevant host,

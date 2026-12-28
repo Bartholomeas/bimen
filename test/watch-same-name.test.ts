@@ -83,7 +83,9 @@ test("a restarted watch finishes the second app while the first still works", TE
 	const now = Date.now();
 	markOver(second.record, now - 15 * DAY_MS);
 	assert.ok(cleanupStatus(realpathSync(runsRoot)).runs.every(({ state }) => state === "unverified"));
-	assert.equal(existsSync(second.root), true);
+	assert.ok(existsSync(second.work));
+	assert.ok(existsSync(first.work));
+	assert.ok(isOver(second.record));
 	assert.ok(isOver(first.record));
 });
 

@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { missingPin } from "../extension/knowledge.ts";
 import { TASK_FILE } from "../extension/record.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
@@ -6,24 +7,17 @@ import { ensureLabels } from "../github/gh.ts";
 import { branchName, isKnowledgeMaintenance, modelRequest, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
 import { builderRequest } from "../github/owner-task.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
-import type { FixOfAPullRequest, ReviewOfAPullRequest, RunMark } from "../loop/world.ts";
+import type { IssueView, RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
 import { writeCleanupScaffold } from "./cleanup-closure.ts";
 import { seedFor } from "./dependency-seed.ts";
-import { extensionOfTheProvider, startEngine } from "./engine.ts";
+import { type EngineChoice, packagesOfTheEngine, startEngine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
-import {
-	attemptHistoryBlock,
-	blockersBlock,
-	builderHandoffBlock,
-	firstMessage,
-	inputComments,
-	reviewBlock,
-} from "./first-message.ts";
-import { nearbyWorkBlock } from "./nearby-work.ts";
 import { writeTheIssueTextOfTheRun } from "./notes.ts";
+import { refuseANewEngineWithItsOwnTools } from "./own-tools.ts";
+import { linksAreAsRead } from "./prerequisites.ts";
 import { stillRequested } from "./reconsider.ts";
 import {
 	createRunFolder,
@@ -33,59 +27,23 @@ import {
 	writeFixedPrompt,
 	writeLocalRun,
 } from "./run-folder.ts";
-import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSettings } from "./sandbox-choice.ts";
+import { blockAfterTheTask, type RunTask, taskForRun } from "./run-task.ts";
+import { writeSandboxSettings } from "./sandbox-choice.ts";
 import { freshAssignment } from "./spec-schedule.ts";
-import { type ActionOf, type Host, modelLabel, repositoryName, type TickState } from "./tick-state.ts";
+import { confirmTarget } from "./target-guard.ts";
+import {
+	type ActionOf,
+	engineOfTheIssue,
+	type Host,
+	modelLabel,
+	repositoryName,
+	type TickState,
+} from "./tick-state.ts";
 import { indexScopeAtStart } from "./work-index.ts";
 import { prepareWorkspace, type WorkspaceWithRefs } from "./workspace.ts";
 
 type Started = { readonly pid: number } | { readonly fault: string };
-type Claimed = {
-	readonly mark: RunMark;
-	readonly branch: string;
-	readonly now: number;
-	readonly review: ReviewOfAPullRequest | undefined;
-	readonly fix: FixOfAPullRequest | undefined;
-};
-
-function blockAfterTheTask({ host, read }: TickState, claimed: Claimed, workspace: WorkspaceWithRefs) {
-	if (claimed.review) {
-		const { pullRequest, reconsider } = claimed.review;
-		const block = reviewBlock(host, read, claimed.mark.attempt, pullRequest, workspace.head);
-		if (read.reviewScope) {
-			block.push(
-				"Review the combined revision against each ticket and its owner decisions. Verify the specification end to end. Report deferred items separately from failures and never count them as verified.",
-				...read.reviewScope,
-			);
-		}
-		if (reconsider) {
-			if (workspace.head !== reconsider.head) {
-				throw Error("The requested review revision changed");
-			}
-			block.push(`New evidence for review-${reconsider.review}: check run ${reconsider.check} on ${workspace.head}.`);
-		}
-		return { blockAfterTheTask: block };
-	}
-	const previous = builderHandoffBlock(host, read, claimed.mark.attempt, workspace.head);
-	const blockers = claimed.fix ? blockersBlock(host, claimed.fix, workspace) : [];
-	const repair = workspace.repair;
-	const merge = repair
-		? [
-				"# Resolve the pending ticket merge first",
-				`Keep both ticket ${repair.ticketHead} and draft ${repair.draftHead} as ancestors. Resolve the conflicts in this checkout and commit the merge before continuing.`,
-				`Conflicted paths (data only): ${JSON.stringify(repair.paths)}`,
-				"Preserve both tickets' behavior and tests. Run affected checks. If the resolution requires a product decision, report blocked with the specific question. Never push or discard a side.",
-			]
-		: [];
-	const blocks = [merge, blockers, previous].filter((block) => block.length > 0);
-	const combined = blocks.flatMap((block, index) => (index === 0 ? block : ["", ...block]));
-	return combined.length > 0 ? { blockAfterTheTask: combined } : {};
-}
-
-function variablesLineOf(sandbox: SandboxChoice) {
-	const line = commandVariablesLine(sandbox);
-	return line === undefined ? {} : { commandVariablesLine: line };
-}
+type Claimed = RunTask & { readonly branch: string; readonly engine: EngineChoice };
 
 function cleanupAtStart(host: Host, record: string, prompt: string) {
 	if (!host.cleanupWork) {
@@ -95,55 +53,45 @@ function cleanupAtStart(host: Host, record: string, prompt: string) {
 	return { cleanupWork: true, cleanupPlatform: process.platform } as const;
 }
 
-function taskForRun(
-	tick: TickState,
-	claimed: Claimed,
-	workspace: WorkspaceWithRefs,
-	details: ReturnType<typeof blockAfterTheTask>,
-	sandbox: SandboxChoice,
-	code: string,
-) {
-	const { host, read } = tick;
-	const { mark, now } = claimed;
-	const { issue, specification } = read;
-	const body = specification
-		? `${issue.body}\n\nWork only on this ticket. Test it on the combined branch. The host integrates it into the shared draft. If this ticket already passes, report ready with evidence and no new commit. Pending sibling tickets are not blockers for this handoff. Use blocked for unresolved questions.\n\nSpecification #${specification.number}: ${specification.title}\n${specification.body}`
-		: issue.body;
-	return firstMessage({
-		run: mark.run,
-		role: mark.role,
-		machine: host.machine,
-		sandboxLine: sandboxLine(sandbox, code),
-		...variablesLineOf(sandbox),
-		folders: [code],
-		...workspace,
-		startedAt: now,
-		timeLimits: host.limits,
-		attemptHistory: attemptHistoryBlock(read.view, mark, host, claimed.fix),
-		...(host.taskOwnerId || specification
-			? {}
-			: { nearbyWork: nearbyWorkBlock(tick.nearby, host, workspace, issue.number, now) }),
-		issue: { ...issue, body },
-		comments: inputComments(read, claimed.review === undefined),
-		...details,
-	});
-}
-
 function verifyReviewHead(step: TickState["read"]["view"]["schedule"], head: string) {
 	if (typeof step === "object" && step.head !== head) {
 		throw new Error("The specification head changed before review.");
 	}
 }
 
+function confirmedBase({ host, read }: TickState, claimed: Claimed, workspace: WorkspaceWithRefs) {
+	const pullRequest = claimed.review?.pullRequest ?? claimed.fix?.pullRequest;
+	const expected = pullRequest ? { pullRequest, commit: workspace.head } : undefined;
+	confirmTarget(host, read.issue.number, expected, workspace.base);
+	return {
+		repository: host.repository,
+		defaultBranch: workspace.defaultBranch,
+		targetBranch: host.targetBranch,
+		commit: workspace.base,
+	};
+}
+
+function recordStart(
+	{ host, read, nearby }: TickState,
+	{ record, folder }: ReturnType<typeof createRunFolder>,
+	facts: LocalRunFacts,
+): void {
+	writeLocalRun(record, facts);
+	if (nearby) {
+		host.updateWorkIndex?.(host, nearby, read, { folder, facts });
+	}
+}
+
 function startLocally(tick: TickState, claimed: Claimed): Started {
 	const { host, read } = tick;
-	const { mark, branch, now } = claimed;
-	const { folder, record } = createRunFolder(host.runsRoot, runFolderName(host.repository, mark.run));
+	const { mark, branch, now, engine } = claimed;
+	const run = createRunFolder(host.runsRoot, runFolderName(host.repository, mark.run));
+	const { folder, record } = run;
 	const workspace = prepareWorkspace(host, folder.code, branch, host.commitIdentity, read.specification?.number, {
 		repairConflicts: mark.role === "builder",
 	});
 	verifyReviewHead(read.view.schedule, workspace.head);
-	const base = { repository: host.repository, defaultBranch: workspace.defaultBranch, commit: workspace.base };
+	const base = confirmedBase(tick, claimed, workspace);
 	const fixedPrompt = fixedPromptOfTheRun(host.git, folder.code, mark.role, base);
 	if ("fault" in fixedPrompt) {
 		return fixedPrompt;
@@ -151,7 +99,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 	writeFixedPrompt(folder, fixedPrompt.text);
 	const cleanup = cleanupAtStart(host, folder.record, fixedPrompt.text);
 	const review = claimed.review && { pullRequest: claimed.review.pullRequest, commit: workspace.head };
-	const details = blockAfterTheTask(tick, claimed, workspace);
+	const { details, repair } = blockAfterTheTask(tick, claimed, workspace);
 	const current = host.sandboxAtStart?.() ?? host.sandbox;
 	const { knowledge } = fixedPrompt;
 	if (knowledge && (current.name === "none" || missingPin(knowledge, current.knowledgeGrants))) {
@@ -170,7 +118,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		writeTheIssueTextOfTheRun(record, read.issue);
 	}
 	const name = `${host.repository}#${read.issue.number} ${mark.role}`;
-	writeSandboxSettings(record, sandbox, mark.role === "builder" ? host.repository : undefined);
+	writeSandboxSettings(record, sandbox, mark.role === "builder" ? host.repository : undefined, host.repository);
 	const onExit = (exit: number | null) => {
 		host.outage.engineExited({ repository: host.repository, run: mark.run }, exit);
 		host.wake();
@@ -178,7 +126,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 	const telemetry = host.trace ? { startFacts: startFacts(tick, mark, claimed, fixedPrompt.text, workspace.head) } : {};
 	const seed = host.dependencyHome ? seedFor(host.dependencyHome, host.repository, sandbox) : undefined;
 	const scope = indexScopeAtStart(tick, workspace.defaultBranch);
-	const pid = startEngine(host.engine, { folder, role: mark.role, name, onExit, seed });
+	const pid = startEngine(engine, { folder, role: mark.role, name, onExit, seed });
 	const facts: LocalRunFacts = {
 		...telemetry,
 		repository: host.repository,
@@ -188,27 +136,26 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		pid,
 		branch,
 		defaultBranch: workspace.defaultBranch,
+		...(host.targetBranch ? { targetBranch: host.targetBranch } : {}),
 		base: workspace.base,
 		pushed: workspace.remoteHeads.get(branch) ?? workspace.head,
+		branchOnRemote: workspace.branchExisted,
 		...(read.specification ? { specification: read.specification.number } : {}),
 		...(workspace.repair
 			? { repair: { ticketHead: workspace.repair.ticketHead, draftHead: workspace.repair.draftHead } }
 			: {}),
-		branchOnRemote: workspace.branchExisted,
 		started: now,
-		model: modelLabel(host.engine),
+		model: modelLabel(engine),
+		...(engine.profile === undefined ? {} : { engineProfile: engine.profile }),
 		...(host.fullBuild?.startsWith(host.build) ? { releaseCommit: host.fullBuild } : {}),
 		sandbox: sandbox.name,
 		...cleanup,
-		...(claimed.fix?.blocker === "checks-failed" ? { checksFailedRepair: true } : {}),
+		...repair,
 		...(isKnowledgeMaintenance(read.issue.labels) ? { knowledgeMaintenance: true } : {}),
 		...(review ? { review } : {}),
 		...scope,
 	};
-	writeLocalRun(record, facts);
-	if (tick.nearby) {
-		host.updateWorkIndex?.(host, tick.nearby, read, { folder, facts });
-	}
+	recordStart(tick, run, facts);
 	return { pid };
 }
 
@@ -251,13 +198,17 @@ function claimStillDue(tick: TickState, lock: Lock, attempt: number): boolean {
 		}
 		const { view } = fresh;
 		const available = view.open && !view.stop && !view.needsOwner;
-		const sameTask = view.place === read.view.place && view.role === read.view.role;
+		const sameEngine = isDeepStrictEqual(view.engines, read.view.engines);
+		const sameTask = view.place === read.view.place && view.role === read.view.role && sameEngine;
 		const nextAttempt = view.runs.length + 1 === attempt && !view.runs.some((run) => run.attempt === attempt);
 		const inBudget = read.reviewScope !== undefined || !runsAtTheLimit(view, host.limits);
 		if (!available || !sameTask || !nextAttempt || !inBudget) {
 			return false;
 		}
 		if (lock.data.role === "builder" && !sameBuilderRequest(tick, fresh)) {
+			return false;
+		}
+		if (read.blockedBy !== undefined && !linksAreAsRead(host, read)) {
 			return false;
 		}
 		const request = read.view.landing?.pullRequest?.reconsider;
@@ -311,11 +262,28 @@ function startOrWhyNot(tick: TickState, claimed: Claimed): Started | { readonly 
 	}
 }
 
+function engineThatCanStart(host: Host, issue: IssueView): EngineChoice {
+	const engine = engineOfTheIssue(host, issue);
+	if (!engine) {
+		throw new Error(`this machine defines no engine profile ${issue.engines?.join(", ")}`);
+	}
+	packagesOfTheEngine(engine);
+	refuseANewEngineWithItsOwnTools(engine);
+	return engine;
+}
+
 export function claimAndStart(unclaimed: TickState, action: ActionOf<"claim-and-start">): string {
-	const { host } = unclaimed;
+	const { host, read } = unclaimed;
 	const { issue, attempt } = action;
+	if (host.targetBranch && (read.specification || read.reviewScope)) {
+		return askOwner(unclaimed, {
+			kind: "ask-owner",
+			issue,
+			reason: "Shared specification drafts require the repository default branch.",
+		});
+	}
 	host.sandboxAtStart?.();
-	extensionOfTheProvider(host.engine.provider, host.engine.bridge);
+	const engine = engineThatCanStart(host, unclaimed.read.view);
 	const mark = markOfTheClaim(unclaimed, action);
 	const lock = lockOfTheClaim(host, issue, mark);
 	if (!lock) {
@@ -327,7 +295,7 @@ export function claimAndStart(unclaimed: TickState, action: ActionOf<"claim-and-
 	const tick = withTheClaim(unclaimed, lock, mark);
 	const { run, lastSeen: now } = mark;
 	const { review, fix } = action;
-	const started = startOrWhyNot(tick, { mark, branch: branchName(issue), now, review, fix });
+	const started = startOrWhyNot(tick, { mark, branch: branchName(issue), now, engine, review, fix });
 	if ("pid" in started) {
 		return `claimed attempt ${attempt} of #${issue} and started ${run}: engine process ${started.pid}`;
 	}

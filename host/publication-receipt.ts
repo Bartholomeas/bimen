@@ -16,10 +16,16 @@ import { branchName, runId } from "../github/names.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import type { EndOfARun } from "./end-of-a-run.ts";
 import type { LocalRunHere } from "./machine.ts";
-import { localRunText, matchesRunFolder, RECORD_FOLDER, type RunFolder, WORK_FOLDER } from "./run-folder.ts";
+import {
+	localRunText,
+	MOST_LOCAL_BYTES,
+	matchesRunFolder,
+	RECORD_FOLDER,
+	type RunFolder,
+	WORK_FOLDER,
+} from "./run-folder.ts";
 import { repositoryName, type TickState } from "./tick-state.ts";
 
-export const MOST_LOCAL_BYTES = 64 * 1024;
 const EXACT = { bigint: true } as const;
 const FULL_COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const identity = (info: BigIntStats) => `${info.dev}:${info.ino}:${info.birthtimeNs}`;

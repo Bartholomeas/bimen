@@ -76,10 +76,15 @@ export function endTheProcessesAndPushTheCommits(tick: TickState, local: LocalRu
 	return said([engine, left, commitsThatArePushed(tick, local)]);
 }
 
+function finishLocal(local: LocalRunHere, now: number): string {
+	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
+	markOver(local.folder.record, now);
+	return left;
+}
+
 function fenceTheRunThatLostItsLock(tick: TickState, local: LocalRunHere): string {
 	const engine = engineThatIsEnded(local);
-	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
-	markOver(local.folder.record, tick.host.now());
+	const left = finishLocal(local, tick.host.now());
 	const over = `the local run is over with no push and no write to GitHub, and its folder stays in ${local.folder.root}`;
 	return said([engine, left, over]);
 }
@@ -90,8 +95,7 @@ export function endTheLocalRunWithNoPush(
 	mostWaitMs = MOST_WAIT_FOR_AN_ENGINE_TO_END_AFTER_SIGTERM_MS,
 ): string {
 	const engine = engineThatIsAskedToEndAndThenEnded(local.facts.pid, mostWaitMs);
-	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
-	markOver(local.folder.record, now);
+	const left = finishLocal(local, now);
 	const over = `the local run is over with no push, and its folder stays in ${local.folder.root}`;
 	return said([engine, over, left]);
 }
@@ -112,8 +116,7 @@ export function cleanLocal(tick: TickState, action: ActionOf<"clean-local">): st
 	if (!local) {
 		return `clean-local ${action.run}: no local run here`;
 	}
-	const left = endWhatTheRunLeft(local.folder.root, action.run);
-	markOver(local.folder.record, tick.host.now());
+	const left = finishLocal(local, tick.host.now());
 	if (local.facts.cleanupWork) {
 		tick.host.workEnded?.(basename(local.folder.root));
 	}

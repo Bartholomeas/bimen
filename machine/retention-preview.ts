@@ -4,8 +4,8 @@ import { hasRunIdShape, parseRunId } from "../github/names.ts";
 import { codeOf } from "../host/error-facts.ts";
 import { WATCH_LOCK_FILE } from "../host/lock-file.ts";
 import { processAlive } from "../host/process.ts";
-import { confirmsPublication, MOST_LOCAL_BYTES, publicationSource } from "../host/publication-receipt.ts";
-import { localRunFrom, matchesRunFolder, RECORD_FOLDER, WORK_FOLDER } from "../host/run-folder.ts";
+import { confirmsPublication, publicationSource } from "../host/publication-receipt.ts";
+import { localRunFrom, MOST_LOCAL_BYTES, matchesRunFolder, RECORD_FOLDER, WORK_FOLDER } from "../host/run-folder.ts";
 import { estimate, type Folder, hasRegularFile, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
 
 const CEILING_MS = 48 * 60 * 60 * 1000;
@@ -101,13 +101,12 @@ function inspectRun(run: Folder, name: string, now: number, budget: () => boolea
 		return inFolder(run, RECORD_FOLDER, (folder) => {
 			const record = estimate(folder, budget);
 			const overAgeMs = markerAge(folder, now);
-			const evidence = work
-				? reason(run, folder, name, overAgeMs, now)
-				: unproven(absent ? "Work absent; keep record" : "Unsafe or changing workspace");
-			return { record, work, overAgeMs, ...evidence };
+			const evidence =
+				work || absent ? reason(run, folder, name, overAgeMs, now) : unproven("Unsafe or changing workspace");
+			return { record, work, absent, overAgeMs, ...evidence };
 		});
 	} catch {
-		return { ...unavailableRecord(UNREADABLE), work };
+		return { ...unavailableRecord(UNREADABLE), work, absent };
 	}
 }
 
@@ -115,7 +114,7 @@ function reportRun(root: Folder, name: string, now: number, budget: () => boolea
 	try {
 		return inFolder(root, name, (folder) => inspectRun(folder, name, now, budget));
 	} catch {
-		return { ...unavailableRecord("Unsafe or changing run folder"), work: null };
+		return { ...unavailableRecord("Unsafe or changing run folder"), work: null, absent: false };
 	}
 }
 
@@ -162,13 +161,16 @@ function inventory(root: Folder, now: number, sizes: boolean) {
 
 export async function retentionPreview(root: string, now = Date.now(), sizes = true) {
 	const { result, changed } = await inRunsRoot(root, (folder) => inventory(folder, now, sizes));
-	const work = total(result.runs.map((run) => run.work));
+	const empty = { bytes: "0", partial: false };
+	const work = total(result.runs.map((run) => (run.absent ? empty : run.work)));
 	const record = total(result.runs.map((run) => run.record));
 	if (changed || result.truncated || result.unmatched.length || !sizes) {
 		work.partial = true;
 		record.partial = true;
 	}
-	const runs = changed ? result.runs.map((run) => ({ ...run, ...unproven("Changing runs folder") })) : result.runs;
+	const runs = changed
+		? result.runs.map((run) => ({ ...run, absent: false, ...unproven("Changing runs folder") }))
+		: result.runs;
 	return {
 		dryRun: true,
 		candidates: 0,

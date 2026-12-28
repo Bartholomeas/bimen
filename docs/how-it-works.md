@@ -4,10 +4,12 @@ Suppose two machines both see `run:linux` on issue 42 in a [trusted private repo
 
 1. **Read.** Each `bimen watch` polls GitHub. It checks which issues belong to a place it serves. It does not require the issue author to be the owner. The decision uses the issue, prior handoffs, lock and PR state.
 2. **Claim.** Each machine can try to create `refs/limen/lock/42`. Git can accept only one creation. The winning machine renews the lease. A later change or deletion has to match the ref the machine observed. A lease can expire: a lock is a fence on publication, not proof that a process is alive or dead.
-3. **Build.** The host checks out `run/42` directly, starting from the default branch if the run branch is new. Pi gets project instructions from the trusted base commit, not the proposed change. The builder chooses when to commit. For `ready`, `ready-fast` and `continue`, `finish` requires a clean Git status. A dirty or unreadable checkout gets a refusal. Either role gets [one reflection](../prompts/reflection.md) on its first valid `finish`. It calls `finish` again to end the run, normally without a proposal or any more edits. The separate reminder for an unattended agent that forgets `finish` still comes at most once.
-4. **Publish.** The host pushes commits and writes to GitHub as the builder App. For `ready` and `ready-fast`, the PR description explains the change, evidence and merge risk in English. A repair refreshes that description. Keep your own notes outside the marked summary so they survive updates. Each run also leaves a separate report linked to its commit in the PR comments. The issue comment links to the report and carries the run mark. Check the branch and PR as well as the comment: publication itself can fail.
+3. **Build.** The host checks out `run/42` directly, starting from the [selected base](reference.md#a-separate-development-branch) if the run branch is new. The base is normally the default branch. Pi gets project instructions from the trusted base commit, not the proposed change. The builder chooses when to commit. For `ready`, `ready-fast` and `continue`, `finish` requires a clean Git status. A dirty or unreadable checkout gets a refusal. Either role gets [one reflection](../prompts/reflection.md) on its first valid `finish`. It calls `finish` again to end the run, normally without a proposal or any more edits. The separate reminder for an unattended agent that forgets `finish` still comes at most once.
+4. **Publish.** The host, not a command in the sandbox, pushes commits and writes to GitHub as the builder App. For `ready` and `ready-fast`, the PR description explains the change, evidence and merge risk in English. A repair refreshes that description. Keep your own notes outside the marked summary so they survive updates. Each run also leaves a separate report linked to its commit in the PR comments. The issue comment links to the report and carries the run mark. Check the branch and PR as well as the comment: publication itself can fail.
 5. **Review.** When required, a separate run judges the assigned commit. Limen matches a published builder report to its attempt and identifies whether the reported commit matches the checkout. Two attempts can end on the same commit. A matching report tells the reviewer what to verify, not whether the checks passed.
 6. **Land.** A repository rule sets who can merge. I start with manual merge. A new head needs new evidence. Some changes, including changes to the rules or protected project instructions, always need a person. A merge closes the linked issue; it doesn't deploy the result.
+
+A reviewer gets a fresh checkout. Put the evidence it needs in the handoff or an approved durable location before finishing. If you opt in to [workspace cleanup](reference.md#workspace-cleanup), eligible `work/` directories can be removed before merge. Cleanup preserves `record/`.
 
 ## Queue order
 
@@ -16,6 +18,8 @@ Watch checks native GitHub dependencies before assigning slots. For standalone w
 Reviews, repairs and follow-up attempts take precedence over first builds. Within a repository, new builds start in increasing issue number order among eligible issues. Busy or blocked issues consume no additional slots. The watch rotates among eligible repositories within each priority, remembering the last offered slot until restart. A newly eligible issue can take the next free slot without interrupting an active run.
 
 ## One draft for a specification
+
+A shared draft requires the repository's default branch. If you configure a [separate development branch](reference.md#a-separate-development-branch), the watch holds shared-draft work rather than switching it to the default branch.
 
 Create native GitHub sub-issues in the same repository. Put `run:mac` (or another served place) on the parent once. Direct tickets inherit that place, including tickets added while the specification is active. Put `stop` on a ticket before attaching it if it must wait. A ticket's own `run:` overrides the place. A container never gets a builder, and placement does not cascade to grandchildren.
 
@@ -40,13 +44,23 @@ For each GitHub attempt, Limen starts a fresh Pi session with one code checkout.
 | Input | What the agent gets | Where it comes from |
 | --- | --- | --- |
 | Run rules | How to work, report a result and stop. A builder and a reviewer have different jobs. | The installed [run prompt](../prompts/contract.md) and [builder](../prompts/roles/builder.md) or [reviewer](../prompts/roles/reviewer.md) prompt. |
-| Project rules | The standard both roles must follow. A proposed change cannot rewrite its own review criteria. | Root `AGENTS.md` if present, then files listed in `context` in `.github/limen.json`, all from the default branch at the run’s base commit. |
+| Project rules | The standard both roles must follow. A proposed change cannot rewrite its own review criteria. | Root `AGENTS.md` if present, then files listed in `context` in `.github/limen.json`, all from the selected branch at the run’s base commit. |
 | Current work | The issue, labels, relevant comments and owner answers. The host adds the branch, base, sandbox limits, time budget, recent outcomes and a summary of nearby work when available. | GitHub and the host’s observations. A repair can include blockers. A review names the PR commit and can include a builder handoff. |
 | Optional background | A separate message with source IDs, revisions, page counts and pages marked `always`. | [Reviewed knowledge exports](knowledge.md) requested at the base commit and independently granted to this repository on this machine. |
 
 Limen combines the run and project rules into a **fixed prompt**. Current work arrives in the **task message**. A live builder can receive later issue edits and eligible comments as notes. They do not change the fixed prompt or the library versions. The [sandbox](../extension/sandbox.ts) restricts what tools can do regardless of what a note asks.
 
 **On demand:** the agent inspects code and tests in its checkout. When libraries are enabled, it can list pages, search for literal text and read a page by its full name. The model sees only the approved exports, not the original notebooks. An ordinary link does not import another page. Linear discussions and personal chat history are not automatic inputs.
+
+**Three layers.** What an agent must know, and when it arrives, decides where you write it:
+
+| Layer | When it arrives | How it changes |
+| --- | --- | --- |
+| **Foundation:** what every run must know | Always, as project rules | You rewrite it in place. Code never merges that change; a person does. |
+| **Situation:** what matters to this assignment | With the issue, as current work. Limen adds prerequisites, earlier outcomes and nearby work. It cannot add the product decision behind the task, so write that on the issue. | It ends with the assignment. |
+| **References:** topic pages, examples and history | When the agent opens them | A builder corrects what holds now, above the dated history. The [repository rule](reference.md#rule-of-a-repository) decides who merges it. |
+
+An agent can't look up a constraint it doesn't suspect. So each pointer in the foundation states the main fact of the page it names. When that fact changes, the pointer changes too. [Initialize project knowledge](initialize.md) sorts a new or an existing project this way.
 
 **Which `vision.md`?** A file in the repository’s `context` list sets a standard. A library page named `vision.md` supplies background, even with `always: true`. That flag changes when the page arrives, not which rules apply.
 

@@ -1,12 +1,12 @@
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { localChatFileIn } from "./local-chat-grant.ts";
+import { type DeveloperTools, developerToolsOf } from "./developer-tools.ts";
+import { grantFilesIn } from "./local-scout-grant.ts";
 import { realPathOf } from "./path-guard.ts";
 import { referenceFolderOf } from "./references.ts";
 import type * as Settings from "./sandbox-settings.ts";
 import { workFolderOf } from "./work-folder.ts";
 
-type DeveloperTools = { readonly folder: string; readonly sdk?: string };
 export type SandboxFolders = {
 	readonly work: string;
 	readonly code: string;
@@ -50,10 +50,6 @@ type WritableFolderRulesInput = Pick<
 >;
 type RefusedWritableFolder = { readonly problem: string; readonly fix: string };
 
-const XCODE_SELECT_LINK = "/private/var/db/xcode_select_link";
-const XCODE = "/Applications/Xcode.app/Contents/Developer";
-const COMMAND_LINE_TOOLS = "/Library/Developer/CommandLineTools";
-const SDK_IN_A_DEVELOPER_FOLDER = ["SDKs/MacOSX.sdk", "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"];
 const FIELD_OF_THE_WRITABLE_FOLDERS = "writableFolders";
 const WHY_NO_LINK_ON_THE_PATH =
 	"A command of a run can put a link in the place of a folder that it writes, so a run opens a listed folder only by a path with no link.";
@@ -74,16 +70,6 @@ const partsOf = (path: string) => path.split(sep).filter((part) => part !== "" &
 const realPathOrAsWritten = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 const realOfEach = (folders: readonly string[]) =>
 	folders.filter((folder) => existsSync(folder)).map((folder) => realpathSync(folder));
-
-function developerToolsOf(environment: Readonly<Record<string, string | undefined>>): DeveloperTools | undefined {
-	const candidates = [environment.DEVELOPER_DIR, COMMAND_LINE_TOOLS, XCODE_SELECT_LINK, XCODE];
-	const folder = candidates.flatMap((path) => (path && existsSync(path) ? [realpathSync(path)] : []))[0];
-	if (folder === undefined) {
-		return undefined;
-	}
-	const sdk = SDK_IN_A_DEVELOPER_FOLDER.map((path) => join(folder, path)).find((path) => existsSync(path));
-	return { folder, ...(sdk ? { sdk } : {}) };
-}
 
 function deepestPartThatIsThere(folder: string): string {
 	let part = folder;
@@ -275,6 +261,14 @@ function refuseOverlap(source: string, paths: readonly string[], name: string): 
 	}
 }
 
+function refuseExposedGrants([config]: readonly string[], exposed: readonly string[]): void {
+	for (const grant of config ? grantFilesIn(config) : []) {
+		if (isThereAlsoAsALinkToNothing(grant)) {
+			refuseOverlap(realPathOf(grant), exposed, `${basename(grant, ".json").replace("-", " ")} grant`);
+		}
+	}
+}
+
 export function sandboxPlanOf(input: SandboxInput): SandboxPlan {
 	const code = realpathSync(input.checkout);
 	const { work, fixedPrompt, home, temp } = workFolderOf(code);
@@ -296,11 +290,7 @@ export function sandboxPlanOf(input: SandboxInput): SandboxPlan {
 	if (input.hidden?.length && isThereAlsoAsALinkToNothing(referenceFolderOf(input.hidden))) {
 		refuseReferenceOverlap(input.hidden, open);
 	}
-	const grant = input.hidden?.[0] && localChatFileIn(input.hidden[0]);
-	if (grant && isThereAlsoAsALinkToNothing(grant)) {
-		const exposed = shared ? [...open, dirname(shared)] : open;
-		refuseOverlap(realPathOf(grant), exposed, "local chat grant");
-	}
+	refuseExposedGrants(input.hidden ?? [], shared ? [...open, dirname(shared)] : open);
 	const writableOfTheMachine = madeWritableFoldersOfTheMachine(input);
 	if (shared) {
 		const runs = dirname(shared);

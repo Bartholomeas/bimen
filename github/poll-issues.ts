@@ -1,4 +1,5 @@
 import { type Fields, fieldsOf, listOf, numberIn, textIn } from "./api-json.ts";
+import { type BlockingIssue, blockedByOf } from "./blocked-by.ts";
 import { sameName } from "./names.ts";
 import type { ListedIssue, Observation } from "./poll.ts";
 import { INCOMPLETE_ISSUE_GRAPH, observeIssueGraph } from "./spec-graph.ts";
@@ -11,7 +12,17 @@ const changeMarkOf = ({ updatedAt, comments, labels }: WhatChanges) =>
 	JSON.stringify([updatedAt, comments, [...labels].sort()]);
 
 const fieldsAt = (fields: Fields, name: string) => fieldsOf(fields[name], `the field "${name}" of ${WHAT}`);
-function listedIssueOf(value: unknown, repository: string, partial: boolean): ListedIssue {
+const UNREADABLE_LINKS: readonly BlockingIssue[] = [{ name: "unconfirmed prerequisites", state: "unreadable" }];
+
+function observedLinks(issue: Fields, repository: string) {
+	try {
+		return blockedByOf(issue, repository);
+	} catch {
+		return UNREADABLE_LINKS;
+	}
+}
+
+function listedIssueOf(value: unknown, repository: string, unknownScope: boolean, partial: boolean): ListedIssue {
 	const node = fieldsOf(value, `an issue of ${WHAT}`);
 	const number = numberIn(node, "number", WHAT);
 	const { labels, graph } = observeIssueGraph(node, repository, number);
@@ -24,7 +35,8 @@ function listedIssueOf(value: unknown, repository: string, partial: boolean): Li
 		change,
 		updatedAt,
 		...(node.parent ? { hasParent: true } : {}),
-		graph: partial ? { ...graph, incomplete: true } : graph,
+		graph: unknownScope || partial ? { ...graph, incomplete: true } : graph,
+		blockedBy: unknownScope ? UNREADABLE_LINKS : observedLinks(node, repository),
 	};
 }
 
@@ -35,7 +47,7 @@ export function recordIssues(page: Observation, repository: string, issues: Map<
 	const observedRepository = page.repository.nameWithOwner;
 	const unknownScope =
 		page.partial ||
-		incomplete(page.issues) ||
+		incomplete(page.issues) === true ||
 		typeof observedRepository !== "string" ||
 		!sameName(observedRepository, repository);
 	for (const [i, row] of listOf(page.issues.nodes ?? [], WHAT).entries()) {
@@ -43,8 +55,11 @@ export function recordIssues(page: Observation, repository: string, issues: Map<
 		if (row === null && partial) {
 			continue;
 		}
-		const issue = listedIssueOf(row, repository, unknownScope || partial);
-		issues.set(issue.number, issues.has(issue.number) ? { ...issue, graph: INCOMPLETE_ISSUE_GRAPH } : issue);
+		const issue = listedIssueOf(row, repository, unknownScope, partial);
+		issues.set(
+			issue.number,
+			issues.has(issue.number) ? { ...issue, graph: INCOMPLETE_ISSUE_GRAPH, blockedBy: UNREADABLE_LINKS } : issue,
+		);
 	}
 }
 

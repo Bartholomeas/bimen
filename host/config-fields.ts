@@ -3,16 +3,21 @@ import { sameName } from "../github/names.ts";
 
 export type Fields = Readonly<Record<string, unknown>>;
 
+export const NAME_IN_A_LABEL = /^[A-Za-z0-9_.-]+$/;
+export const ABSOLUTE_PATH_WITH_ANY_SIGN = /^\//;
+
 export const wrong = (field: string, rule: string) => new Error(`the field "${field}" ${rule}`);
 
-export function objectAt(value: unknown, field: string | undefined, known: readonly string[]): Fields {
+export function objectAt(value: unknown, field: string | undefined, known?: readonly string[]): Fields {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		throw field === undefined ? new Error("the file must hold one JSON object") : wrong(field, "must be an object");
 	}
-	const unknown = Object.keys(value).find((name) => !known.includes(name));
-	if (unknown !== undefined) {
-		const where = field === undefined ? "" : `${field}.`;
-		throw wrong(`${where}${unknown}`, `is not known; the known fields are ${known.join(", ")}`);
+	if (known) {
+		const unknown = Object.keys(value).find((name) => !known.includes(name));
+		if (unknown !== undefined) {
+			const where = field === undefined ? "" : `${field}.`;
+			throw wrong(`${where}${unknown}`, `is not known; the known fields are ${known.join(", ")}`);
+		}
 	}
 	return { ...value };
 }
@@ -43,7 +48,6 @@ export function listedAt(named: readonly string[], field: string, listed: readon
 	return named;
 }
 
-const ABSOLUTE_PATH_WITH_ANY_SIGN = /^\//;
 const SIGNS_THAT_THE_SANDBOX_CANNOT_CARRY: readonly (readonly [string, string])[] = [
 	[delimiter, `the path delimiter "${delimiter}"`],
 	['"', 'a quote (")'],

@@ -2,7 +2,11 @@ import { type Fields, fieldsOf, listOf, textIn } from "./api-json.ts";
 import { sameName } from "./names.ts";
 import type { Observation } from "./poll.ts";
 
-type Watch = { readonly repository: string; readonly taskOwnerId?: number | undefined };
+type Watch = {
+	readonly repository: string;
+	readonly taskOwnerId?: number | undefined;
+	readonly targetBranch?: string | undefined;
+};
 const WHAT = "the watch poll";
 
 function checkConnection(connection: Fields | undefined, seen: Set<number>, issueGraphErrors?: ReadonlySet<number>) {
@@ -26,7 +30,7 @@ function checkConnection(connection: Fields | undefined, seen: Set<number>, issu
 	}
 }
 
-export function checkWatchPage({ repository, taskOwnerId }: Watch) {
+export function checkWatchPage({ repository, taskOwnerId, targetBranch }: Watch) {
 	let first: Fields | undefined;
 	const seen = new Set<number>();
 	return ({ repository: page, partial, issueGraphErrors, issues, pulls }: Observation) => {
@@ -40,6 +44,9 @@ export function checkWatchPage({ repository, taskOwnerId }: Watch) {
 		}
 		if (partial || !sameName(textIn(page, "nameWithOwner", WHAT), repository)) {
 			throw new Error(`Cannot confirm ${repository} in ${WHAT}`);
+		}
+		if (targetBranch && visibility !== "PRIVATE") {
+			throw new Error(`Target ${targetBranch} requires a private repository.`);
 		}
 		if (!taskOwnerId) {
 			if (visibility !== "PRIVATE") {

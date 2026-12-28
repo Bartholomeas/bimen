@@ -20,7 +20,7 @@ import { runFolderOf } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { reviewWorld } from "./review-world.ts";
-import { putRun } from "./runs-world.ts";
+import { DAY_MS, putRun } from "./runs-world.ts";
 import { until } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 import { ALPHA, FAKE_MODEL, TIMES_LONGER_THAN_A_TEST, watchWorld } from "./watch-world.ts";
@@ -69,7 +69,12 @@ function watchOn(
 		[],
 		{
 			...world.parts,
+			platform: process.platform,
 			environment: { ...world.parts.environment, LIMEN_RUNS_DIR: root },
+			sleep: (ms, stop) => {
+				const deferred = cleanupStatus(root).runs.some((row) => row.reason === "process");
+				return world.parts.sleep(deferred ? Math.max(ms, 60_000) : ms, stop);
+			},
 			cloneUrl: (name) => {
 				const repo = world.repositories.find((repo) => repo.name === name);
 				assert.ok(repo);
@@ -86,7 +91,8 @@ test("real CLI preview uses the live watch and keeps active, unpublished, and fo
 	const root = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
 	const started = Date.now() - 60_000;
 	const active = putRun(root, { repository: ALPHA, issue: 1, started, pid: process.pid });
-	const ended = putRun(root, { repository: ALPHA, issue: 2, started, over: started + 1_000 });
+	const old = started - 8 * DAY_MS;
+	const ended = putRun(root, { repository: ALPHA, issue: 2, started: old, over: old + 1_000 });
 	mkdirSync(join(root, "foreign", "record"), { recursive: true });
 	const watch = watchOn(world, root);
 	try {
@@ -109,6 +115,7 @@ test("real CLI preview uses the live watch and keeps active, unpublished, and fo
 		for (const id of [active, ended]) {
 			assert.ok(existsSync(runFolderOf(root, id).code));
 		}
+		assert.ok(existsSync(join(runFolderOf(root, ended).record, OVER_FILE)));
 	} finally {
 		world.controller.abort();
 		assert.equal(await watch, 0, world.lines.join("\n"));

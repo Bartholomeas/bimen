@@ -74,7 +74,7 @@ test("the open pull request of a run comes from this repository to its default b
 	assert.equal(match.openPullRequest, 64);
 });
 
-test("the listing flags conflicting observations without changing the selected pull request", () => {
+test("a pull request by another writer does not change the selected pull request", () => {
 	const path = `repos/${R}/pulls?state=all&per_page=100&head=octo:run/63`;
 	const run = { issue: 63, writer: BOT, branch: "run/63", base: "main" };
 	const other = listed({
@@ -87,7 +87,6 @@ test("the listing flags conflicting observations without changing the selected p
 		const pull = pullRequestsOfTheRun(byPath({ [path]: ok(pages) }), R, run);
 		assert.equal(pull.openPullRequest, 64);
 		assert.equal(pull.listedHead, HEAD);
-		assert.equal(pull.conflict, true);
 	}
 });
 

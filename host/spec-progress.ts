@@ -155,8 +155,6 @@ function reviewTicket({ issue, view, texts }: IssueRead) {
 }
 
 function repairForHead(host: Host, parent: IssueRead, draft: SpecDraft) {
-	// A claim temporarily removes its ticket from integrated. The receipt that
-	// introduced this head stays the same, even after a no-change handoff.
 	for (const row of parent.comments) {
 		const entry = integrationOf(host, row, parent.issue.number);
 		if (entry?.head !== draft.head || entry.previous === entry.head) {

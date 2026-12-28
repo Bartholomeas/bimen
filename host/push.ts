@@ -1,9 +1,11 @@
+import { variablesThatKeepGitInTheCheckout } from "../extension/git-environment.ts";
 import { openRunRecord } from "../extension/record.ts";
 import { isARunBranch } from "../github/names.ts";
 import { messageOf } from "./error-facts.ts";
 import { type Answer, type Exec, succeeded } from "./exec.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { isOver, type LocalRunFacts, writeLocalRun } from "./run-folder.ts";
+import { confirmRecordedTarget } from "./target-guard.ts";
 import { type ActionOf, type Host, localRunOf, type TickState } from "./tick-state.ts";
 import { containsCommit, REMOTE, workspacePlumbing } from "./workspace.ts";
 
@@ -19,12 +21,14 @@ const MOST_LINES_OF_A_FAILED_PUSH = 12;
 const BETWEEN_THE_LINES_OF_GIT = "; ";
 
 const referenceOf = (branch: string) => `refs/heads/${branch}`;
+const inTheCheckout = (code: string) => ({ cwd: code, environment: variablesThatKeepGitInTheCheckout(code) });
 
 export const headOfBranch = (git: Exec, code: string, branch: string) =>
-	succeeded(git({ argv: ["rev-parse", referenceOf(branch)], cwd: code }), "the head of the branch").trim();
+	succeeded(git({ argv: ["rev-parse", referenceOf(branch)], ...inTheCheckout(code) }), "the head of the branch").trim();
 
 function headOnTheRemote(git: Exec, code: string, branch: string): string {
-	const listed = succeeded(git({ argv: ["ls-remote", REMOTE, referenceOf(branch)], cwd: code }), "git ls-remote");
+	const argv = ["ls-remote", REMOTE, referenceOf(branch)];
+	const listed = succeeded(git({ argv, ...inTheCheckout(code) }), "git ls-remote");
 	return listed.split(/\s/)[0] ?? "";
 }
 
@@ -54,7 +58,7 @@ export function pushWithALease(git: Exec, code: string, head: string, remote: Br
 			REMOTE,
 			`${head}:${reference}`,
 		],
-		cwd: code,
+		...inTheCheckout(code),
 	});
 	if (answer.status !== 0) {
 		throw new Error(`git push failed (exit ${answer.status}): ${everyLineOfAFailedPush(answer)}`);
@@ -72,7 +76,7 @@ function afterAPushWhoseEndCodeDidNotWrite(host: Pick<Host, "git">, local: Local
 }
 
 export function pushAndRemember(
-	host: Pick<Host, "git">,
+	host: Host | Pick<Host, "git">,
 	local: LocalRunHere,
 	publication?: { readonly observeWrite: (phase: "before" | "after") => void },
 ): string | undefined {
@@ -109,6 +113,11 @@ export function pushAndRemember(
 	const aPushIsOpen = local.facts.pushing !== undefined;
 	const known = aPushIsOpen ? afterAPushWhoseEndCodeDidNotWrite(host, local) : local.facts;
 	if (head !== known.pushed) {
+		if ("targetBranch" in host) {
+			confirmRecordedTarget(host, known);
+		} else if (known.targetBranch) {
+			throw new Error(`Missing target branch for ${known.run}.`);
+		}
 		remember({ ...known, pushing: head });
 		const remote = { branch: known.branch, pushed: known.pushed, onRemote: known.branchOnRemote };
 		pushWithALease(host.git, folder.code, head, remote);

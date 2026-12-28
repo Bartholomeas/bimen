@@ -15,7 +15,7 @@ Show observed before and after results when available. Name checks run on this r
 ## Merge Danger
 Who could be affected, what could break and would a revert be enough? Name any extra rollback steps.
 
-Continue: say where to resume and what not to retry. Blocked or nothing-to-do: explain trade-offs and recommend a path if justified.
+Continue: say where to resume and what not to retry. Blocked or nothing-to-do: explain the decision and trade-offs, and recommend a path if the evidence supports one. For a standalone issue blocked only on another issue in this repository, report its issue number in `prerequisites`.
 
 If useful and in scope, document a decision, source and reason for the next engineer. No guesses or private conversations.
 "Note from Limen, not tool output:" starts an issue comment or edit. You decide what it means.

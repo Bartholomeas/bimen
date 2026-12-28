@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { machineFactsOf } from "../bin/parts.ts";
 import { doctorReport } from "../machine/doctor.ts";
-import { instructionsText } from "../machine/repository-templates.ts";
+import { instructionsText, VERSION_OF_THE_INSTRUCTIONS } from "../machine/repository-templates.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { fakeContents } from "./machine-gh-files.ts";
 import { installBoth, machineWorld, repository } from "./machine-world.ts";
@@ -26,7 +26,7 @@ const shown = (finding: { status: string; detail: string; fix?: string } | undef
 test("the check instructions warns for a missing file and for an older version, and passes the text of the project", async () => {
 	assert.equal(
 		shown((await checkOf("instructions", { ".github/limen.md": "Version 0 of this file.\n" })).finding),
-		"warning | .github/limen.md is version 0, and this Limen writes version 18. | bimen repo add octo/alpha offers it in a pull request.",
+		`warning | .github/limen.md is version 0, and this Limen writes version ${VERSION_OF_THE_INSTRUCTIONS}. | bimen repo add octo/alpha offers it in a pull request.`,
 	);
 	assert.equal(
 		shown((await checkOf("instructions", { ".github/limen.md": "# Our rules for agents\n" })).finding),
@@ -34,7 +34,7 @@ test("the check instructions warns for a missing file and for an older version, 
 	);
 	assert.equal(
 		shown((await checkOf("instructions", { ".github/limen.md": instructionsText() })).finding),
-		"pass | .github/limen.md is version 18.",
+		`pass | .github/limen.md is version ${VERSION_OF_THE_INSTRUCTIONS}.`,
 	);
 	assert.equal((await checkOf("instructions", {})).finding?.status, "warning");
 });
