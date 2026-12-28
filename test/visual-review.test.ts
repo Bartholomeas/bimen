@@ -56,6 +56,22 @@ test("ordinary tasks and projects without opt-in have no visual requirements or 
 	}
 });
 
+test("a refused proposal cannot publish an unreviewed revision when the model stops", async () => {
+	for (const change of [false, true]) {
+		const f = fixture();
+		prepareVisualReview(f.record, "builder", enabled, design, f.base, () => f.base);
+		const run = runOnRealFilesAndGit(f);
+		await run.reflect(ready);
+		assert.match(await run.call("finish", { ...ready, proposal: "é".repeat(1025) }), /proposal cannot be published/);
+		if (change) {
+			f.commit();
+		}
+		run.session.on.agent_before_settle?.({ outcome: "completed" });
+		assert.equal(existsSync(f.record.path(RESULT_FILE)), !change);
+		assert.equal(run.session.shutdowns, change ? 0 : 1);
+	}
+});
+
 test("finish waits for current evidence, refuses concurrent publication and blocks once without an image model", async () => {
 	const f = fixture();
 	const run = runOnRealFilesAndGit(f);

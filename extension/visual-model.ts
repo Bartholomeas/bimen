@@ -194,9 +194,7 @@ async function runReview(
 		signal,
 		maxTokens: 512,
 		cacheRetention: "none",
-		// OpenCode Go requires routing affinity, but a review must not reuse the builder's session.
 		...(openCodeGo && { sessionId: crypto.randomUUID() }),
-		// DeepSeek can consume the entire verdict budget on reasoning alone.
 		...(openCodeGo &&
 			deepSeek && {
 				onPayload: (payload) => ({ ...payload, thinking: { type: "disabled" } }),

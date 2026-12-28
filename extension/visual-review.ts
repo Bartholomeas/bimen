@@ -19,7 +19,9 @@ import { visualCompareTool } from "./visual-tool.ts";
 
 const MAX_IMAGE = 8 * 1024 * 1024;
 const REPAIRS = 3;
-export type Decision = { kind: "retry" | "blocked" | "pass"; message: string };
+export type Decision =
+	| { kind: "retry" | "blocked"; message: string }
+	| { kind: "pass"; message: string; stillCurrent: () => boolean };
 
 type Review = {
 	record: RunRecord;
@@ -156,6 +158,17 @@ export function visualReviewFor(record: RunRecord, checkout: string | undefined,
 	}
 	const review: Review = { record, root, plan, assess, missing: new Map() };
 	const current = () => git(root, "rev-parse", "--verify", "HEAD").toString().trim();
+	const approved = (head: string, message: string): Decision => ({
+		kind: "pass",
+		message,
+		stillCurrent() {
+			try {
+				return current() === head;
+			} catch {
+				return false;
+			}
+		},
+	});
 	const attempts = new Map<string, Decision>();
 	pi?.registerTool(visualCompareTool(plan.targets.length, (number) => readPair(review, current(), number)));
 	return async (session: object, signal?: AbortSignal): Promise<Decision> => {
@@ -165,10 +178,7 @@ export function visualReviewFor(record: RunRecord, checkout: string | undefined,
 		try {
 			head = current();
 			if (head === review.plan.accepted) {
-				return {
-					kind: "pass",
-					message: `The owner accepted the appearance of ${head} only. Normal code review still applies.`,
-				};
+				return approved(head, `The owner accepted the appearance of ${head} only. Normal code review still applies.`);
 			}
 			const prior = attempts.get(head);
 			if (prior) {
@@ -185,10 +195,7 @@ export function visualReviewFor(record: RunRecord, checkout: string | undefined,
 			return findings;
 		}
 		if (!findings.length) {
-			return {
-				kind: "pass",
-				message: `Independent visual review passed for ${review.plan.targets.length} target(s) at ${head}.`,
-			};
+			return approved(head, `Independent visual review passed for ${review.plan.targets.length} target(s) at ${head}.`);
 		}
 		try {
 			const decision = changes(review, attempts, head, findings);
