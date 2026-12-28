@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { missingPin } from "../extension/knowledge.ts";
@@ -6,6 +7,7 @@ import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts
 import { ensureLabels } from "../github/gh.ts";
 import { branchName, isKnowledgeMaintenance, modelRequest, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
 import { builderRequest } from "../github/owner-task.ts";
+import { withoutSecrets } from "../github/without-secrets.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
 import type { IssueView, RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
@@ -13,7 +15,7 @@ import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
 import { writeCleanupScaffold } from "./cleanup-closure.ts";
 import { seedFor } from "./dependency-seed.ts";
-import { type EngineChoice, packagesOfTheEngine, startEngine } from "./engine.ts";
+import { type EngineChoice, packagesOfTheEngine, secretsOfTheMachine, startEngine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
 import { writeTheIssueTextOfTheRun } from "./notes.ts";
 import { refuseANewEngineWithItsOwnTools } from "./own-tools.ts";
@@ -303,7 +305,8 @@ export function claimAndStart(unclaimed: TickState, action: ActionOf<"claim-and-
 	const why = "failed" in started ? started.failed : started.fault;
 	const ended = endRun(tick, end, (_tick, _action, mark) => commentOnADeadRun(tick, mark, why));
 	if ("failed" in started) {
-		return ended;
+		const secrets = secretsOfTheMachine(engine.environment);
+		return `${ended}; the error: ${withoutSecrets(started.failed, secrets).split(/\r?\n/)[0]}`;
 	}
 	return `${ended}, and no engine started; ${askOwner(tick, { kind: "ask-owner", issue, reason: started.fault })}`;
 }

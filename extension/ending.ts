@@ -7,6 +7,7 @@ import { faultOfThePrerequisites, issuesNamedIn } from "./prerequisites.ts";
 import { RESULT_FILE, type RunRecord } from "./record.ts";
 import { finishParameters, outcomeOf, type Role, whatTheOutcomeDoes } from "./roles.ts";
 import type { RunStatus } from "./status.ts";
+import { unpushedWorkflowFilesOf } from "./workflow-commits.ts";
 
 type Ending = {
 	readonly role: Role;
@@ -19,6 +20,10 @@ type Handoff = Readonly<Record<string, unknown>>;
 
 export const MOST_UNCOMMITTED_FILES_LISTED = 40;
 export const REFUSED_FINISH = "finish did not end the run. The checkout has files that are not committed:";
+export const REFUSED_WORKFLOWS =
+	"finish did not end the run. GitHub refuses a push that changes these files, so your commits cannot be published:";
+const AFTER_THE_WORKFLOW_REFUSAL =
+	"Take these changes out of your unpushed commits; a revert commit on top may not be enough. Describe the needed change in the summary for the owner. If you cannot, call finish with the outcome blocked.";
 const WHY_IN_THE_LOG = {
 	files: "the checkout has files that are not committed",
 	prerequisites: "its prerequisites cannot be used",
@@ -53,13 +58,26 @@ function refusalOf(run: Ending, handoff: Handoff): string | undefined {
 	if (fault) {
 		return fault;
 	}
-	const files = leavesItsWorkOnTheBranch(run, handoff) ? run.checkouts.flatMap(uncommittedFilesOf) : [];
-	if (files.length === 0) {
+	if (!leavesItsWorkOnTheBranch(run, handoff)) {
 		return undefined;
+	}
+	const files = run.checkouts.flatMap(uncommittedFilesOf);
+	if (files.length === 0) {
+		const workflows = run.checkouts.flatMap(unpushedWorkflowFilesOf);
+		return workflows.length === 0
+			? undefined
+			: [REFUSED_WORKFLOWS, ...workflows, AFTER_THE_WORKFLOW_REFUSAL].join("\n");
 	}
 	const listed = files.slice(0, MOST_UNCOMMITTED_FILES_LISTED);
 	const notListed = files.length > listed.length ? [`and ${files.length - listed.length} more`] : [];
 	return [REFUSED_FINISH, ...listed, ...notListed, AFTER_THE_REFUSAL].join("\n");
+}
+
+function refusalReason(refusal: string) {
+	if (refusal.startsWith(REFUSED_WORKFLOWS)) {
+		return "the commits change GitHub workflows";
+	}
+	return WHY_IN_THE_LOG[refusal.startsWith(REFUSED_FINISH) ? "files" : "prerequisites"];
 }
 
 function accept(run: Ending, handoff: Handoff, shutdown?: () => void): ToolResult {
@@ -117,9 +135,7 @@ export function wireEnding(pi: Pi, run: Ending) {
 			}
 			const refusal = refusalOf(run, handoff);
 			if (refusal) {
-				run.record.log(
-					`finish refused: ${WHY_IN_THE_LOG[refusal.startsWith(REFUSED_FINISH) ? "files" : "prerequisites"]}`,
-				);
+				run.record.log(`finish refused: ${refusalReason(refusal)}`);
 				return reply(refusal);
 			}
 			if (reflection === "due") {
