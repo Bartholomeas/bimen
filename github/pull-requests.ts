@@ -227,7 +227,6 @@ export function mergedRunPull(
 		);
 	};
 
-	// Ask for one extra result so an incomplete candidate set fails closed.
 	const query = new URLSearchParams({
 		state: "closed",
 		per_page: String(MOST_MERGE_CANDIDATES + 1),

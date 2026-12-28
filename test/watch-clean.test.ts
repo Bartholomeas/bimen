@@ -69,9 +69,9 @@ function watchOn(
 		[],
 		{
 			...world.parts,
+			platform: process.platform,
 			environment: { ...world.parts.environment, LIMEN_RUNS_DIR: root },
 			sleep: (ms, stop) => {
-				// Watch defers a blocked process check by one minute on its own clock.
 				const deferred = cleanupStatus(root).runs.some((row) => row.reason === "process");
 				return world.parts.sleep(deferred ? Math.max(ms, 60_000) : ms, stop);
 			},

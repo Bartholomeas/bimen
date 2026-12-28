@@ -382,7 +382,7 @@ const LARGE_MODEL_FAILS = (call: Call) =>
 		? { status: 1, stdout: "", stderr: "Error: Unknown provider\n" }
 		: okText(call.argv.includes("--version") ? "1.5.0\n" : "ready\n");
 
-test("limen doctor --engine ends with 1 when one engine fails, names its field and the command to run again, and ends with 0 without the flag", async () => {
+test("bimen doctor --engine ends with 1 when one engine fails, names its field and the command to run again, and ends with 0 without the flag", async () => {
 	const doctor = async (...args: string[]) => {
 		const world = machineWorld(github, { config: TWO_PROFILES, repositories: [repository("octo/alpha")] });
 		installBoth(github, "octo", ["alpha"]);
@@ -393,7 +393,7 @@ test("limen doctor --engine ends with 1 when one engine fails, names its field a
 		return { code, passed, failed, next: next.command, asked: modelsAsked(world) };
 	};
 	const all = await doctor("--engine");
-	assert.deepEqual([all.code, all.passed, all.next], [1, false, "limen doctor --engine deep"]);
+	assert.deepEqual([all.code, all.passed, all.next], [1, false, "bimen doctor --engine deep"]);
 	assert.deepEqual(all.failed, [
 		{
 			id: "engine:deep",
@@ -418,19 +418,19 @@ test("limen doctor --engine ends with 1 when one engine fails, names its field a
 	);
 });
 
-test("limen doctor --engine ends with 1 when the default engine fails, and a second name is wrong usage", async () => {
+test("bimen doctor --engine ends with 1 when the default engine fails, and a second name is wrong usage", async () => {
 	const config = { ...TWO_PROFILES, engine: { ...TWO_PROFILES.engine, model: "large-model" }, engines: {} };
 	const world = machineWorld(github, { config, repositories: [repository("octo/alpha")] });
 	installBoth(github, "octo", ["alpha"]);
 	world.answers.pi = LARGE_MODEL_FAILS;
 	assert.equal(await dispatch(["doctor", "--engine"], world.parts), 1);
 	assert.ok(
-		world.script.lines().includes("  limen doctor --engine  Run it again after the fix of the engine."),
+		world.script.lines().includes("  bimen doctor --engine  Run it again after the fix of the engine."),
 		world.script.shown(),
 	);
 	const wrong = machineWorld(github, { config });
 	assert.equal(await dispatch(["doctor", "--engine", "deep", "quick"], wrong.parts), 2);
-	assert.match(wrong.script.shown(), /^limen: Unexpected argument 'quick'/);
+	assert.match(wrong.script.shown(), /^bimen: Unexpected argument 'quick'/);
 });
 
 test("gh that is not installed, a key that is not in the key folder and a configuration that the read refuses each fail with what to do", async () => {

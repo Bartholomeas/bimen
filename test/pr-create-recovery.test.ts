@@ -163,7 +163,7 @@ for (const listing of ["stale once", "always stale"]) {
 	test(`creation recovers with a listing that is ${listing}`, TEST_THAT_STARTS_PROCESSES, async () => {
 		const { world, parts, run, lines } = commandWorld();
 		const { github, bare } = world;
-		let listings = 0;
+		const listingLocks: (string | undefined)[] = [];
 		const gh: Exec = (call) => {
 			const answer = parts.gh(call);
 			const [pull] = github.pullRequests;
@@ -172,7 +172,7 @@ for (const listing of ["stale once", "always stale"]) {
 				return failed(ERROR);
 			}
 			if (pull && call.argv.at(-1)?.endsWith("&head=octo:run/7")) {
-				listings++;
+				listingLocks.push(lockIn(bare, 7)?.run);
 				if (listing === "stale once") {
 					delete pull.reportedHead;
 				}
@@ -182,7 +182,7 @@ for (const listing of ["stale once", "always stale"]) {
 		assert.equal(await run({ gh }), 0);
 		assert.ok(lines.includes(`published ${RUN}: ready`), lines.join("\n"));
 		assert.equal(attempts(github).length, 1);
-		assert.equal(listings, 3, "recovery checks only, no extra GitHub listing after release");
+		assert.deepEqual(listingLocks, [RUN, RUN, RUN, RUN], "recovery and receipt checks finish before release");
 		const [pull] = github.pullRequests;
 		assert.equal(pull?.comments.length, 1);
 		assert.ok(pull.comments[0]?.includes(`/commit/${world.gitIn(bare, "rev-parse", "run/7")}`));

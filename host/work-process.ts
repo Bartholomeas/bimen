@@ -25,9 +25,6 @@ function usesWork(path: string, work: string) {
 }
 
 function darwinCensus(uid: number, enough: () => boolean) {
-	// lsof doesn't report processes it couldn't inspect. Compare its cwd coverage
-	// with an independent census of the same effective UID before treating
-	// missing output as proof.
 	const census = execOf("/bin/ps")({
 		argv: ["-ax", "-o", "uid=", "-o", "pid=", "-o", "state="],
 		environment: { LC_ALL: "C" },
@@ -160,7 +157,6 @@ function withDarwinDescriptors(usesDescriptor: WorkDescriptor, uid: number, enou
 	if (snapshot !== "incomplete") {
 		return snapshot;
 	}
-	// A descriptor can disappear while lsof names it. Require a fresh, complete census.
 	const observed = darwinSnapshot(usesDescriptor, uid, enough);
 	return observed === "incomplete" ? "unknown" : observed;
 }
@@ -193,7 +189,6 @@ function linuxDescriptorsOf(
 	if (usesWork(cwd, work)) {
 		return "live";
 	}
-	// Paths from another mount namespace aren't evidence of absence on the host.
 	if (readlinkSync(`${folder}/ns/mnt`) !== selfMounts) {
 		return "unknown";
 	}
@@ -229,7 +224,6 @@ function linuxOwnerDescriptors(
 	const pid = Number(name);
 	try {
 		const before = linuxProcessStat(folder);
-		// /proc/<pid>'s owner can be root for a nondumpable process of this user.
 		const ids = /^Uid:[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)$/m.exec(readFileSync(`${folder}/status`, "utf8"));
 		if (!ids) {
 			return "unknown";
@@ -310,8 +304,6 @@ export function workProcessPresence(work: string, pid: number, platform: string,
 		if (platform !== "darwin" && platform !== "linux") {
 			return "unknown";
 		}
-		// During retirement, the caller holds this exact directory open until detachment.
-		// Count every other descriptor, including other opens by this process.
 		const ownFd = pin === undefined ? undefined : String(pin.fd);
 		const usesDescriptor: WorkDescriptor = (owner, fd, path) =>
 			insideWorkPath(path, work) && !(owner === process.pid && fd === ownFd && path === pin?.path);

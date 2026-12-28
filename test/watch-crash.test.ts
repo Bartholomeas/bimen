@@ -133,7 +133,8 @@ test(
 		assert.equal(await again.watch(), 0);
 		assert.equal(github.pullRequests.length, 1);
 		assert.equal(github.pullRequests[0]?.comments.length, 1);
-		assert.equal(existsSync(world.folderOf(RUN).work), false, again.lines.join("\n"));
+		assert.ok(existsSync(join(world.folderOf(RUN).record, "over")), again.lines.join("\n"));
+		assert.ok(existsSync(world.folderOf(RUN).work));
 	},
 );
 
@@ -164,7 +165,7 @@ for (const layout of ["scoped", "legacy"]) {
 		assert.equal(github.pullRequests[0]?.comments.length, 1);
 		const root = layout === "legacy" ? join(world.runsRoot, RUN) : folder.root;
 		assert.ok(existsSync(join(root, "record", "over")));
-		assert.equal(existsSync(join(root, "work")), false, again.lines.join("\n"));
+		assert.ok(existsSync(join(root, "work")), again.lines.join("\n"));
 	});
 }
 
@@ -193,7 +194,8 @@ test(
 		assert.equal(handoff(), "No unique published builder handoff could be verified.");
 		assert.equal(await again.watch(), 0);
 		assert.ok(again.lines.includes(`${ALPHA}#7: published alpha-7-builder-1: ready`), again.lines.join("\n"));
-		assert.equal(existsSync(world.folderOf(RUN).work), false, again.lines.join("\n"));
+		assert.ok(existsSync(join(world.folderOf(RUN).record, "over")), again.lines.join("\n"));
+		assert.ok(existsSync(world.folderOf(RUN).work));
 		const recovered = handoff();
 		assert.ok(recovered.includes(`Builder end commit: ${head} (exact checkout match).`));
 		assert.match(recovered, /This does not verify the report or its checks\./);

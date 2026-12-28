@@ -56,7 +56,7 @@ export async function cleanup(parts: WatchParts, mode: "status" | "preview" | "a
 }
 
 async function fixture(legacy = false, socket = false) {
-	const { world, parts, run } = commandWorld();
+	const { world, parts, run } = commandWorld("commit-and-finish", ["run:studio"]);
 	if (legacy) {
 		world.github.pullRequests.push({
 			...newPullRequestFields(8),
@@ -70,7 +70,7 @@ async function fixture(legacy = false, socket = false) {
 		});
 	}
 	const cloneUrl = () => pathToFileURL(world.bare).href;
-	assert.equal(await run({ cloneUrl }, !legacy), 0);
+	assert.equal(await run({ cloneUrl, platform: process.platform }, !legacy), 0);
 	let root = realpathSync(world.runsRoot);
 	if (socket) {
 		const parent = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
@@ -85,6 +85,7 @@ async function fixture(legacy = false, socket = false) {
 	let beforeGit: ((call: Call) => void) | undefined;
 	const watch = {
 		...parts,
+		platform: process.platform,
 		cloneUrl,
 		git: (call: Call) => {
 			beforeGit?.(call);
@@ -134,7 +135,10 @@ test("preview preserves the checkout; apply removes only the named work and leav
 		(await command("apply", "--candidate", confirm, "--candidate", confirm)).error,
 		"invalid-or-duplicate-candidate",
 	);
-	const report = await command("apply", "--candidate", confirm);
+	const report = await retryProcessRefusal(
+		() => command("apply", "--candidate", confirm),
+		(result) => result.runs[0]?.reason === "process" && existsSync(folder.code),
+	);
 	assert.equal(report.code, 0, JSON.stringify(report));
 	assert.deepEqual(
 		report.runs.map(({ id, state }) => [id, state]),
@@ -274,7 +278,11 @@ test("changed scope, unknown work, expiry and a legacy watch lock never authoriz
 	const { root, config, folder, preview, command, advance } = await fixture();
 	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
 	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
-	assert.equal((await command("apply", "--candidate", confirm)).runs[0]?.reason, "proof-changed");
+	const changed = await retryProcessRefusal(
+		() => command("apply", "--candidate", confirm),
+		(result) => result.runs[0]?.reason === "process" && existsSync(folder.code),
+	);
+	assert.equal(changed.runs[0]?.reason, "proof-changed");
 	const file = join(folder.code, "untracked");
 	writeFileSync(file, "unexported data");
 	const dirty = await preview();

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { restoreSeed, saveSeed, seedFor } from "../host/dependency-seed.ts";
 import { limenFoldersOf } from "../host/limen-home.ts";
+import { isOver } from "../host/run-folder.ts";
 import { sandboxChoiceOf } from "../host/sandbox-choice.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { pushCommit, repositoryWith } from "./project-repository.ts";
@@ -61,7 +62,12 @@ for (const warm of [true, false]) {
 			for (const job of jobs) {
 				const status = readFileSync(join(job.record, "dependency-copy"), "utf8").trim();
 				assert.equal(status, warm ? "restored" : "changed");
-				assert.equal(existsSync(job.work), false, world.lines.join("\n"));
+				assert.equal(isOver(job.record), true, world.lines.join("\n"));
+				assert.equal(existsSync(job.work), true, world.lines.join("\n"));
+				assert.equal(existsSync(library(job.code)), warm);
+				if (warm) {
+					assert.equal(readFileSync(library(job.code), "utf8"), "private edit");
+				}
 			}
 		} finally {
 			review.stopTheEngines();

@@ -8,6 +8,7 @@ import { processAlive } from "../host/process.ts";
 import { localRunText, readLocalRun } from "../host/run-folder.ts";
 import { commandWorld } from "./command-world.ts";
 import { newPullRequestFields, runMarksOf } from "./fake-gh.ts";
+import { lockIn } from "./locks-in-a-remote.ts";
 import { until, WAIT_FOR_A_CHILD_PROCESS_MS } from "./session.ts";
 
 const RUN = "alpha-7-builder-1";
@@ -40,15 +41,15 @@ for (const shadowed of [false, true]) {
 			}
 			return parts.git(call);
 		};
-		let extra = 0;
+		const listingLocks: (string | undefined)[] = [];
 		const gh = (call: Parameters<typeof parts.gh>[0]) => {
 			if (call.argv.at(-1)?.endsWith("&head=octo:run/7") && world.github.pullRequests.length) {
-				extra++;
+				listingLocks.push(lockIn(world.bare, 7)?.run);
 			}
 			return parts.gh(call);
 		};
 		assert.equal(await run({ git, gh }), 0);
-		assert.equal(extra, 0);
+		assert.deepEqual(listingLocks, shadowed ? [] : [RUN]);
 		if (shadowed) {
 			assert.match(lines.join("\n"), /the remote branch is not at the pushed commit/);
 			assert.equal(world.github.pullRequests.length, 0);

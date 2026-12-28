@@ -98,7 +98,7 @@ test("a broken sandbox settings file stops the start, and the error names the fi
 	const { commandVariables: _variables, ...withNoCommandVariables } = whole;
 	const aListOfTexts = "must be a list of texts, none of them empty";
 	const fields =
-		"name, readOnly, writable, hidden, machServices, localSockets, commandVariables, shared, references, knowledge, builderRepository, scoutRepository";
+		"name, readOnly, writable, hidden, machServices, localSockets, commandVariables, managedE2e, shared, references, knowledge, builderRepository, scoutRepository";
 	const refusals: readonly (readonly [unknown, string])[] = [
 		["[]", "the file must hold one JSON object"],
 		["null", "the file must hold one JSON object"],

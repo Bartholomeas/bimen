@@ -135,7 +135,8 @@ test(
 			assert.deepEqual(verdicts(review), [["APPROVED", pull.mergedHead]]);
 			for (const name of ["alpha-7-builder-1", "alpha-7-reviewer-2"]) {
 				const folder = world.folderOf(name);
-				assert.equal(existsSync(folder.work), false, world.lines.join("\n"));
+				assert.ok(existsSync(folder.work), world.lines.join("\n"));
+				assert.ok(existsSync(join(folder.record, "over")));
 				assert.ok(existsSync(join(folder.record, "result.json")));
 			}
 			const pr = `repos/${ALPHA}/pulls/${pull.number}`;

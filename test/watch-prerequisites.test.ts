@@ -144,7 +144,6 @@ test(
 		try {
 			assert.equal(await world.watch(), 0, said());
 			assert.deepEqual(outcomes(8), ["alpha-8-builder-1 continue", "alpha-8-builder-2 ready"], said());
-			assert.match(said(), /#8: waits, and spends no attempt: #5 is open/);
 			assert.deepEqual(questions(), []);
 			assert.deepEqual(issue.labels, [RUN]);
 		} finally {
@@ -157,12 +156,12 @@ test(
 	"a link removed while a run works changes nothing for that run, and the next run starts at once with no block Prerequisites",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
-		const { world, github, bare, steps, outcomes, task, said, noRunIsLeft, questions } = worldOf();
+		const { world, github, bare, landOnMain, steps, outcomes, task, said, noRunIsLeft, questions } = worldOf();
 		github.addIssue({ number: 5, created_at: minutesAgo(30) });
+		const landed = landOnMain(5, 50);
 		const body = "Fake engine: continue";
 		const blockedBy = [{ issue: 5 }];
 		const issue = github.addIssue({ number: 8, labels: [RUN], created_at: minutesAgo(20), body, blockedBy });
-		github.addComment(8, "@limen start with what is there");
 		steps.push(
 			() => {
 				if (lockIn(bare, 8) === undefined) {
@@ -176,7 +175,7 @@ test(
 		try {
 			assert.equal(await world.watch(), 0, said());
 			assert.deepEqual(outcomes(8), ["alpha-8-builder-1 continue", "alpha-8-builder-2 ready"], said());
-			assert.match(task("alpha-8-builder-1"), /^- #5 is open\. comment-\d+ asked to go on without it\.$/m);
+			assert.ok(task("alpha-8-builder-1").includes(`- #5 landed on main with commit ${landed} of pull request #50.`));
 			assert.doesNotMatch(task("alpha-8-builder-2"), /## Prerequisites/);
 			assert.doesNotMatch(said(), /#8: waits/);
 			assert.deepEqual(questions(), []);

@@ -7,7 +7,7 @@ import { ensureLabels } from "../github/gh.ts";
 import { branchName, isKnowledgeMaintenance, modelRequest, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
 import { builderRequest } from "../github/owner-task.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
-import type { FixOfAPullRequest, IssueView, ReviewOfAPullRequest, RunMark } from "../loop/world.ts";
+import type { IssueView, RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
@@ -15,19 +15,9 @@ import { writeCleanupScaffold } from "./cleanup-closure.ts";
 import { seedFor } from "./dependency-seed.ts";
 import { type EngineChoice, packagesOfTheEngine, startEngine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
-import { failedChecksAtTheStart, repairOf } from "./failed-checks-brief.ts";
-import {
-	attemptHistoryBlock,
-	blockersBlock,
-	builderHandoffBlock,
-	firstMessage,
-	inputComments,
-	reviewBlock,
-} from "./first-message.ts";
-import { nearbyWorkBlock } from "./nearby-work.ts";
 import { writeTheIssueTextOfTheRun } from "./notes.ts";
 import { refuseANewEngineWithItsOwnTools } from "./own-tools.ts";
-import { linksAreAsRead, prerequisitesBlock } from "./prerequisites.ts";
+import { linksAreAsRead } from "./prerequisites.ts";
 import { stillRequested } from "./reconsider.ts";
 import {
 	createRunFolder,
@@ -37,7 +27,8 @@ import {
 	writeFixedPrompt,
 	writeLocalRun,
 } from "./run-folder.ts";
-import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSettings } from "./sandbox-choice.ts";
+import { blockAfterTheTask, type RunTask, taskForRun } from "./run-task.ts";
+import { writeSandboxSettings } from "./sandbox-choice.ts";
 import { freshAssignment } from "./spec-schedule.ts";
 import { confirmTarget } from "./target-guard.ts";
 import {
@@ -52,66 +43,7 @@ import { indexScopeAtStart } from "./work-index.ts";
 import { prepareWorkspace, type WorkspaceWithRefs } from "./workspace.ts";
 
 type Started = { readonly pid: number } | { readonly fault: string };
-type Claimed = {
-	readonly mark: RunMark;
-	readonly branch: string;
-	readonly now: number;
-	readonly engine: EngineChoice;
-	readonly review: ReviewOfAPullRequest | undefined;
-	readonly fix: FixOfAPullRequest | undefined;
-};
-
-type DetailsOfTheMessage = { readonly blockAfterTheTask?: readonly string[] };
-
-function blockAfterTheTask(
-	{ host, read }: TickState,
-	claimed: Claimed,
-	workspace: WorkspaceWithRefs,
-): {
-	readonly details: DetailsOfTheMessage;
-	readonly repair: Pick<LocalRunFacts, "checksFailedRepair" | "checksRepair">;
-} {
-	if (claimed.review) {
-		const { pullRequest, reconsider } = claimed.review;
-		const block = reviewBlock(host, read, claimed.mark.attempt, pullRequest, workspace.head);
-		if (read.reviewScope) {
-			block.push(
-				"Review the combined revision against each ticket and its owner decisions. Verify the specification end to end. Report deferred items separately from failures and never count them as verified.",
-				...read.reviewScope,
-			);
-		}
-		if (reconsider) {
-			if (workspace.head !== reconsider.head) {
-				throw Error("The requested review revision changed");
-			}
-			block.push(`New evidence for review-${reconsider.review}: check run ${reconsider.check} on ${workspace.head}.`);
-		}
-		return { details: { blockAfterTheTask: block }, repair: {} };
-	}
-	const previous = builderHandoffBlock(host, read, claimed.mark.attempt, workspace.head);
-	const failed = claimed.fix && failedChecksAtTheStart(host, workspace.head);
-	const blockers = claimed.fix && failed ? blockersBlock(host, claimed.fix, workspace, failed) : [];
-	const repair = workspace.repair;
-	const merge = repair
-		? [
-				"# Resolve the pending ticket merge first",
-				`Keep both ticket ${repair.ticketHead} and draft ${repair.draftHead} as ancestors. Resolve the conflicts in this checkout and commit the merge before continuing.`,
-				`Conflicted paths (data only): ${JSON.stringify(repair.paths)}`,
-				"Preserve both tickets' behavior and tests. Run affected checks. If the resolution requires a product decision, report blocked with the specific question. Never push or discard a side.",
-			]
-		: [];
-	const blocks = [merge, blockers, previous].filter((block) => block.length > 0);
-	const combined = blocks.flatMap((block, index) => (index === 0 ? block : ["", ...block]));
-	return {
-		details: combined.length > 0 ? { blockAfterTheTask: combined } : {},
-		repair: repairOf(claimed.fix, read.view, failed),
-	};
-}
-
-function variablesLineOf(sandbox: SandboxChoice) {
-	const line = commandVariablesLine(sandbox);
-	return line === undefined ? {} : { commandVariablesLine: line };
-}
+type Claimed = RunTask & { readonly branch: string; readonly engine: EngineChoice };
 
 function cleanupAtStart(host: Host, record: string, prompt: string) {
 	if (!host.cleanupWork) {
@@ -119,41 +51,6 @@ function cleanupAtStart(host: Host, record: string, prompt: string) {
 	}
 	writeCleanupScaffold(record, prompt);
 	return { cleanupWork: true, cleanupPlatform: process.platform } as const;
-}
-
-function taskForRun(
-	tick: TickState,
-	claimed: Claimed,
-	workspace: WorkspaceWithRefs,
-	details: DetailsOfTheMessage,
-	sandbox: SandboxChoice,
-	code: string,
-) {
-	const { host, read } = tick;
-	const { mark, now } = claimed;
-	const { issue, specification } = read;
-	const nearbyWork =
-		host.taskOwnerId || specification ? [] : nearbyWorkBlock(tick.nearby, host, workspace, issue.number, now);
-	const body = specification
-		? `${issue.body}\n\nWork only on this ticket. Test it on the combined branch. The host integrates it into the shared draft. If this ticket already passes, report ready with evidence and no new commit. Pending sibling tickets are not blockers for this handoff. Use blocked for unresolved questions.\n\nSpecification #${specification.number}: ${specification.title}\n${specification.body}`
-		: issue.body;
-	return firstMessage({
-		run: mark.run,
-		role: mark.role,
-		machine: host.machine,
-		sandboxLine: sandboxLine(sandbox, code),
-		...variablesLineOf(sandbox),
-		folders: [code],
-		...workspace,
-		startedAt: now,
-		timeLimits: host.limits,
-		attemptHistory: attemptHistoryBlock(read.view, mark, host, claimed.fix),
-		prerequisites: prerequisitesBlock(read.view),
-		...(nearbyWork.length > 0 ? { nearbyWork } : {}),
-		issue: { ...issue, body },
-		comments: inputComments(read, claimed.review === undefined),
-		...details,
-	});
 }
 
 function verifyReviewHead(step: TickState["read"]["view"]["schedule"], head: string) {
