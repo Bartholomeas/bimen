@@ -42,7 +42,7 @@ import {
 	repositoryName,
 	type TickState,
 } from "./tick-state.ts";
-import { acceptedVisualHead } from "./visual-approval.ts";
+import { visualApprovals } from "./visual-approval.ts";
 import { indexScopeAtStart } from "./work-index.ts";
 import { prepareWorkspace, type WorkspaceWithRefs } from "./workspace.ts";
 
@@ -137,7 +137,7 @@ function startInFolder(
 		...(managedE2e ? { managedE2e } : {}),
 	};
 	const visual = prepareVisualReview(record, mark.role, fixedPrompt.text, read.issue.body, workspace.base, (plan) =>
-		acceptedVisualHead(host, read, workspace.head, plan),
+		visualApprovals(host, read, workspace.head, plan),
 	);
 	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, sandbox, folder.code) + visual);
 	if (review === undefined) {

@@ -488,9 +488,18 @@ node bin/visual-compare.ts --reference design.png --actual http://127.0.0.1:3000
 
 Use a new output directory. Local HTML rendering requires Chromium. No pixel threshold decides acceptance. At handoff a separate request uses the same model without builder history or tools. Missing evidence, unsupported providers (including the Claude bridge) and provider failures cannot approve a design.
 
+To approve specific differences without accepting a whole revision, use an account authorized to answer and post this format on the ticket before starting the next run:
+
+```text
+Visual exceptions <full commit>
+- docs/design/account.png: The linked method shows its status instead of a second address.
+```
+
+Use one line per exact assigned target. Describe only the approved visual differences, in at most 500 characters per target. The last matching comment replaces the list for that commit. Post just the `Visual exceptions` line with that commit to clear the list. A new commit needs its own approval. Bimen still checks every pair, requires current captures, and reviews everything outside the stated differences. These exceptions do not approve the revision or authorize a merge.
+
 After the initial rejection and three rejected corrections on distinct commits, `needs-owner` points to `record/visual-report.html` under the named run. Open it on the worker. Keep the adjacent images private. The record survives workspace cleanup. Reply on the issue using an account authorized to answer:
 
-- `Accept visual <full commit>` as the entire reply accepts only that appearance for the same base and targets. The next builder needs the original machine's record. A different commit requires fresh evidence.
+- `Accept visual <full commit>` as the entire reply accepts only that appearance for the same base, targets, and exceptions. The next builder needs the original machine's record. A different commit requires fresh evidence.
 - `Iterate visual` with optional feedback starts another builder run with a fresh correction budget. Other replies do not grant approval.
 
 Neither answer approves code or authorizes a merge.

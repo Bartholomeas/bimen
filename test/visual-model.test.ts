@@ -16,7 +16,7 @@ import { commentInputs } from "../github/read.ts";
 import { marksIn } from "../github/run-mark.ts";
 import { loadTemplates } from "../github/templates.ts";
 import { runFolderName } from "../host/run-folder.ts";
-import { acceptedVisualHead } from "../host/visual-approval.ts";
+import { acceptedVisualHead, visualApprovals } from "../host/visual-approval.ts";
 import { IDENTITY } from "./repository-templates.ts";
 import { gitFolder, runOnRealFilesAndGit } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
@@ -136,12 +136,15 @@ function replies(question: string, answers: string[], permission = "write") {
 	};
 }
 
-function visualTask() {
+function visualTask(extraReference?: string) {
 	const runsRoot = tempFolderOfATest("visual-owner-");
 	const code = gitFolder(runsRoot, "code");
 	const git = (...args: string[]) =>
 		execFileSync("git", args, { cwd: code, env: withoutLocalGitVariables(), encoding: "utf8" }).trim();
 	writeFileSync(join(code, "target.png"), pixel);
+	if (extraReference) {
+		writeFileSync(join(code, extraReference), pixel);
+	}
 	const commit = (i: number) => {
 		writeFileSync(join(code, "index.html"), `<main style="padding:${i}px">Test</main>`);
 		git("add", ".");
@@ -220,7 +223,7 @@ test("only an authorized answer to the recorded visual question accepts this exa
 	assert.equal(acceptedVisualHead(host, read, base, plan), undefined);
 	const resume = (name: string, reply = read) => {
 		const record = openRunRecord(join(host.runsRoot, name));
-		prepareVisualReview(record, "builder", enabled, ticket, base, (p) => acceptedVisualHead(host, reply, head, p));
+		prepareVisualReview(record, "builder", enabled, ticket, base, (p) => visualApprovals(host, reply, head, p));
 		return runOnRealFilesAndGit({ code, recordDir: record.dir });
 	};
 	const accepted = resume("accepted");
@@ -245,7 +248,58 @@ test("only an authorized answer to the recorded visual question accepts this exa
 	assert.equal(changed.status().state, "blocked");
 });
 
-test("a passing provider preserves ready and adds the reviewed revision to the handoff", async () => {
+test("scoped approval still reviews every pair and rejects a difference on another target", async () => {
+	const task = visualTask("other.png");
+	const { base, code, host, record } = task;
+	const head = task.commit(1);
+	const second = join(code, "..", "tmp", "visual", head, "2");
+	mkdirSync(second, { recursive: true });
+	writeFileSync(join(second, "actual.png"), pixel);
+	writeFileSync(join(second, "head.txt"), head);
+	const exception = "The account status may omit the second email address.";
+	const command = `Visual exceptions ${head}`;
+	const reply = `${command}\n- target.png: ${exception}`;
+	const body = `${ticket}\nVisual reference: other.png`;
+	prepareVisualReview(record, "builder", enabled, body, base, (plan) => {
+		const ask = LINE_OF_A_QUESTION_TO_THE_OWNER;
+		const approval = visualApprovals(host, replies(ask, [reply, "Resume review"]), head, plan);
+		assert.deepEqual(approval, { scope: { head, exceptions: [{ target: "target.png", difference: exception }] } });
+		for (const [read, revision] of [
+			[replies(ask, [reply], "read"), head],
+			[replies(ask, [reply]), base],
+			[replies(ask, [reply, `${command}\n- unknown.png: Not assigned`]), head],
+			[replies(ask, [reply, `${reply}\n- target.png: duplicate`]), head],
+			[replies(ask, [reply, command]), head],
+		] as const) {
+			assert.deepEqual(visualApprovals(host, read, revision, plan), {});
+		}
+		return approval;
+	});
+	const run = runOnRealFilesAndGit({ code, recordDir: record.dir });
+	const scoped: boolean[] = [];
+	provider((_model, request) => {
+		const approved = JSON.stringify(request.messages).includes(exception);
+		scoped.push(approved);
+		return approved ? message('["pass",""]') : message('["changes","The other screen has the wrong heading."]');
+	});
+	await run.reflect(handoff);
+	const finish = run.session.tools.get("finish");
+	assert.ok(finish);
+	const result = await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
+	assert.deepEqual(scoped, [true, false]);
+	assert.match(result.content[0]?.text ?? "", /other screen has the wrong heading/);
+	assert.ok(!result.terminate);
+
+	const next = task.commit(2);
+	const other = join(code, "..", "tmp", "visual", next, "2");
+	mkdirSync(other, { recursive: true });
+	writeFileSync(join(other, "actual.png"), pixel);
+	writeFileSync(join(other, "head.txt"), next);
+	await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
+	assert.deepEqual(scoped, [true, false, false, false]);
+});
+
+test("a passing provider preserves ready and identifies the reviewed revision and scope", async () => {
 	const dir = tempFolderOfATest("visual-ready-");
 	const code = gitFolder(dir, "code");
 	const record = openRunRecord(join(dir, "record"));
@@ -255,24 +309,36 @@ test("a passing provider preserves ready and adds the reviewed revision to the h
 	git("add", ".");
 	git(...IDENTITY, "commit", "-qm", "Design");
 	const head = git("rev-parse", "HEAD");
-	prepareVisualReview(record, "builder", "<!-- limen:visual-review -->", "Visual reference: design.webp", head);
+	const exception = "The alert title may use sentence case.";
+	prepareVisualReview(record, "builder", enabled, "Visual reference: design.webp", head, () => ({
+		scope: { head, exceptions: [{ target: "design.webp", difference: exception }] },
+	}));
 	const path = join(dir, "tmp", "visual", head, "1");
 	mkdirSync(path, { recursive: true });
-	writeFileSync(join(path, "head.txt"), head);
+	writeFileSync(join(path, "head.txt"), "stale");
 	writeFileSync(join(path, "actual.png"), PNG);
 	const run = runOnRealFilesAndGit({ code, recordDir: record.dir });
-	const handoff = { outcome: "ready", summary: "Implemented" };
 	await run.reflect(handoff);
-	provider(() => message('["pass",""]'));
+	let requests = 0;
+	provider((_model, request) => {
+		requests++;
+		assert.ok(JSON.stringify(request.messages).includes(exception));
+		return message('["pass",""]');
+	});
 	const finish = run.session.tools.get("finish");
 	assert.ok(finish);
 	const context = { ...session(), shutdown: () => run.session.shutdowns++ };
+	const stale = await finish.execute("id", handoff, undefined, undefined, context);
+	assert.match(stale.content[0]?.text ?? "", /cannot read target 1/);
+	assert.equal(requests, 0);
+	writeFileSync(join(path, "head.txt"), head);
 	const result = await finish.execute("id", handoff, undefined, undefined, context);
 	assert.equal(result.terminate, true);
 	const saved = JSON.parse(readFileSync(record.path(RESULT_FILE), "utf8"));
 	assert.equal(saved.outcome, "ready");
 	assert.match(saved.summary, /^Implemented\n\nIndependent visual review passed/);
-	assert.ok(saved.summary.includes(head));
+	assert.ok(saved.summary.includes(`${head} with owner-approved visual exceptions`));
+	assert.equal(requests, 1);
 	assert.equal(run.session.shutdowns, 1);
 });
 

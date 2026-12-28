@@ -59,7 +59,7 @@ test("ordinary tasks and projects without opt-in have no visual requirements or 
 test("a refused proposal cannot publish an unreviewed revision when the model stops", async () => {
 	for (const change of [false, true]) {
 		const f = fixture();
-		prepareVisualReview(f.record, "builder", enabled, design, f.base, () => f.base);
+		prepareVisualReview(f.record, "builder", enabled, design, f.base, () => ({ accepted: f.base }));
 		const run = runOnRealFilesAndGit(f);
 		await run.reflect(ready);
 		assert.match(await run.call("finish", { ...ready, proposal: "é".repeat(1025) }), /proposal cannot be published/);

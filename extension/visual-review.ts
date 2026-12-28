@@ -74,6 +74,7 @@ async function compareTargets(
 ): Promise<Decision | string[]> {
 	const { record, plan, root, missing, assess } = review;
 	const folder = visualFolder(head);
+	const exceptions = plan.scope?.head === head ? plan.scope.exceptions : undefined;
 	const findings: string[] = [];
 	for (let number = 1; number <= plan.targets.length; number++) {
 		const dir = join(root, folder, String(number));
@@ -92,7 +93,8 @@ async function compareTargets(
 		let result: Assessment;
 		try {
 			stop.throwIfAborted();
-			result = await assess(session, reference, actual, stop);
+			const approved = exceptions?.find(({ target }) => target === plan.targets[number - 1]);
+			result = await assess(session, reference, actual, stop, approved?.difference);
 			stop.throwIfAborted();
 		} catch {
 			return {
@@ -195,7 +197,11 @@ export function visualReviewFor(record: RunRecord, checkout: string | undefined,
 			return findings;
 		}
 		if (!findings.length) {
-			return approved(head, `Independent visual review passed for ${review.plan.targets.length} target(s) at ${head}.`);
+			const scope = review.plan.scope?.head === head ? " with owner-approved visual exceptions" : "";
+			return approved(
+				head,
+				`Independent visual review passed for ${review.plan.targets.length} target(s) at ${head}${scope}.`,
+			);
 		}
 		try {
 			const decision = changes(review, attempts, head, findings);
