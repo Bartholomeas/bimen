@@ -46,7 +46,7 @@ test("bimen repo add --no-prepare with no login of gh reads the repository as th
 	assert.deepEqual(repositoriesIn(world), ["octo/alpha", "octo/gamma"]);
 	assert.deepEqual(
 		labelCalls(world).map((call) => call.argv[2]),
-		["run:studio", "run:mac", "needs-owner", "fast"],
+		["run:studio", "run:mac", "needs-owner", "fast", "effort:low", "effort:medium", "effort:high"],
 	);
 	assert.ok(labelCalls(world).every((call) => call.environment?.GH_TOKEN === TOKEN_OF_THE_BUILDER));
 	assert.deepEqual(
@@ -64,7 +64,10 @@ test("bimen repo add --no-prepare with a login of gh reads and creates the label
 	assert.equal(await dispatch(NO_PREPARE, world.parts), 0);
 	assert.ok(flat(world.script.shown()).includes("Read as octo, the login of gh."), world.script.shown());
 	assert.deepEqual(github.tokenRequests, []);
-	assert.equal(labelCalls(world).length, 6);
+	assert.deepEqual(
+		labelCalls(world).map((call) => call.argv[2]),
+		["run:studio", "run:mac", "needs-owner", "review", "stop", "fast", "effort:low", "effort:medium", "effort:high"],
+	);
 	assert.ok(world.gh.calls.every((call) => call.environment?.GH_TOKEN !== TOKEN_OF_THE_BUILDER));
 });
 
