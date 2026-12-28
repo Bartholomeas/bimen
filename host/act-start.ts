@@ -85,9 +85,28 @@ function recordStart(
 }
 
 function startLocally(tick: TickState, claimed: Claimed): Started {
+	const { host } = tick;
+	const run = createRunFolder(host.runsRoot, runFolderName(host.repository, claimed.mark.run));
+	let engineStarted = false;
+	try {
+		return startInFolder(tick, claimed, run, () => {
+			engineStarted = true;
+		});
+	} finally {
+		if (!engineStarted) {
+			rmSync(run.folder.root, { recursive: true, force: true });
+		}
+	}
+}
+
+function startInFolder(
+	tick: TickState,
+	claimed: Claimed,
+	run: ReturnType<typeof createRunFolder>,
+	onEngineStarted: () => void,
+): Started {
 	const { host, read } = tick;
 	const { mark, branch, now, engine } = claimed;
-	const run = createRunFolder(host.runsRoot, runFolderName(host.repository, mark.run));
 	const { folder, record } = run;
 	const workspace = prepareWorkspace(host, folder.code, branch, host.commitIdentity, read.specification?.number, {
 		repairConflicts: mark.role === "builder",
@@ -129,6 +148,7 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 	const seed = host.dependencyHome ? seedFor(host.dependencyHome, host.repository, sandbox) : undefined;
 	const scope = indexScopeAtStart(tick, workspace.defaultBranch);
 	const pid = startEngine(engine, { folder, role: mark.role, name, onExit, seed });
+	onEngineStarted();
 	const facts: LocalRunFacts = {
 		...telemetry,
 		repository: host.repository,
