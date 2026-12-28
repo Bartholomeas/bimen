@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MOST_UNCOMMITTED_FILES_LISTED, REFUSED_FINISH } from "../extension/ending.ts";
@@ -371,4 +371,24 @@ test("the extension hears these events of Pi and no other, and the record of a r
 	await run.reflect(BUILDER_HANDOFF);
 	await run.call("finish", BUILDER_HANDOFF);
 	assert.deepEqual(readdirSync(run.dir).sort(), ["log", "result.json", "status.json"]);
+});
+
+test("a ready builder whose unpushed commits change a GitHub workflow is refused until they are gone; a workflow that the remote already has is no reason", async () => {
+	const run = runOnRealFilesAndGit();
+	const commit = (path: string, subject: string) => {
+		mkdirSync(join(run.code, ".github/workflows"), { recursive: true });
+		writeFileSync(join(run.code, path), "on: push\n");
+		git(run.code, ...IDENTITY, "add", path);
+		git(run.code, ...IDENTITY, "commit", "-qm", subject);
+	};
+	commit(".github/workflows/theirs.yml", "Already on the default branch");
+	git(run.code, "update-ref", "refs/remotes/origin/main", "HEAD");
+	commit(".github/workflows/e2e.yml", "Run the browser tests");
+	const refusal = await run.call("finish", BUILDER_HANDOFF);
+	assert.match(refusal, /\.github\/workflows\/e2e\.yml/);
+	assert.doesNotMatch(refusal, /theirs\.yml/);
+	assert.equal(existsSync(join(run.dir, "result.json")), false);
+	git(run.code, "reset", "-q", "--hard", "HEAD~1");
+	await run.reflect(BUILDER_HANDOFF);
+	assert.equal(await run.call("finish", BUILDER_HANDOFF), "done");
 });

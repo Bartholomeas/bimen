@@ -275,7 +275,8 @@ export function prepareWorkspace(
 			pendingDraft = parentHead;
 		}
 	}
-	gitIn(checkout, code)("git switch", "switch", "--quiet", "--no-track", "-c", branch, head);
+	const switchToTheBranch = ["switch", "--quiet", "--no-track", "-c", branch, head];
+	succeeded(checkout({ argv: switchToTheBranch, cwd: code, timeoutMs: MOST_MS_OF_A_FULL_CLONE }), "git switch");
 	return {
 		branch,
 		defaultBranch,

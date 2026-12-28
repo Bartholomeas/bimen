@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commandWorld } from "./command-world.ts";
@@ -67,9 +67,6 @@ test(
 		const ends = world.github.comments.filter((comment) => comment.body.includes("<!-- limen-run "));
 		assert.equal(ends.length, 1, "one comment holds the ended mark");
 		assert.ok(ends[0]?.body.includes(`- Reason: the start failed: ${sentence}\n`), ends[0]?.body);
-		const { record, work } = world.folderOf(RUN);
-		assert.deepEqual(readdirSync(work), ["code"]);
-		assert.equal(existsSync(join(record, "engine.jsonl")), false, "no engine wrote output");
-		assert.equal(existsSync(join(record, "local.json")), false, "no engine process was recorded");
+		assert.equal(existsSync(world.folderOf(RUN).root), false, "a run with no engine leaves no folder");
 	},
 );
