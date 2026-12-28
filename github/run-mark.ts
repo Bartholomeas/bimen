@@ -1,3 +1,4 @@
+import { issuesNamedIn } from "../extension/prerequisites.ts";
 import { ROLES, type Role } from "../extension/roles.ts";
 import { FULL_COMMIT } from "../host/build.ts";
 import type { RunMark } from "../loop/world.ts";
@@ -7,6 +8,7 @@ import { parseRunId, sameName } from "./names.ts";
 
 const CAUSES_OF_A_DEATH = ["no-tool-call"] as const;
 export type CauseOfADeath = (typeof CAUSES_OF_A_DEATH)[number];
+export type ChecksRepair = { readonly head: string; readonly checks: readonly string[] };
 export type MarkLine = {
 	readonly run: string;
 	readonly role: Role;
@@ -21,6 +23,8 @@ export type MarkLine = {
 	readonly failure?: string;
 	readonly publicationFailed?: true;
 	readonly commit?: string;
+	readonly checksRepair?: ChecksRepair;
+	readonly waitsFor?: readonly number[];
 };
 export type EndedMark = MarkLine & { readonly state: "ended"; readonly endedAt: number };
 
@@ -28,6 +32,20 @@ const KIND_OF_THE_MARK_LINE = "run";
 const STATE_OF_A_MARK_ON_GITHUB = "ended";
 
 export const endedMarkLine = (mark: EndedMark) => hiddenLine(KIND_OF_THE_MARK_LINE, mark);
+
+const KEY_OF_A_CHECK = /^[0-9a-f]{12}$/;
+
+export function checksRepairIn(value: unknown): { readonly checksRepair?: ChecksRepair } {
+	if (typeof value !== "object" || value === null || !("head" in value) || !("checks" in value)) {
+		return {};
+	}
+	const { head, checks } = value;
+	if (typeof head !== "string" || !FULL_COMMIT.test(head) || !Array.isArray(checks)) {
+		return {};
+	}
+	const keys = checks.filter((key) => typeof key === "string" && KEY_OF_A_CHECK.test(key));
+	return keys.length === checks.length ? { checksRepair: { head, checks: keys } } : {};
+}
 
 function markFrom(fields: Readonly<Record<string, unknown>>): EndedMark | undefined {
 	const { run, machine, state, outcome, sawUpTo, lastSeen, endedAt, build } = fields;
@@ -47,7 +65,10 @@ function markFrom(fields: Readonly<Record<string, unknown>>): EndedMark | undefi
 		/^(merge-conflict|start|engine|lease|stallMs|mostRunMs):[a-f0-9]{64}$/.test(fields.failure)
 			? { failure: fields.failure }
 			: {};
-	const optional = { ...built, ...failed, ...commit, ...failure, ...(cause ? { cause } : {}) };
+	const repair = checksRepairIn(fields.checksRepair);
+	const waitsFor = issuesNamedIn(fields.waitsFor);
+	const waits = waitsFor ? { waitsFor } : {};
+	const optional = { ...built, ...failed, ...commit, ...failure, ...(cause ? { cause } : {}), ...repair, ...waits };
 	return { run, role, machine, state, outcome, sawUpTo, lastSeen, endedAt, ...optional };
 }
 

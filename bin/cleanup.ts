@@ -59,7 +59,6 @@ async function manualPages(handshake: ReturnType<typeof cleanupHandshake>, reque
 		ids.push(...ids.splice(focused, 1));
 	}
 	const runs: CleanupRun[] = [];
-	// Keep one generation and scope for every page. Never retry a failed page.
 	const pageSize = 12;
 	if (!ids.length) {
 		return requestWatchCleanup(handshake, request);

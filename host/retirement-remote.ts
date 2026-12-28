@@ -55,7 +55,7 @@ function authorizedEnd(gh: Exec, host: Host, { repository, issue, run, attempt }
 	return match ?? refuse("end-marker");
 }
 
-export function remoteProof(
+function publishedEnd(
 	host: Host,
 	run: Run,
 	evidence: Pick<ReturnType<typeof records>, "endedAt" | "commentId" | "outcome">,
@@ -84,8 +84,20 @@ export function remoteProof(
 	) {
 		refuse("end-marker");
 	}
-	const checkout = checkoutProof(run.folder, host, facts.pushed);
-	if (readIssueLock(host, issue) !== NO_LOCK) {
+	return match;
+}
+
+export function publicationProof(host: Host, run: Run, evidence: ReturnType<typeof records>) {
+	publishedEnd(host, run, evidence);
+	if (readIssueLock(host, run.facts.issue) !== NO_LOCK) {
+		refuse("issue-lock");
+	}
+}
+
+export function remoteProof(host: Host, run: Run, evidence: ReturnType<typeof records>) {
+	const match = publishedEnd(host, run, evidence);
+	const checkout = checkoutProof(run.folder, host, run.facts.pushed);
+	if (readIssueLock(host, run.facts.issue) !== NO_LOCK) {
 		refuse("issue-lock");
 	}
 	return digest([match, checkout]);

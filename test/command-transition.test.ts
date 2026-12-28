@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { COMMAND_BEFORE_THE_RENAME } from "../host/command-name.ts";
+import { COMMAND_BEFORE_THE_RENAME, COMMAND_NAME } from "../host/command-name.ts";
 import { releasePaths } from "../host/release-path.ts";
 import { remoteWithAnOlderAndThisLimen, updateWorld } from "./update-world.ts";
 
@@ -56,7 +56,7 @@ for (const selected of [false, true]) {
 		const world = updateWorld(source, { at: "newer" });
 		const home = realpathSync(world.home);
 		const old = previousSet(home, selected);
-		const launcher = join(old.bin, "limen");
+		const launcher = join(old.bin, COMMAND_NAME);
 		const env = { HOME: home, PATH: `${old.bin}:${dirname(process.execPath)}:/usr/bin:/bin` };
 		const run = (path: string, args: string[], status = 0) => {
 			const result = spawnSync(path, args, { env, encoding: "utf8" });
@@ -91,7 +91,7 @@ for (const selected of [false, true]) {
 		renameSync(world.copy, old.anchor);
 		run(join(old.anchor, "install"), []);
 		writeFileSync(old.service, `${launcher} watch`);
-		assert.equal(run("/bin/sh", ["-c", "command -v limen"]), launcher);
+		assert.equal(run("/bin/sh", ["-c", `command -v ${COMMAND_NAME}`]), launcher);
 		assert.ok(run(launcher, ["version"]).includes(source.newer.slice(0, 7)));
 		const bad = join(home, "invalid.json");
 		writeFileSync(bad, "{}");

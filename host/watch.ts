@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { labelsOfAMachine } from "../github/names.ts";
 import { watchCleanupControl } from "./cleanup-control.ts";
 import { cleanupHandshake, cleanupScopeKey } from "./cleanup-protocol.ts";
 import { COMMAND_NAME } from "./command-name.ts";
@@ -9,12 +10,14 @@ import { e2eScope } from "./docker-cleanup-scope.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import { messageOf } from "./error-facts.ts";
+import { expireMergedRun, MERGE_RETENTION_MS } from "./expire-merged-run.ts";
 import { langfuseOf, type SendTrace } from "./langfuse.ts";
 import { limenPlacesOf } from "./limen-home.ts";
 import { liveWatchOf, takeWatchLock, type WatchLock } from "./lock-file.ts";
 import {
 	endTheDrainAtTheStart,
 	localRunsHere,
+	readRunsFolder,
 	runsToDrain,
 	sayEachNotARunOnce,
 	sayerOfTheDrain,
@@ -75,6 +78,22 @@ type Watch = {
 	readonly indexes: ReturnType<typeof workIndexes>;
 	readonly lock: WatchLock;
 };
+
+function nextCleanup(scope: CleanupScope, id: string, outside: WatchParts, active: () => boolean) {
+	const result = assessWork(scope, id, false, "automatic", active);
+	if (!active()) {
+		return 0;
+	}
+	if (result.state === "removed") {
+		return scope.now() + MERGE_RETENTION_MS;
+	}
+	if (result.state === "absent") {
+		return expireMergedRun(scope, id, outside.home, active, outside.print);
+	}
+	if (["remote", "repository-unavailable", "unverified", "issue-lock", "process"].includes(result.reason)) {
+		return scope.now() + 60_000;
+	}
+}
 
 function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: () => void, stop: AbortSignal) {
 	const { config, settings, lock } = watch;
@@ -155,13 +174,10 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 			}
 			return;
 		}
-		const result = assessWork(scope, id, false, "automatic", active);
-		if (control.operatorPending()) {
-			queued.set(id, 0);
-		} else if (["remote", "repository-unavailable", "unverified", "issue-lock", "process"].includes(result.reason)) {
-			queued.set(id, now() + 60_000);
-		} else {
-			queued.delete(id);
+		const retry = nextCleanup(scope, id, outside, active);
+		queued.delete(id);
+		if (retry !== undefined) {
+			queued.set(id, retry);
 		}
 	};
 	return {
@@ -188,9 +204,11 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 	const repositoriesNow = repositoriesOfEachTick(config, parts.print, parts, indexes.restrictTo);
 	const sayTheDrain = sayerOfTheDrain(runsRoot, settings.machine.machine, parts.print);
 	const sayUnservedRuns = sayerOfUnservedRuns(runsRoot, parts.print);
-	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(settings.machine.places, parts.print, [
-		...(settings.models?.keys() ?? []),
-	]);
+	const { places, engines } = settings.machine;
+	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(
+		labelsOfAMachine(places, [...(settings.models?.keys() ?? [])], engines),
+		parts.print,
+	);
 	try {
 		while (!stop.aborted && lock.held()) {
 			indexes.beginTick(runsRoot);
@@ -202,14 +220,25 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 						memory.delete(repository);
 					}
 				}
-				const pending = runsToDrain(runsRoot);
+				const inventory = readRunsFolder(runsRoot);
+				const pending = runsToDrain(runsRoot, inventory.runs);
 				const hosts = await hostsOfThisTick(parts, settings, repositories, writers, pending);
 				const ready = repositoriesWithAWriter(repositories, hosts, failing, parts.print);
 				sayUnservedRuns(pending, repositories, ready);
 				sayTheDrain();
 				makeSureOfTheLabels(ready, hosts);
 				const admitted = hasSpace();
-				tick = watchTick(ready, hosts, memory, settings, parts.print, sayNotARun, send, () => admitted && hasSpace());
+				tick = watchTick(
+					ready,
+					hosts,
+					memory,
+					settings,
+					parts.print,
+					sayNotARun,
+					send,
+					() => admitted && hasSpace(),
+					inventory,
+				);
 				sayTheDrain();
 				clean((repository) => {
 					const host = hosts.get(repository);

@@ -236,7 +236,7 @@ export function retirementSubtree(
 	let root: BigIntStats;
 	let tree: Inventory;
 	try {
-		if (!/^[a-zA-Z0-9._-]+$/.test(name) || name === "." || name === "..") {
+		if (!/^[a-zA-Z0-9._+-]+$/.test(name) || name === "." || name === "..") {
 			throw Error(UNSAFE);
 		}
 		root = privateFolder(directory);

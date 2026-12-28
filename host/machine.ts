@@ -10,12 +10,13 @@ import { COMMAND_NAME } from "./command-name.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import { messageOf } from "./error-facts.ts";
 import { processAlive, processPresence, processStartedAt } from "./process.ts";
-import { MOST_LOCAL_BYTES, type PublicationSource, publicationSource } from "./publication-receipt.ts";
+import { type PublicationSource, publicationSource } from "./publication-receipt.ts";
 import { mayClearDrain, type ReleaseHome } from "./release-path.ts";
 import {
 	isOver,
 	type LocalRunFacts,
 	localRunText,
+	MOST_LOCAL_BYTES,
 	matchesRunFolder,
 	type RunFolder,
 	readLocalRun,
@@ -46,6 +47,15 @@ function oneEntry(runsRoot: string, name: string): RunInTheFolder | NotARun {
 	}
 	const folder = runFolderOf(runsRoot, name);
 	try {
+		const record = lstatSync(folder.record, { throwIfNoEntry: false });
+		const path = join(folder.record, LOCAL_RUN_FILE);
+		if (record && !record.isDirectory()) {
+			return { name, why: "its record is not a directory" };
+		}
+		const info = lstatSync(path, { throwIfNoEntry: false });
+		if (info && (!info.isFile() || info.nlink !== 1 || info.size > MOST_LOCAL_BYTES)) {
+			return { name, why: `its record/${LOCAL_RUN_FILE} is not a small private file` };
+		}
 		const pending = !isOver(folder.record) && existsSync(join(folder.record, RESULT_FILE));
 		const source = pending ? publicationSource(folder) : undefined;
 		const file = readLocalRunFile(folder.record);
@@ -119,7 +129,7 @@ export function activeRunsIn({ runs, others }: RunsFolder, sayNotARun: SayNotARu
 		sayNotARun(other);
 	}
 	return runs
-		.filter(({ folder }) => !isOver(folder.record))
+		.filter(({ folder }) => existsSync(folder.record) && !isOver(folder.record))
 		.map(({ name, ...local }) => {
 			const { folder, facts } = local;
 			const hasResult = existsSync(join(folder.record, RESULT_FILE));
@@ -142,6 +152,7 @@ export function machineViewFor(
 	return {
 		machine: machine.machine,
 		places: machine.places,
+		...(machine.engines ? { engines: machine.engines } : {}),
 		mostRunsAtOneTime: Math.max(0, machine.mostRunsAtOneTime - liveRunsOfOtherRepositories),
 		localRuns: ofRepository.map((local) => ({
 			issue: local.facts.issue,
@@ -259,9 +270,9 @@ export function runPidGoneOrRecycled(
 	return presence === "gone" || (canCheckBirth && recycledRunPid(folder, facts));
 }
 
-export function runsToDrain(runsRoot: string): RunToDrain[] {
+export function runsToDrain(runsRoot: string, runs = readRunsFolder(runsRoot).runs): RunToDrain[] {
 	const pending: RunToDrain[] = [];
-	for (const { folder, facts } of readRunsFolder(runsRoot).runs) {
+	for (const { folder, facts } of runs) {
 		const presence = facts.pid > 0 ? processPresence(facts.pid) : "unknown";
 		if (isOver(folder.record) && runPidGoneOrRecycled(folder, facts, presence)) {
 			continue;

@@ -112,9 +112,10 @@ export function performCleanup(scope: CleanupScope, request: CleanupRequest, act
 		}
 		const rows: CleanupRun[] = [];
 		const next = artifactPreview(scope.root, manual, request.previewRuns);
-		while (!next(scope, rows, active)) {
-			// Standalone commands have no watch loop to yield to.
-		}
+		let complete: boolean;
+		do {
+			complete = next(scope, rows, active);
+		} while (!complete);
 		return resultReport(scope, rows, [], request.mode);
 	}
 	const apply = cleanupApplies(request.mode);

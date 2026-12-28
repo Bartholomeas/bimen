@@ -24,7 +24,7 @@ concurrency:
 jobs:
   linux:
     name: check (ubuntu)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -37,9 +37,25 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: Types, lint and tests that need no model
-        run: npm run check
+        run: |
+          npm run typecheck
+          ./node_modules/.bin/biome check --error-on-warnings .
+          export PATH="$(git --exec-path):$PATH"
+          regular=()
+          for file in test/*.test.ts; do
+            case "$file" in
+              test/cleanup-artifacts.test.ts|test/retirement-tree.test.ts|test/retirement.test.ts|test/watch-clean.test.ts)
+                bwrap --unshare-pid --as-pid-1 --bind / / --dev-bind /dev /dev --proc /proc \
+                  node --test --test-timeout=120000 "$file"
+                ;;
+              *) regular+=("$file") ;;
+            esac
+          done
+          node --test --test-timeout=120000 "${regular[@]}"
 
   macos:
     name: check (macos)

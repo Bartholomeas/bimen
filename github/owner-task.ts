@@ -3,7 +3,9 @@ import { succeeded } from "../host/exec.ts";
 import { type Fields, fieldsOf, parseJson } from "./api-json.ts";
 import { type CommentOnGitHub, permissionsLookedUpOnce } from "./comments.ts";
 import {
+	assignmentOf,
 	EFFORT_PREFIX,
+	ENGINE_PREFIX,
 	isKnowledgeMaintenance,
 	MODEL_PREFIX,
 	modelRequest,
@@ -11,7 +13,6 @@ import {
 	PLACE_PREFIX,
 	REVIEW_LABEL,
 	ROLE_PREFIX,
-	readLabels,
 	STOP_LABEL,
 	sameName,
 } from "./names.ts";
@@ -86,6 +87,7 @@ const controlled = (name: string) =>
 	name.startsWith(ROLE_PREFIX) ||
 	name.startsWith(MODEL_PREFIX) ||
 	name.startsWith(EFFORT_PREFIX) ||
+	name.startsWith(ENGINE_PREFIX) ||
 	[NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL].includes(name) ||
 	isKnowledgeMaintenance([name]);
 
@@ -239,7 +241,7 @@ export function ownerTask(source: Source, number: number, pin: number, parent?: 
 	verifyTitle(events, title, pin);
 	const labels = assignedLabels(item, events, pin, source.markAuthor);
 	if (
-		(parent === undefined && !readLabels(labels).place) ||
+		(parent === undefined && !assignmentOf(labels).place) ||
 		!mayWrite(permissionsLookedUpOnce(source.gh, source.repository)(author))
 	) {
 		throw refused();

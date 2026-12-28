@@ -12,12 +12,13 @@ import { readDisk } from "./disk-reserve.ts";
 import type { DockerCacheRow } from "./docker-cache-state.ts";
 import type { E2eProject, E2eScope } from "./e2e-state.ts";
 import { pinnedPrivateEntry, privateFolder } from "./private-inventory.ts";
-import { confirmsPublication, MOST_LOCAL_BYTES, publicationSource } from "./publication-receipt.ts";
+import { confirmsPublication, publicationSource } from "./publication-receipt.ts";
 import { knownReason, quarantined } from "./retirement.ts";
 import {
 	type LocalRunFacts,
 	localRunFrom,
 	localRunText,
+	MOST_LOCAL_BYTES,
 	matchesRunFolder,
 	type RunFolder,
 	runFolderOf,
@@ -358,13 +359,22 @@ export function cleanupStatus(root: string): CleanupReport {
 	);
 }
 
+export function readyForArchive(run: Run) {
+	const status = readRecord(run, STATUS, 4096);
+	if (!status) {
+		return false;
+	}
+	const saved = fieldsOf(JSON.parse(status.text), STATUS);
+	return saved.v === 1 && saved.state === "removed" && saved.archiveAfterMerge === true;
+}
+
 export function optedInRunIsOver(root: string, id: string) {
 	try {
 		const run = runAt(root, id);
 		return (
 			run.facts.cleanupWork &&
 			Boolean(lstatSync(join(run.folder.record, OVER_FILE), { throwIfNoEntry: false })) &&
-			Boolean(lstatSync(run.folder.work, { throwIfNoEntry: false }))
+			(Boolean(lstatSync(run.folder.work, { throwIfNoEntry: false })) || readyForArchive(run))
 		);
 	} catch {
 		return false;

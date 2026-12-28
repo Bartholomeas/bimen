@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { type Exec, succeeded } from "../host/exec.ts";
 import { type Fields, fieldsOf, listOf, parseJson, textIn } from "./api-json.ts";
 import { branchName, sameName } from "./names.ts";
+import { hasExpectedBase } from "./pull-requests.ts";
+
 export const ACTOR = "__typename login ... on User { databaseId }";
 const TEXT = `fullDatabaseId body lastEditedAt editor { __typename } author { ${ACTOR} }`;
 const TASK = `title body state createdAt lastEditedAt editor { ${ACTOR} } author { ${ACTOR} }
@@ -64,7 +66,12 @@ function databaseId(row: Fields) {
 	return id;
 }
 
-export type Source = { readonly gh: Exec; readonly repository: string; readonly markAuthor: string };
+export type Source = {
+	readonly gh: Exec;
+	readonly repository: string;
+	readonly markAuthor: string;
+	readonly targetBranch?: string | undefined;
+};
 type Target =
 	| {
 			readonly number: number;
@@ -131,7 +138,7 @@ function readPage(source: Source, target: Target, cursor?: string) {
 			item.headRefName !== branchName(issue) ||
 			!sameName(text(head, "nameWithOwner"), repository) ||
 			head.databaseId !== repo.databaseId ||
-			item.baseRefName !== text(part(repo, "defaultBranchRef"), "name")
+			!hasExpectedBase(text(item, "baseRefName"), text(part(repo, "defaultBranchRef"), "name"), source.targetBranch)
 		) {
 			throw new Error(`Cannot verify the builder pull request #${number} for #${issue}`);
 		}
