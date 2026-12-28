@@ -1,0 +1,11 @@
+{
+	"name": "bimen-visual-deps",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"pixelmatch": "8.0.0",
+		"playwright": "1.62.0",
+		"sharp": "0.35.5"
+	}
+}

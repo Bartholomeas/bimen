@@ -7,6 +7,7 @@ import { faultOfThePrerequisites, issuesNamedIn } from "./prerequisites.ts";
 import { RESULT_FILE, type RunRecord } from "./record.ts";
 import { finishParameters, outcomeOf, type Role, whatTheOutcomeDoes } from "./roles.ts";
 import type { RunStatus } from "./status.ts";
+import { type Decision, visualReviewFor } from "./visual-review.ts";
 import { unpushedWorkflowFilesOf } from "./workflow-commits.ts";
 
 type Ending = {
@@ -112,14 +113,60 @@ function askerForFinish(run: Ending, acceptTheHeldHandoff: () => void) {
 	};
 }
 
+function afterReview(run: Ending, handoff: Handoff, result: Decision, shutdown?: () => void) {
+	if (result.kind !== "pass") {
+		return result.kind === "retry"
+			? reply(result.message)
+			: accept(run, { outcome: "blocked", summary: result.message }, shutdown);
+	}
+	const dirty = refusalOf(run, handoff);
+	if (dirty || !result.stillCurrent()) {
+		return reply(dirty ?? "HEAD changed during visual review. Recapture the new revision.");
+	}
+	return {
+		handoff: { ...handoff, summary: `${handoff.summary}\n\n${result.message}` },
+		stillCurrent: result.stillCurrent,
+	};
+}
+
 export function wireEnding(pi: Pi, run: Ending) {
 	const reminder = readFileSync(new URL("../prompts/reflection.md", import.meta.url), "utf8").trim();
 	let reflection: "due" | "sent" | "seen" = "due";
-	let held: { readonly handoff: Handoff; readonly shutdown: (() => void) | undefined } | undefined;
+	const visual =
+		run.role === "builder" && !run.attended ? visualReviewFor(run.record, run.checkouts[0], undefined, pi) : undefined;
+	let reviewing = false;
+	let held:
+		| { handoff: Handoff; shutdown: (() => void) | undefined; stillCurrent: (() => boolean) | undefined }
+		| undefined;
+	const finish = (handoff: Handoff, shutdown?: () => void, stillCurrent?: () => boolean) => {
+		const { problem } = readProposal(handoff.proposal);
+		if (problem && !held) {
+			held = { handoff, shutdown, stillCurrent };
+			reflection = "sent";
+			run.record.log(`finish refused once: the knowledge proposal cannot be published: ${problem}`);
+			return reply(refusalOfAProposal(problem));
+		}
+		return accept(run, handoff, shutdown);
+	};
 	const acceptTheHeldHandoff = () => {
-		if (held && !refusalOf(run, held.handoff)) {
+		if (held && !reviewing && !refusalOf(run, held.handoff) && held.stillCurrent?.() !== false) {
 			accept(run, held.handoff, held.shutdown);
 		}
+	};
+	const beforeFinish = (handoff: Handoff) => {
+		const refusal = refusalOf(run, handoff);
+		if (refusal) {
+			run.record.log(`finish refused: ${refusalReason(refusal)}`);
+			return reply(refusal);
+		}
+		if (reflection === "due") {
+			reflection = "sent";
+			return reply(reminder);
+		}
+		if (reflection === "sent") {
+			return reply("This call was in the same answer. Call finish in your next answer.");
+		}
+		return undefined;
 	};
 	pi.registerTool({
 		name: "finish",
@@ -130,29 +177,31 @@ export function wireEnding(pi: Pi, run: Ending) {
 			if (run.status.phase() === "finished") {
 				return reply("This run has finished. Its first handoff stands.");
 			}
-			if (signal instanceof AbortSignal && signal.aborted) {
+			const cancel = signal instanceof AbortSignal ? signal : undefined;
+			if (cancel?.aborted) {
 				return reply("finish was cancelled.");
 			}
-			const refusal = refusalOf(run, handoff);
-			if (refusal) {
-				run.record.log(`finish refused: ${refusalReason(refusal)}`);
-				return reply(refusal);
+			if (reviewing) {
+				return reply("Visual review is already running. Wait for its verdict.");
 			}
-			if (reflection === "due") {
-				reflection = "sent";
-				return reply(reminder);
+			const response = beforeFinish(handoff);
+			if (response) {
+				return response;
 			}
-			if (reflection === "sent") {
-				return reply("This call was in the same answer. Call finish in your next answer.");
+			if (!visual || !whatTheOutcomeDoes(run.role, outcomeOf(run.role, handoff)).publishesAPullRequest) {
+				return finish(handoff, session.shutdown);
 			}
-			const { problem } = readProposal(handoff.proposal);
-			if (problem && !held) {
-				held = { handoff, shutdown: session.shutdown };
-				reflection = "sent";
-				run.record.log(`finish refused once: the knowledge proposal cannot be published: ${problem}`);
-				return reply(refusalOfAProposal(problem));
+			reviewing = true;
+			try {
+				const result = await visual(session, cancel);
+				if (cancel?.aborted) {
+					return reply("finish was cancelled.");
+				}
+				const reviewed = afterReview(run, handoff, result, session.shutdown);
+				return "handoff" in reviewed ? finish(reviewed.handoff, session.shutdown, reviewed.stillCurrent) : reviewed;
+			} finally {
+				reviewing = false;
 			}
-			return accept(run, handoff, session.shutdown);
 		},
 	});
 	return {
