@@ -24,6 +24,7 @@ import {
 } from "./machine.ts";
 import { noteWhatIsNew } from "./notes.ts";
 import { operatorPauseFileIn } from "./operator-pause.ts";
+import { readOperatorSlots } from "./operator-slots.ts";
 import { whyTheBranchWaits } from "./pull-request-facts.ts";
 import { branchMovedOf, push } from "./push.ts";
 import type { Settings } from "./settings.ts";
@@ -131,7 +132,9 @@ const operatorPausedIn = (runsRoot: string) => existsSync(operatorPauseFileIn(ru
 export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, settings: Settings, say: Say): Decided {
 	const { host, order, runsHere } = repository;
 	const now = host.now();
-	const view = machineViewFor(host.repository, runsHere, settings.machine, branchMovedOf(host));
+	const slots = readOperatorSlots(host.runsRoot);
+	const limits = slots === undefined ? settings.machine : { ...settings.machine, mostRunsAtOneTime: slots ?? 0 };
+	const view = machineViewFor(host.repository, runsHere, limits, branchMovedOf(host));
 	const machine = {
 		...view,
 		pausedForAnOutage: host.outage.pausedAt(now),
@@ -244,8 +247,14 @@ export function startWhileThereIsRoom(
 	for (const start of queueRounds(starts, cursor?.lastOrder)) {
 		const { runsRoot, outage, now } = start.state.host;
 		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
+		const operatorSlots = readOperatorSlots(runsRoot);
 		const noStartOnThisMachine = outage.pausedAt(now()) || drainsIn(runsRoot) || operatorPausedIn(runsRoot);
-		if (live >= settings.machine.mostRunsAtOneTime || noStartOnThisMachine || hasSpace?.() === false) {
+		if (
+			operatorSlots === null ||
+			live >= (operatorSlots ?? settings.machine.mostRunsAtOneTime) ||
+			noStartOnThisMachine ||
+			hasSpace?.() === false
+		) {
 			return applied;
 		}
 		say(start.state, start.action, applyOne(start.state, start.action));

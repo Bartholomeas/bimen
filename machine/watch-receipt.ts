@@ -1,7 +1,7 @@
 import { codeOf } from "../host/error-facts.ts";
 import { sameBoot, WATCH_LOCK_FILE } from "../host/lock-file.ts";
 import { processPresence } from "../host/process.ts";
-import { WATCH_BUILD_FILE, watchCommit } from "../host/watch-build.ts";
+import { WATCH_BUILD_FILE, watchBuild } from "../host/watch-build.ts";
 import { type Folder, smallText } from "./preview-tree.ts";
 
 const MOST_LOCK_BYTES = 128;
@@ -10,21 +10,25 @@ const MOST_PID = 2 ** 31 - 1;
 
 export const validPid = (pid: number) => Number.isSafeInteger(pid) && pid > 0 && pid <= MOST_PID;
 
-function trustedCommit(root: Folder, line: string) {
+function trustedBuild(root: Folder, line: string) {
 	try {
 		const { text, info } = smallText(root, WATCH_BUILD_FILE, MOST_RECEIPT_BYTES);
 		if (Number(info.uid) !== process.getuid?.() || info.mode & 0o077n) {
 			return null;
 		}
-		const commit = watchCommit(line, text);
-		return commit && smallText(root, WATCH_LOCK_FILE, MOST_LOCK_BYTES).text === line ? commit : null;
+		return smallText(root, WATCH_LOCK_FILE, MOST_LOCK_BYTES).text === line ? watchBuild(line, text) : null;
 	} catch {
 		return null;
 	}
 }
 
 export function watchState(root: Folder) {
-	const unverified = (watchLock: "absent" | "unknown" | "stale") => ({ watchLock, watchCommit: null, pid: undefined });
+	const unverified = (watchLock: "absent" | "unknown" | "stale") => ({
+		watchLock,
+		watchCommit: null,
+		pid: undefined,
+		slots: undefined,
+	});
 	try {
 		const { text } = smallText(root, WATCH_LOCK_FILE, MOST_LOCK_BYTES);
 		const [, holder, boot] = /^([1-9]\d*)(?: ([1-9]\d*))?\n$/.exec(text) ?? [];
@@ -39,7 +43,8 @@ export function watchState(root: Folder) {
 		if (presence !== "live") {
 			return unverified(presence === "gone" ? "stale" : "unknown");
 		}
-		return { watchLock: "live-pid", watchCommit: trustedCommit(root, text), pid };
+		const build = trustedBuild(root, text);
+		return { watchLock: "live-pid", watchCommit: build?.commit ?? null, pid, slots: build?.slots };
 	} catch (error) {
 		return unverified(codeOf(error) === "ENOENT" ? "absent" : "unknown");
 	}

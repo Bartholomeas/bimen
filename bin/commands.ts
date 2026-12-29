@@ -7,6 +7,7 @@ import { repoAddCommand } from "../cli/repo-add.ts";
 import { paint, say, type Terminal, write, writeHanging } from "../cli/terminal.ts";
 import { updateCommand } from "../cli/update.ts";
 import { watchPauseCommand } from "../cli/watch-pause.ts";
+import { watchSlotsCommand } from "../cli/watch-slots.ts";
 import { commitOfTheCopy } from "../host/build.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { watchCommand } from "../host/watch.ts";
@@ -72,6 +73,13 @@ export const COMMANDS: readonly Command[] = [
 		arguments: "[--config <file>]",
 		summary: "Clear the operator pause without changing a maintenance drain.",
 		run: (args, parts) => watchPauseCommand("resume", args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "slots",
+		arguments: "<N|default> [--config <file>]",
+		summary: "Set or clear the persistent live worker target.",
+		run: (args, parts) => watchSlotsCommand(args, parts),
 	},
 	{
 		name: "cleanup",

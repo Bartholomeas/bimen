@@ -55,7 +55,11 @@ test("an idle watch reports its startup commit and exact lock, even after HEAD m
 		const info = lstatSync(receipt);
 		assert.ok(info.isFile() && info.size <= 128);
 		assert.equal(info.mode & 0o777, 0o600);
-		assert.deepEqual(JSON.parse(readFileSync(receipt, "utf8")), { pid, bootTimeMs: boot, commit: initial });
+		const build = JSON.parse(readFileSync(receipt, "utf8"));
+		assert.equal(build.pid, pid);
+		assert.equal(build.bootTimeMs, boot);
+		assert.equal(build.commit, initial);
+		assert.ok(Number.isSafeInteger(build.slots));
 		if (number === 1) {
 			run("update-ref", "-d", "HEAD");
 			assert.equal(parts.fullBuild, undefined);
@@ -100,12 +104,17 @@ test("a missing or uncertain build clears stale evidence before the first tick w
 		writeFileSync(receipt, JSON.stringify({ pid: process.pid, bootTimeMs: bootTimeMs(), commit }));
 		let started = false;
 		const print = () => {
-			started = true;
 			assert.ok(existsSync(lock));
-			assert.ok(!existsSync(receipt));
+			if (!started) {
+				assert.ok(!existsSync(receipt));
+				started = true;
+			} else if (existsSync(receipt)) {
+				assert.equal(JSON.parse(readFileSync(receipt, "utf8")).commit, undefined);
+			}
 		};
 		assert.equal(await watchCommand([], { ...parts, fullBuild, print }, AbortSignal.abort()), 0);
 		assert.ok(started);
+		assert.ok(!existsSync(receipt));
 	}
 });
 

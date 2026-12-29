@@ -23,6 +23,7 @@ import {
 	sayerOfTheDrain,
 	sayerOfUnservedRuns,
 } from "./machine.ts";
+import { readOperatorSlots } from "./operator-slots.ts";
 import { outageMemoryOf } from "./outage.ts";
 import { assessWork } from "./retirement.ts";
 import { type CleanupScope, cleanupIds, optedInRunIsOver } from "./retirement-record.ts";
@@ -291,14 +292,14 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 	const indexes = workIndexes(parts.print);
 	try {
 		const commit = parts.fullBuild?.startsWith(parts.build) ? parts.fullBuild : undefined;
-		parts.print(startLineOf(config, settings));
+		parts.print(startLineOf(config, settings, readOperatorSlots(runsRoot)));
 		endTheDrainAtTheStart(
 			runsRoot,
 			settings.machine.machine,
 			parts.print,
 			parts.platform === "darwin" ? here : undefined,
 		);
-		setWatchBuild(runsRoot, lock, commit);
+		setWatchBuild(runsRoot, lock, commit, settings.machine.mostRunsAtOneTime);
 		await tickUntilStopped(
 			here,
 			{ config, settings, endOfTick: log.endOfTick, send: traces?.send, indexes, lock },

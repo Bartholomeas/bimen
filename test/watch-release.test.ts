@@ -6,7 +6,7 @@ import { WATCH_LOCK_FILE } from "../host/lock-file.ts";
 import { localRunsHere } from "../host/machine.ts";
 import { isOver } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
-import { WATCH_BUILD_FILE, watchCommit } from "../host/watch-build.ts";
+import { WATCH_BUILD_FILE, watchBuild } from "../host/watch-build.ts";
 import { runMarksOf } from "./fake-gh.ts";
 import { lockIn } from "./locks-in-a-remote.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
@@ -28,7 +28,7 @@ test(
 		const build = (fullBuild: string) => ({ ...world.parts, fullBuild, build: fullBuild.slice(0, 7) });
 		const stop = new AbortController();
 		world.afterEachTick.push(({ number }) => {
-			const active = watchCommit(receipt(WATCH_LOCK_FILE), receipt(WATCH_BUILD_FILE));
+			const active = watchBuild(receipt(WATCH_LOCK_FILE), receipt(WATCH_BUILD_FILE))?.commit;
 			assert.equal(active, number === 1 ? previous : current);
 			if (number === 1) {
 				stop.abort();

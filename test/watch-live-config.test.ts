@@ -209,7 +209,9 @@ test(
 			assert.ok("watchCommit" in report);
 			assert.equal(report.watchCommit, fullBuild);
 			assert.equal(report.configuredCeiling, 2);
-			assert.equal(report.physicalHeadroom, 1);
+			assert.equal(report.liveSlots, true);
+			assert.equal(report.workerTarget, 1);
+			assert.equal(report.physicalHeadroom, 0);
 			world.controller.abort();
 		};
 		try {

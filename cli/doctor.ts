@@ -38,6 +38,8 @@ function showCapacity(terminal: Terminal, report: Awaited<ReturnType<typeof capa
 	const reviewers = liveReviewers ?? "unknown";
 	write(terminal, `Local capacity at ${report.observedAt}`);
 	write(terminal, `Configured ceiling: ${configuredCeiling ?? "unknown"} (on disk, not necessarily active)`);
+	const control = report.liveSlots ? "available" : "unconfirmed";
+	write(terminal, `Worker target: ${report.workerTarget ?? "unknown"} (live control ${control}).`);
 	write(terminal, `Watch lock: ${report.watchLock} (not a heartbeat). Drain marker: ${report.drain}.`);
 	write(terminal, `Operator pause: ${report.operatorPause}.`);
 	write(terminal, `Live by PID: builders ${builders}, reviewers ${reviewers}.`);

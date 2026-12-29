@@ -6,6 +6,7 @@ import { codeOf } from "../host/error-facts.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { DRAIN_FILE } from "../host/machine.ts";
 import { OPERATOR_PAUSE_FILE } from "../host/operator-pause.ts";
+import { readOperatorSlots } from "../host/operator-slots.ts";
 import { processPresence } from "../host/process.ts";
 import {
 	type LocalRunFacts,
@@ -180,13 +181,16 @@ function countsIn(root: Folder, now: number) {
 	}
 }
 
-async function inspectRuns(path: string, now: number) {
+async function inspectRuns(path: string, now: number, configuredCeiling: number | null) {
 	try {
 		const { result, changed } = await inRunsRoot(absolute(path), (root) => {
-			const { watchLock, watchCommit } = watchState(root);
+			const { watchLock, watchCommit, slots } = watchState(root);
+			const override = readOperatorSlots(root.path);
 			return {
 				watchLock,
 				watchCommit,
+				liveSlots: slots !== undefined,
+				workerTarget: override === undefined ? (slots ?? configuredCeiling) : override,
 				drain: markerIn(root, DRAIN_FILE),
 				operatorPause: markerIn(root, OPERATOR_PAUSE_FILE),
 				...countsIn(root, now),
@@ -229,21 +233,25 @@ export async function capacityReport(facts: CapacityFacts) {
 	const runs = config
 		? limenPlacesOf({ home, environment, runsFolder: config.runsFolder }).runs
 		: environment.LIMEN_RUNS_DIR;
-	const inventory = runs ? await inspectRuns(runs, now) : undefined;
+	const inventory = runs ? await inspectRuns(runs, now, configuredCeiling) : undefined;
 	const diagnostics: string[] = [];
 	if (!config) {
 		diagnostics.push("Configuration unavailable or invalid.");
 	}
 	inventoryDiagnostics(inventory, diagnostics);
+	if (inventory?.workerTarget === null && configuredCeiling !== null) {
+		diagnostics.push("Worker target unreadable or invalid. Use watch slots default or set a new target.");
+	}
+	const workerTarget = inventory?.workerTarget ?? null;
 	const { liveBuilders, liveReviewers } = inventory ?? UNKNOWN_COUNTS;
 	const physicalHeadroom =
-		diagnostics.length || configuredCeiling === null || liveBuilders === null || liveReviewers === null
+		diagnostics.length || workerTarget === null || liveBuilders === null || liveReviewers === null
 			? null
-			: Math.max(0, configuredCeiling - liveBuilders - liveReviewers);
+			: Math.max(0, workerTarget - liveBuilders - liveReviewers);
 	return {
 		observedAt: new Date(now).toISOString(),
 		configuredCeiling,
-		...(inventory ?? UNKNOWN_ROOT),
+		...(inventory ?? { ...UNKNOWN_ROOT, liveSlots: false, workerTarget: null }),
 		physicalHeadroom,
 		eligibility: "not-checked",
 		diagnostics,

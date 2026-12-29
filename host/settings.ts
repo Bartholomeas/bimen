@@ -119,14 +119,16 @@ export function settingsOf(
 
 const MS_IN_A_SECOND = 1000;
 
-export function startLineOf(config: MachineConfig, settings: Settings): string {
+export function startLineOf(config: MachineConfig, settings: Settings, slots: number | null | undefined): string {
 	const { machine, places, mostRunsAtOneTime, engines } = settings.machine;
 	const repositories = config.repositories.join(", ");
 	const onEvents = settings.pushOnEvents.join(", ");
 	const tickSeconds = settings.tickMs / MS_IN_A_SECOND;
 	return [
 		`${COMMAND_NAME} watch on ${machine}: ${repositories}; places ${places.join(", ")};`,
-		`at most ${mostRunsAtOneTime} runs at one time;`,
+		slots === null
+			? "invalid worker target, new starts blocked;"
+			: `at most ${slots ?? mostRunsAtOneTime} runs at one time;`,
 		`one tick each ${tickSeconds} s, and each ${tickSeconds * MOST_TIMES_OF_THE_TICK_TIME} s while the watch is idle.`,
 		...(engines ? [`Engine profiles: ${engines.join(", ")}.`] : []),
 		...(onEvents ? [`A run branch is pushed when it moves, and at no renew, for ${onEvents}.`] : []),

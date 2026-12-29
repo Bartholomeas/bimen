@@ -133,6 +133,8 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 	assert.deepEqual(control, {
 		observedAt: "2026-12-12T00:00:00.000Z",
 		configuredCeiling: 5,
+		workerTarget: 5,
+		liveSlots: false,
 		watchLock: "live-pid",
 		watchCommit: null,
 		liveRunCommits: ["unknown", "unknown", "unknown"],
@@ -150,6 +152,7 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 		[
 			"Local capacity at 2026-12-12T00:00:00.000Z",
 			"Configured ceiling: 5 (on disk, not necessarily active)",
+			"Worker target: 5 (live control unconfirmed).",
 			"Watch lock: live-pid (not a heartbeat). Drain marker: present.",
 			"Operator pause: absent.",
 			"Live by PID: builders 2, reviewers 1.",
@@ -162,6 +165,46 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 	const lower = await report();
 	assert.equal(lower.configuredCeiling, MOST_RUNS_AT_ONE_TIME_ON_A_MACHINE);
 	assert.equal(lower.physicalHeadroom, 0);
+});
+
+test("slot overrides survive a watch replacement and never advertise control of an old watch", async () => {
+	const { root, call, report } = fixture();
+	const boot = bootTimeMs();
+	const receipt = join(root, WATCH_BUILD_FILE);
+	const identity = { pid: process.pid, bootTimeMs: boot };
+	writeFileSync(join(root, WATCH_LOCK_FILE), lockLineOf(process.pid, boot));
+	writeFileSync(receipt, JSON.stringify({ ...identity, commit: "a".repeat(40) }), { mode: 0o600 });
+	assert.equal((await report()).liveSlots, false);
+	writeFileSync(receipt, JSON.stringify({ ...identity, slots: 3 }));
+	reviewer(root);
+	const set = (target: string) => call(["slots", target], 0, "watch");
+	await set("0");
+	const stopped = await report();
+	assert.equal(stopped.liveSlots, true);
+	assert.equal(stopped.workerTarget, 0);
+	assert.equal(stopped.liveReviewers, 1);
+	assert.equal(stopped.physicalHeadroom, 0);
+	await set("6");
+	unlinkSync(receipt);
+	assert.equal((await report()).liveSlots, false);
+	writeFileSync(receipt, JSON.stringify({ ...identity, slots: 4 }), { mode: 0o600 });
+	const restarted = await report();
+	assert.equal(restarted.workerTarget, 6);
+	assert.equal(restarted.physicalHeadroom, 5);
+	await set("default");
+	assert.equal((await report()).workerTarget, 4);
+	assert.equal((await report()).configuredCeiling, 5);
+});
+
+test("an invalid target withholds headroom until the operator resets it", async () => {
+	const { root, call, report } = fixture();
+	writeFileSync(join(root, ".operator-slots"), "no limit", { mode: 0o600 });
+	const broken = await report(1);
+	assert.equal(broken.workerTarget, null);
+	assert.equal(broken.physicalHeadroom, null);
+	assert.match(broken.diagnostics.join(" "), /watch slots default/);
+	await call(["slots", "default"], 0, "watch");
+	assert.equal((await report()).physicalHeadroom, 5);
 });
 
 test("watch pause and resume use the selected runs folder without clearing a maintenance drain", async () => {
