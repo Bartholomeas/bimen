@@ -324,7 +324,10 @@ test("a rejected exception list asks the owner at the first visual difference", 
 	const run = runOnRealFilesAndGit({ code, recordDir: record.dir });
 	provider(() => message('["changes","private observation"]'));
 	await run.reflect(handoff);
-	await run.call("finish", handoff);
+	const finish = run.session.tools.get("finish");
+	assert.ok(finish);
+	const result = await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
+	assert.ok(result.terminate);
 	const saved = readHandoff(readFileSync(record.path(RESULT_FILE), "utf8"));
 	assert.ok(endsWithAQuestionToTheOwner(saved));
 	const text = JSON.stringify(saved);

@@ -9,34 +9,44 @@ import { latestPublishedBuilderEnd } from "./previous-handoff.ts";
 import { runFolderName, runFolderOf } from "./run-folder.ts";
 import type { Host } from "./tick-state.ts";
 
-function approvedVisualScope(
+const EXCEPTIONS = /^Visual exceptions( [a-f0-9]{7,64})?$/;
+
+function visualExceptions(
 	read: Pick<IssueRead, "comments" | "texts">,
-	head: string,
-	plan: VisualPlan,
-): VisualPlan["scope"] {
-	const command = `Visual exceptions ${head}`;
-	const approval = read.comments.findLast(
-		(comment) =>
-			read.texts.has(`comment-${comment.id}`) && comment.body.trim().split(/\r?\n/, 1)[0]?.trimEnd() === command,
-	);
-	if (!approval) {
-		return;
+	targets: string[],
+): Pick<VisualPlan, "exceptions" | "rejected"> {
+	const lines = read.comments
+		.filter((comment) => read.texts.has(`comment-${comment.id}`))
+		.map((comment) => comment.body.trim().split(/\r?\n/))
+		.findLast(([header = ""]) => EXCEPTIONS.test(header.trimEnd()));
+	if (!lines?.slice(1).some((line) => line.trim())) {
+		return {};
 	}
-	const remaining = new Set(plan.targets);
+	if (EXCEPTIONS.exec(lines[0]?.trimEnd() ?? "")?.[1]) {
+		return { rejected: "the list now covers the whole issue, so its first line must be written without a commit" };
+	}
+	const remaining = new Set(targets);
 	const exceptions = [];
-	for (const line of approval.body.trim().split(/\r?\n/).slice(1)) {
-		if (!line.trim()) {
+	for (const [index, line] of lines.entries()) {
+		if (index === 0 || !line.trim()) {
 			continue;
 		}
 		const entry = /^- (.+?): (.+)$/.exec(line.trim());
 		const target = entry?.[1];
 		const difference = entry?.[2]?.trim();
-		if (!target || !difference || difference.length > 500 || !remaining.delete(target)) {
-			return;
+		if (!target || !difference) {
+			return { rejected: `line ${index + 1} does not follow the format \`- <target>: <difference>\`` };
+		}
+		if (difference.length > 500) {
+			return { rejected: `line ${index + 1} describes the difference in more than 500 characters` };
+		}
+		if (!remaining.delete(target)) {
+			const problem = targets.includes(target) ? "lists a target twice" : "names a target that is not assigned";
+			return { rejected: `line ${index + 1} ${problem}` };
 		}
 		exceptions.push({ target, difference });
 	}
-	return exceptions.length ? { head, exceptions } : undefined;
+	return { exceptions };
 }
 
 export function visualApprovals(
@@ -44,10 +54,10 @@ export function visualApprovals(
 	read: Parameters<typeof acceptedVisualHead>[1],
 	head: string,
 	plan: VisualPlan,
-): Pick<VisualPlan, "accepted" | "scope"> {
-	const scope = approvedVisualScope(read, head, plan);
-	const accepted = acceptedVisualHead(host, read, head, scope ? { ...plan, scope } : plan);
-	return { ...(scope && { scope }), ...(accepted && { accepted }) };
+): Pick<VisualPlan, "accepted" | "exceptions" | "rejected"> {
+	const approved = visualExceptions(read, plan.targets);
+	const accepted = acceptedVisualHead(host, read, head, { ...plan, ...approved });
+	return { ...approved, ...(accepted && { accepted }) };
 }
 
 export function acceptedVisualHead(
