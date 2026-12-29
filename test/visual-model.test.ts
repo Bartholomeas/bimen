@@ -112,7 +112,7 @@ function publishedQuestion(result: Handoff, commit: string, base: string) {
 	});
 	assert.ok(step?.kind === "comment");
 	assert.ok(step.body.includes(`Accept visual ${commit}`));
-	assert.match(step.body, /close enough.*\?[\s\S]*visual-report\.html[\s\S]*Iterate visual/);
+	assert.match(step.body, /\?[\s\S]*visual-report\.html[\s\S]*Iterate visual/);
 	assert.doesNotMatch(step.body, /private observation|synthetic-key/);
 	return step.body;
 }
@@ -191,6 +191,7 @@ async function rejectFour(task: ReturnType<typeof visualTask>) {
 	assert.equal(run.session.shutdowns, 1);
 	assert.match(readFileSync(record.path("visual-report.html"), "utf8"), /private observation/);
 	const question = publishedQuestion(readHandoff(readFileSync(record.path(RESULT_FILE), "utf8")), head, base);
+	assert.match(question, /close enough.*\?/);
 	return { head, question };
 }
 
@@ -224,6 +225,8 @@ test("only an authorized answer to the recorded visual question accepts this exa
 	const exceptions = [{ target: "target.png", difference: "Wider gap" }];
 	const changedSince = replies(question, ["Visual exceptions\n- target.png: Wider gap", accept]);
 	assert.deepEqual(visualApprovals(host, changedSince, head, plan), { exceptions });
+	const rejectedSince = replies(question, ["Visual exceptions\n- unknown.png: Wider gap", accept]);
+	assert.equal(visualApprovals(host, rejectedSince, head, plan).accepted, undefined);
 	const resume = (name: string, reply = read) => {
 		const record = openRunRecord(join(host.runsRoot, name));
 		prepareVisualReview(record, "builder", enabled, ticket, base, (p) => visualApprovals(host, reply, head, p));
@@ -285,6 +288,7 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 			[`${reply}\nother.png is fine`, /^line 3 .*format/],
 			[`${command}\n- target.png: ${"x".repeat(501)}`, /^line 2 .*500/],
 			[`${command} ${head}\n- target.png: ${exception}`, /without a commit/],
+			[`${command} ${head}`, /without a commit/],
 		] as const) {
 			const { rejected, ...rest } = visualApprovals(host, replies(ask, [reply, bad]), head, plan);
 			assert.deepEqual(rest, {});
@@ -334,6 +338,9 @@ test("a rejected exception list asks the owner at the first visual difference", 
 	assert.match(text, /`Visual exceptions` comment was not applied: line 2 /);
 	assert.ok(text.includes(`Accept visual ${head}`));
 	assert.doesNotMatch(text, /private observation|three corrections/);
+	const plan = { base, targets: ["target.png"] };
+	const answer = replies(publishedQuestion(saved, head, base), [`Accept visual ${head}`]);
+	assert.equal(acceptedVisualHead(host, answer, head, { ...plan, ...visualApprovals(host, bad, head, plan) }), head);
 });
 
 test("a passing provider preserves ready and identifies the reviewed revision and scope", async () => {

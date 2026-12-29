@@ -25,8 +25,8 @@ export type VisualPlan = {
 	rejected?: string;
 };
 export const VISUAL_DECISION = "visual-decision.json";
-export const visualDecision = ({ base, targets, exceptions }: VisualPlan, head: string) =>
-	JSON.stringify({ base, targets, head, exceptions });
+export const visualDecision = ({ base, targets, exceptions, rejected }: VisualPlan, head: string) =>
+	JSON.stringify({ base, targets, head, exceptions, rejected });
 
 export function prepareVisualReview(
 	record: RunRecord,

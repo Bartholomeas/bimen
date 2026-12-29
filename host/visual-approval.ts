@@ -19,11 +19,11 @@ function visualExceptions(
 		.filter((comment) => read.texts.has(`comment-${comment.id}`))
 		.map((comment) => comment.body.trim().split(/\r?\n/))
 		.findLast(([header = ""]) => EXCEPTIONS.test(header.trimEnd()));
+	if (EXCEPTIONS.exec(lines?.[0]?.trimEnd() ?? "")?.[1]) {
+		return { rejected: "the list now covers the whole issue, so its first line must be written without a commit" };
+	}
 	if (!lines?.slice(1).some((line) => line.trim())) {
 		return {};
-	}
-	if (EXCEPTIONS.exec(lines[0]?.trimEnd() ?? "")?.[1]) {
-		return { rejected: "the list now covers the whole issue, so its first line must be written without a commit" };
 	}
 	const remaining = new Set(targets);
 	const exceptions = [];
