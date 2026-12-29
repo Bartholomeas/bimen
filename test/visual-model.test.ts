@@ -112,7 +112,7 @@ function publishedQuestion(result: Handoff, commit: string, base: string) {
 	});
 	assert.ok(step?.kind === "comment");
 	assert.ok(step.body.includes(`Accept visual ${commit}`));
-	assert.match(step.body, /close enough.*\?[\s\S]*visual-report\.html[\s\S]*Iterate visual/);
+	assert.match(step.body, /\?[\s\S]*visual-report\.html[\s\S]*Iterate visual/);
 	assert.doesNotMatch(step.body, /private observation|synthetic-key/);
 	return step.body;
 }
@@ -191,6 +191,7 @@ async function rejectFour(task: ReturnType<typeof visualTask>) {
 	assert.equal(run.session.shutdowns, 1);
 	assert.match(readFileSync(record.path("visual-report.html"), "utf8"), /private observation/);
 	const question = publishedQuestion(readHandoff(readFileSync(record.path(RESULT_FILE), "utf8")), head, base);
+	assert.match(question, /close enough.*\?/);
 	return { head, question };
 }
 
@@ -221,6 +222,11 @@ test("only an authorized answer to the recorded visual question accepts this exa
 	assert.equal(acceptedVisualHead(host, read, head, { ...plan, targets: ["changed.png"] }), undefined);
 	assert.equal(acceptedVisualHead(host, read, head, { ...plan, base: head }), undefined);
 	assert.equal(acceptedVisualHead(host, read, base, plan), undefined);
+	const exceptions = [{ target: "target.png", difference: "Wider gap" }];
+	const changedSince = replies(question, ["Visual exceptions\n- target.png: Wider gap", accept]);
+	assert.deepEqual(visualApprovals(host, changedSince, head, plan), { exceptions });
+	const rejectedSince = replies(question, ["Visual exceptions\n- unknown.png: Wider gap", accept]);
+	assert.equal(visualApprovals(host, rejectedSince, head, plan).accepted, undefined);
 	const resume = (name: string, reply = read) => {
 		const record = openRunRecord(join(host.runsRoot, name));
 		prepareVisualReview(record, "builder", enabled, ticket, base, (p) => visualApprovals(host, reply, head, p));
@@ -248,7 +254,7 @@ test("only an authorized answer to the recorded visual question accepts this exa
 	assert.equal(changed.status().state, "blocked");
 });
 
-test("scoped approval still reviews every pair and rejects a difference on another target", async () => {
+test("issue-wide exceptions survive new commits and still reject a difference on another target", async () => {
 	const task = visualTask("other.png");
 	const { base, code, host, record } = task;
 	const head = task.commit(1);
@@ -257,21 +263,36 @@ test("scoped approval still reviews every pair and rejects a difference on anoth
 	writeFileSync(join(second, "actual.png"), pixel);
 	writeFileSync(join(second, "head.txt"), head);
 	const exception = "The account status may omit the second email address.";
-	const command = `Visual exceptions ${head}`;
+	const command = "Visual exceptions";
 	const reply = `${command}\n- target.png: ${exception}`;
 	const body = `${ticket}\nVisual reference: other.png`;
 	prepareVisualReview(record, "builder", enabled, body, base, (plan) => {
 		const ask = LINE_OF_A_QUESTION_TO_THE_OWNER;
 		const approval = visualApprovals(host, replies(ask, [reply, "Resume review"]), head, plan);
-		assert.deepEqual(approval, { scope: { head, exceptions: [{ target: "target.png", difference: exception }] } });
-		for (const [read, revision] of [
-			[replies(ask, [reply], "read"), head],
-			[replies(ask, [reply]), base],
-			[replies(ask, [reply, `${command}\n- unknown.png: Not assigned`]), head],
-			[replies(ask, [reply, `${reply}\n- target.png: duplicate`]), head],
-			[replies(ask, [reply, command]), head],
+		assert.deepEqual(approval, { exceptions: [{ target: "target.png", difference: exception }] });
+		assert.deepEqual(visualApprovals(host, replies(ask, [reply]), base, plan), approval);
+		const replacement = replies(ask, [reply, `${command}\n- other.png: Shorter title`]);
+		assert.deepEqual(visualApprovals(host, replacement, head, plan), {
+			exceptions: [{ target: "other.png", difference: "Shorter title" }],
+		});
+		for (const read of [
+			replies(ask, [reply], "read"),
+			replies(ask, [reply, command]),
+			replies(ask, [`${command} look fine to me`]),
+		]) {
+			assert.deepEqual(visualApprovals(host, read, head, plan), {});
+		}
+		for (const [bad, reason] of [
+			[`${command}\n- unknown.png: Not assigned`, /^line 2 .*not assigned/],
+			[`${reply}\n\n- target.png: duplicate`, /^line 4 .*twice/],
+			[`${reply}\nother.png is fine`, /^line 3 .*format/],
+			[`${command}\n- target.png: ${"x".repeat(501)}`, /^line 2 .*500/],
+			[`${command} ${head}\n- target.png: ${exception}`, /without a commit/],
+			[`${command} ${head}`, /without a commit/],
 		] as const) {
-			assert.deepEqual(visualApprovals(host, read, revision, plan), {});
+			const { rejected, ...rest } = visualApprovals(host, replies(ask, [reply, bad]), head, plan);
+			assert.deepEqual(rest, {});
+			assert.match(rejected ?? "", reason);
 		}
 		return approval;
 	});
@@ -296,7 +317,30 @@ test("scoped approval still reviews every pair and rejects a difference on anoth
 	writeFileSync(join(other, "actual.png"), pixel);
 	writeFileSync(join(other, "head.txt"), next);
 	await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
-	assert.deepEqual(scoped, [true, false, false, false]);
+	assert.deepEqual(scoped, [true, false, true, false]);
+});
+
+test("a rejected exception list asks the owner at the first visual difference", async () => {
+	const { base, code, commit, host, record } = visualTask();
+	const head = commit(1);
+	const bad = replies(LINE_OF_A_QUESTION_TO_THE_OWNER, ["Visual exceptions\n- unknown.png: Not assigned"]);
+	prepareVisualReview(record, "builder", enabled, ticket, base, (plan) => visualApprovals(host, bad, head, plan));
+	const run = runOnRealFilesAndGit({ code, recordDir: record.dir });
+	provider(() => message('["changes","private observation"]'));
+	await run.reflect(handoff);
+	const finish = run.session.tools.get("finish");
+	assert.ok(finish);
+	const result = await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
+	assert.ok(result.terminate);
+	const saved = readHandoff(readFileSync(record.path(RESULT_FILE), "utf8"));
+	assert.ok(endsWithAQuestionToTheOwner(saved));
+	const text = JSON.stringify(saved);
+	assert.match(text, /`Visual exceptions` comment was not applied: line 2 /);
+	assert.ok(text.includes(`Accept visual ${head}`));
+	assert.doesNotMatch(text, /private observation|three corrections/);
+	const plan = { base, targets: ["target.png"] };
+	const answer = replies(publishedQuestion(saved, head, base), [`Accept visual ${head}`]);
+	assert.equal(acceptedVisualHead(host, answer, head, { ...plan, ...visualApprovals(host, bad, head, plan) }), head);
 });
 
 test("a passing provider preserves ready and identifies the reviewed revision and scope", async () => {
@@ -311,7 +355,7 @@ test("a passing provider preserves ready and identifies the reviewed revision an
 	const head = git("rev-parse", "HEAD");
 	const exception = "The alert title may use sentence case.";
 	prepareVisualReview(record, "builder", enabled, "Visual reference: design.webp", head, () => ({
-		scope: { head, exceptions: [{ target: "design.webp", difference: exception }] },
+		exceptions: [{ target: "design.webp", difference: exception }],
 	}));
 	const path = join(dir, "tmp", "visual", head, "1");
 	mkdirSync(path, { recursive: true });
