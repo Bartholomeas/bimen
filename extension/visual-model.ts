@@ -51,6 +51,9 @@ The rest of the pair must still be comparable and meet the same review criteria.
 
 Flag only material differences in layout, spacing, typography, visual hierarchy, component appearance, icons,
 color themes or gradients. Ignore minor rendering differences, antialiasing and differences in sample content.
+Photos, names and other user data are sample content and are expected to differ. Never judge what a photo shows,
+its colors, which photo fills which place, or which items of a list or grid are selected. Still judge the frames
+that hold them: position, size, aspect ratio, rotation, count, spacing, corners and the look of selection markers.
 Check page geometry first, then components and details. Prioritize the largest discrepancies.
 For each, name the region, expected versus actual appearance and a local correction preserving matching regions.
 Do not demand pixel-perfect matching, guess pixel values or speculate about code or behavior you cannot see.
