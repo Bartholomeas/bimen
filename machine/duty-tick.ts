@@ -87,7 +87,13 @@ function answerAlreadyPosted(decision: Decision | undefined, comments: readonly 
 		: undefined;
 }
 
-function questionsOf({ gh, writer }: Tick, repository: string) {
+function commentsOn({ gh, owners, writer }: Tick, repository: string, issue: number) {
+	const pin = owners?.[repository.toLowerCase()];
+	return pin ? ownerComments({ gh, repository, markAuthor: writer }, issue, pin) : readComments(gh, repository, issue);
+}
+
+function questionsOf(tick: Tick, repository: string) {
+	const { gh, writer } = tick;
 	const path = `repos/${repository}/issues?labels=${NEEDS_OWNER_LABEL}&state=open&per_page=100`;
 	const permissionOf = permissionsLookedUpOnce(gh, repository);
 	return readPages(gh, path, "the issues that wait for the owner").flatMap((value) => {
