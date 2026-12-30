@@ -63,6 +63,7 @@ type Item = {
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
 const MAX_ITEMS = 100;
 export const INBOX_FRESHNESS_MS = 120_000;
+export const INVENTORY_CHANGED = "Run or ref inventory incomplete or changed";
 
 function historyOf(repository: string, writer: string, { number, comments }: HeldIssue) {
 	const marks = marksIn(comments, writer);
@@ -299,7 +300,7 @@ export function confirmedInbox(
 		}
 		const findings = runFindings(first, second);
 		if (!findings.complete) {
-			failures.push({ repository, reason: "Run or ref inventory incomplete or changed" });
+			failures.push({ repository, reason: INVENTORY_CHANGED });
 		}
 		warnings.push(...findings.warnings);
 		unclaimed.push(...findings.issues);

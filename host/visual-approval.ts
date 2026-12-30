@@ -11,8 +11,8 @@ import type { Host } from "./tick-state.ts";
 
 const EXCEPTIONS = /^Visual exceptions( [a-f0-9]{7,64})?$/;
 
-function visualExceptions(
-	read: Pick<IssueRead, "comments" | "texts">,
+export function visualExceptions(
+	read: Pick<IssueRead, "comments"> & { readonly texts: { has(name: string): boolean } },
 	targets: string[],
 ): Pick<VisualPlan, "exceptions" | "rejected"> {
 	const lines = read.comments

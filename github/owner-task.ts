@@ -258,6 +258,11 @@ export function ownerTask(source: Source, number: number, pin: number, parent?: 
 	};
 }
 
+export function ownerComments(source: Source, number: number, pin: number) {
+	const { rows } = completeRead(source, { number, field: "comments" });
+	return commentsOf(rows, source.markAuthor, pin);
+}
+
 export function taskBuilderComments(source: Source, number: number) {
 	const { rows } = completeRead(source, { number, field: "comments" });
 	return commentsOf(rows, source.markAuthor);

@@ -4,9 +4,10 @@ import { botLoginOf } from "../apps/token.ts";
 import { fieldsOf, labelNamesOf, numberIn, readObject, readPages, textIn } from "../github/api-json.ts";
 import { inputKindOf } from "../github/comments.ts";
 import { NEEDS_OWNER_LABEL, ROLE_PREFIX, readLabels, sameName } from "../github/names.ts";
+import { ownerComments } from "../github/owner-task.ts";
 import { PERMISSIONS, type Permission } from "../github/triggers.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
-import { REPOSITORY_NAME } from "../host/config.ts";
+import { type MachineConfig, REPOSITORY_NAME } from "../host/config.ts";
 import { type Exec, MOST_MS_OF_A_CALL_THAT_NAMES_NO_LIMIT } from "../host/exec.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { type CapacityFacts, localConfiguration } from "./capacity.ts";
@@ -23,6 +24,7 @@ type Scope = {
 	readonly writer: string;
 	readonly appId: number;
 	readonly api: string;
+	readonly owners: MachineConfig["taskOwnerIds"];
 };
 const MOST_APP_BYTES = 64 * 1024;
 const positive = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
@@ -45,7 +47,9 @@ function permissions(gh: Exec, repository: string) {
 	};
 }
 
-function commentOf(value: unknown, issue: string, permissionOf: ReturnType<typeof permissions>, scope: Scope) {
+type PermissionOf = (login: string) => Permission;
+
+function commentOf(value: unknown, issue: string, permissionOf: PermissionOf, scope: Scope) {
 	const fields = fieldsOf(value, "comment");
 	const user = fieldsOf(fields.user, "author");
 	const login = textIn(user, "login", "author");
@@ -76,6 +80,21 @@ function commentOf(value: unknown, issue: string, permissionOf: ReturnType<typeo
 		at: valid ? at : Number.NaN,
 	};
 	return { ...comment, input: inputKindOf(comment, permissionOf) !== undefined };
+}
+
+function heldComments(gh: Exec, repository: string, number: number, scope: Scope, permissionOf: PermissionOf) {
+	const issue = `repos/${repository}/issues/${number}`;
+	const comments = readPages(gh, `${issue}/comments?per_page=100`, "comments").map((comment) =>
+		commentOf(comment, issue, permissionOf, scope),
+	);
+	const pin = scope.owners?.[repository.toLowerCase()];
+	if (!pin || !comments.some(({ input }) => input)) {
+		return comments;
+	}
+	const accepted = new Set(
+		ownerComments({ gh, repository, markAuthor: scope.writer }, number, pin).map(({ id }) => id),
+	);
+	return comments.map((comment) => ({ ...comment, input: comment.input && accepted.has(comment.id) }));
 }
 
 function openIssues(gh: Exec, path: string, api: string) {
@@ -133,17 +152,13 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 		if (!readLabels(labels).needsOwner || labels.some((label) => sameName(label, ROLE_PREFIX))) {
 			throw new Error("Invalid held issue");
 		}
-		const issue = `${path}/issues/${number}`;
-		const comments = readPages(gh, `${issue}/comments?per_page=100`, "comments").map((comment) =>
-			commentOf(comment, issue, permissionOf, scope),
-		);
 		issues.push({
 			id,
 			number,
 			labels,
 			commentCount: numberIn(row, "comments", "issue"),
 			updatedAt: textIn(row, "updated_at", "issue"),
-			comments,
+			comments: heldComments(gh, repository, number, scope, permissionOf),
 		});
 	}
 	const refs = readOrUnknown(() => limenRefs(gh, path));
@@ -211,7 +226,8 @@ export const validInboxRepository = (name: string) =>
 	!name.split("/").some((part) => part === "." || part === "..");
 
 async function scopeOf(local: InboxFacts, repository?: string) {
-	const repositories = repository === undefined ? (await localConfiguration(local))?.repositories : [repository];
+	const config = await localConfiguration(local);
+	const repositories = repository === undefined ? config?.repositories : [repository];
 	if (!repositories?.every(validInboxRepository)) {
 		return undefined;
 	}
@@ -229,7 +245,7 @@ async function scopeOf(local: InboxFacts, repository?: string) {
 	if (!positive(appId) || !/^[a-zA-Z0-9_-]+$/.test(slug) || typeof builder.name !== "string") {
 		return undefined;
 	}
-	return { repositories, writer: botLoginOf(slug), appId, api: local.api };
+	return { repositories, writer: botLoginOf(slug), appId, api: local.api, owners: config?.taskOwnerIds };
 }
 
 export async function inboxReport(local: InboxFacts, program: DoctorFacts["program"], repository?: string) {
