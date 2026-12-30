@@ -1,5 +1,5 @@
 import childProcess from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { after, mock } from "node:test";
@@ -147,7 +147,7 @@ function watchFolder() {
 
 export function watchWorld(names: readonly string[], choices: WatchChoices = {}) {
 	const { store, api } = choices;
-	const base = watchFolder();
+	const base = realpathSync(watchFolder());
 	const runsRoot = join(base, RUNS_FOLDER_OF_THE_WORLD);
 	const repositories = repositoriesIn(base, names);
 	const githubOf = githubIn(repositories);
