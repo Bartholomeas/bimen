@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { endedMarkLine } from "../github/run-mark.ts";
+import { limenPlacesOf } from "../host/limen-home.ts";
+import { runFolderName, runFolderOf } from "../host/run-folder.ts";
 import { answerOf, dutyWorld } from "./duty-world.ts";
 
 const COMMIT = "a".repeat(40);
@@ -263,6 +265,31 @@ test("an answer of the owner during the decision wins", async () => {
 	const decision = (await world.status()).decisions.find((one: { id: number }) => one.id === id);
 	assert.equal(decision.answer, "Use red.");
 });
+
+for (const linked of ["tmp", "work"]) {
+	test(`a run cannot point the duty agent outside its own work with a linked ${linked} folder`, async () => {
+		const world = dutyWorld();
+		const { runs } = limenPlacesOf({ home: world.home, environment: {} });
+		const { root, work } = runFolderOf(runs, runFolderName("team/ink", "ink-7-builder-1"));
+		const code = join(work, "code");
+		mkdirSync(code, { recursive: true });
+		if (linked === "tmp") {
+			symlinkSync(world.home, join(work, "tmp"));
+		} else {
+			renameSync(work, join(root, "moved"));
+			symlinkSync(join(root, "moved"), work);
+		}
+		world.decides((folder) => {
+			const { evidence } = JSON.parse(readFileSync(join(folder, "question.json"), "utf8"));
+			assert.deepEqual(evidence, linked === "tmp" ? [code] : []);
+			return answerOf("Use blue.");
+		});
+		world.ask("Which color?", markLine);
+		const { code: exit, shown } = await world.tick();
+		assert.equal(exit, 0, shown);
+		assert.equal(world.asked.length, 1);
+	});
+}
 
 test("a damaged journal is reported and nothing is decided", async () => {
 	const world = dutyWorld();
