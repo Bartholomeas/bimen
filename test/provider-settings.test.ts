@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type EngineChoice, startEngine } from "../host/engine.ts";
@@ -60,6 +60,45 @@ test("an owner who never used Gemini gives a run its settings and no link to a l
 	assert.deepEqual(readdirSync(folder), ["antigravity-acp-provider"]);
 	assert.deepEqual(jsonIn(folder, "antigravity-acp-provider", "config.json"), ONLY_THE_TOOLS_OF_THE_RUN);
 	assert.deepEqual(readdirSync(join(folder, "antigravity-acp-provider", "gemini")), []);
+});
+
+const sol = (home: string): EngineChoice => ({
+	...gemini({ HOME: home }),
+	...{ provider: "openai-codex", model: "gpt-6.2-sol", extensions: [] },
+});
+const catalogWith = (contextWindow: number) => ({ "openai-codex": { models: [{ id: "gpt-6.2-sol", contextWindow }] } });
+
+test("a run with Sol compacts at 200,000 tokens, and the settings of the owner stay as they are", () => {
+	const { home, agent } = homeOfAnOwnerWhoUsesGemini();
+	const settings = {
+		theme: "dark",
+		compaction: { keepRecentTokens: 9000, modelOverrides: { "openai/other": { reserveTokens: 5 } } },
+	};
+	writeFileSync(join(agent, "settings.json"), JSON.stringify(settings));
+	writeFileSync(join(agent, "models-store.json"), JSON.stringify(catalogWith(500_000)));
+	const folder = join(tempFolderOfATest("limen-settings-"), "pi-agent");
+	assert.deepEqual(settingsOfTheProvider(sol(home), folder), { PI_CODING_AGENT_DIR: folder });
+	assert.deepEqual(jsonIn(folder, "settings.json"), {
+		theme: "dark",
+		compaction: {
+			keepRecentTokens: 9000,
+			modelOverrides: {
+				"openai/other": { reserveTokens: 5 },
+				"openai-codex/gpt-6.2-sol": { reserveTokens: 300_000 },
+			},
+		},
+	});
+	assert.deepEqual(jsonIn(agent, "settings.json"), settings);
+	assert.equal(readlinkSync(join(folder, "auth.json")), join(agent, "auth.json"));
+});
+
+test("a Sol window that is unknown or no larger than the threshold keeps the settings of the owner", () => {
+	const { home, agent } = homeOfAnOwnerWhoUsesGemini();
+	const folder = join(tempFolderOfATest("limen-settings-"), "pi-agent");
+	assert.deepEqual(settingsOfTheProvider(sol(home), folder), {});
+	writeFileSync(join(agent, "models-store.json"), JSON.stringify(catalogWith(200_000)));
+	assert.deepEqual(settingsOfTheProvider(sol(home), folder), {});
+	assert.equal(existsSync(folder), false);
 });
 
 test("another engine keeps the settings of the owner", () => {

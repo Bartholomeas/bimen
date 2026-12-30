@@ -430,6 +430,10 @@ To migrate from `models`, pause new starts on every machine. Move each entry int
 
 Only a machine that serves the place **and** defines the profile claims the issue. Otherwise the issue waits, with no comment. Two `engine:` labels on one issue get `needs-owner`: keep one, then answer or remove `needs-owner`. An older Limen refuses a configuration with `engines`: update the machine first, and remove the field before a rollback.
 
+### GPT-6.2 Sol
+
+A run with `openai-codex` and `gpt-6.2-sol` compacts its context after about 200,000 tokens instead of near the end of the window. Bimen writes this into a copy of your Pi settings in the run record. Your own Pi sessions and `settings.json` stay as they are. If Pi's model catalog does not list the window of the model, or it is 200,000 tokens or less, the run uses your settings unchanged.
+
 ### Gemini
 
 Use the Pi package [`pi-antigravity-acp-provider`](https://www.npmjs.com/package/pi-antigravity-acp-provider), version 0.1.24 or later. Sign in once in Pi, then list the absolute path of the package in `extensions`, with the provider `antigravity-acp`.
