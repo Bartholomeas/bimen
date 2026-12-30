@@ -168,7 +168,7 @@ Use `bimen doctor --admission run:mac role:builder --json` before assigning work
 
 ### Let an agent answer for you
 
-On a Mac, `bimen watch duty-on` starts a duty agent that answers owner questions as you, with your `gh` login. launchd runs `bimen watch duty-tick` every minute, also after a restart. One check decides at most one question, oldest first. `bimen watch duty-off` also ends a decision in progress.
+On a Mac, `bimen watch duty-on` starts a duty agent that answers owner questions as you, with your `gh` login. launchd runs `bimen watch duty-tick` every minute, also after a restart. One check decides at most one question, oldest first. `bimen watch duty-off` also ends a decision in progress. With `taskOwnerIds` set, the agent sees the same comments as the watch: those of the builder App and the owner's own, without the ones edited later.
 
 You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets one argument, a private folder with `prompt.md`, `question.json`, `issue.md` and `thread.md`, and it must write `verdict.json` there within 20 minutes and exit 0. `question.json` lists the workspace of the run that asked when it is still on this machine. The question text and that workspace come from sandboxed runs, so give the agent no way to change anything and let it read only those folders.
 

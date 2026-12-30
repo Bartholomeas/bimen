@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { endedMarkLine } from "../github/run-mark.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { runFolderName, runFolderOf } from "../host/run-folder.ts";
-import { answerOf, dutyWorld } from "./duty-world.ts";
+import { answerOf, dutyWorld, OWNER_ID } from "./duty-world.ts";
 
 const COMMIT = "a".repeat(40);
 const markLine = `${endedMarkLine({
@@ -133,6 +133,32 @@ test("new visual exceptions keep the ones that the owner accepted, also during t
 	const { code, shown } = await world.tick();
 	assert.equal(code, 0, shown);
 	assert.deepEqual(world.posts, ["Visual exceptions\n- docs/home.png: Other photo.\n- docs/menu.png: Wider menu."]);
+});
+
+test("with a pinned owner an edited comment is no owner input, as for the watch", async () => {
+	const world = dutyWorld(visualBody, { taskOwnerIds: { "team/ink": OWNER_ID } });
+	const old = { created_at: "2026-12-14T11:58:00Z", user: { login: "person", type: "User" } };
+	world.comments.push(
+		{ ...old, id: 90, body: "Visual exceptions\n- docs/home.png: Kept photo." },
+		{ ...old, id: 91, body: "Visual exceptions\n- docs/home.png: Edited photo.", edited: true },
+	);
+	world.ask();
+	world.decides((folder) => {
+		const thread = readFileSync(join(folder, "thread.md"), "utf8");
+		assert.match(thread, /Kept photo/);
+		assert.doesNotMatch(thread, /Edited photo/);
+		return {
+			choice: "visual-exceptions",
+			entries: [{ target: "docs/menu.png", difference: "Wider menu." }],
+			reason: "Small.",
+			touches: [],
+		};
+	});
+	const { code, shown } = await world.tick();
+	assert.equal(code, 0, shown);
+	assert.deepEqual(world.posts, ["Visual exceptions\n- docs/home.png: Kept photo.\n- docs/menu.png: Wider menu."]);
+	assert.equal((await world.tick()).code, 0);
+	assert.equal((await world.status()).decisions[0].state, "answered");
 });
 
 test("a visual exception for a target that the issue does not assign is refused", async () => {

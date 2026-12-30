@@ -14,11 +14,18 @@ const ENDPOINT = "https://duty.example.invalid";
 const TOKEN = "fake-owner-login";
 const REPOSITORY = "team/ink";
 const ISSUE = 7;
+export const OWNER_ID = 1;
 const FAILED = { status: 1, stdout: "", stderr: "HTTP 502" };
 const START = Date.parse("2026-12-14T12:00:00Z");
 
 type Person = "builder[bot]" | "person";
-type Comment = { id: number; created_at: string; user: { login: string; type: string }; body: string };
+type Comment = {
+	id: number;
+	created_at: string;
+	user: { login: string; type: string };
+	body: string;
+	edited?: boolean;
+};
 
 export const answerOf = (text: string) => ({
 	choice: "answer",
@@ -78,11 +85,34 @@ function issueOnGitHub(body: string, clock: Clock) {
 		};
 		return pages[path] ?? assert.fail(`an unknown read: ${path}`);
 	}
-	return { comments, issue, read };
+
+	function readByGraphql() {
+		const nodes = comments.map((one) => ({
+			fullDatabaseId: String(one.id),
+			body: one.body,
+			createdAt: one.created_at,
+			lastEditedAt: one.edited ? clock.text() : null,
+			editor: one.edited ? { __typename: "User" } : null,
+			author: {
+				__typename: one.user.type,
+				login: one.user.login.replace("[bot]", ""),
+				...(one.user.type === "User" ? { databaseId: OWNER_ID } : {}),
+			},
+		}));
+		const page = { totalCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes };
+		const repository = {
+			nameWithOwner: REPOSITORY,
+			databaseId: 100,
+			defaultBranchRef: { name: "main" },
+			issue: { number: ISSUE, comments: page },
+		};
+		return { data: { repository } };
+	}
+	return { comments, issue, read, readByGraphql };
 }
 
 function fakeGitHub(body: string, clock: Clock) {
-	const { comments, issue, read } = issueOnGitHub(body, clock);
+	const { comments, issue, read, readByGraphql } = issueOnGitHub(body, clock);
 	const posts: string[] = [];
 	const failing = new Set<string>();
 
@@ -107,6 +137,9 @@ function fakeGitHub(body: string, clock: Clock) {
 		assert.equal(environment?.GH_TOKEN, TOKEN);
 		if (argv.includes("POST")) {
 			return post(JSON.parse(stdin ?? "").body);
+		}
+		if (argv.includes("graphql")) {
+			return ok(JSON.stringify(readByGraphql()));
 		}
 		const path = argv.find((word) => word === "user" || word.startsWith("repos/")) ?? "";
 		return failing.has(path) ? FAILED : ok(JSON.stringify(read(path)));
@@ -145,18 +178,18 @@ function fakeAgent() {
 	return { asked, agent, decides };
 }
 
-function installedLimen() {
+function installedLimen(config: object) {
 	const { parts } = limenWorld();
 	const home = realpathSync(parts.watch.home);
 	const { configFile, appsFile } = limenPlacesOf({ home, environment: {} });
 	mkdirSync(dirname(configFile), { recursive: true });
-	writeFileSync(configFile, JSON.stringify({ repositories: [REPOSITORY] }));
+	writeFileSync(configFile, JSON.stringify({ repositories: [REPOSITORY], ...config }));
 	storeApp(appsFile, { role: "builder", id: 5, slug: "builder", name: "builder" });
 	return { parts, home, places: dutyPlacesOf({ home, environment: {} }) };
 }
 
-export function dutyWorld(body = "Build the page.") {
-	const { parts, home, places } = installedLimen();
+export function dutyWorld(body = "Build the page.", config = {}) {
+	const { parts, home, places } = installedLimen(config);
 	const clock = clockFrom(START);
 	const { gh, ...github } = fakeGitHub(body, clock);
 	const { services, launchctl } = fakeServices();

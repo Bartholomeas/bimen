@@ -5,6 +5,7 @@ import { newestQuestionToTheOwner } from "../github/answers.ts";
 import { fieldsOf, labelNamesOf, numberIn, parseJson, readPages, textIn, textOrEmpty } from "../github/api-json.ts";
 import { type CommentOnGitHub, inputKindOf, permissionsLookedUpOnce, readComments } from "../github/comments.ts";
 import { hasLabel, NEEDS_OWNER_LABEL, STOP_LABEL } from "../github/names.ts";
+import { ownerComments } from "../github/owner-task.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import type { MachineConfig } from "../host/config.ts";
 import { messageOf } from "../host/error-facts.ts";
@@ -19,7 +20,11 @@ import { inboxReport } from "./inbox-read.ts";
 import { readOwnerToken, withToken } from "./read-identity.ts";
 import { GH } from "./reading.ts";
 
-type Tick = AgentFacts & { readonly watch: WatchParts; readonly gh: Exec };
+type Tick = AgentFacts & {
+	readonly watch: WatchParts;
+	readonly gh: Exec;
+	readonly owners: MachineConfig["taskOwnerIds"];
+};
 type Change = Pick<Decision, "state"> & Partial<Decision>;
 
 const MOST_ATTEMPTS = 2;
@@ -91,7 +96,7 @@ function questionsOf({ gh, writer }: Tick, repository: string) {
 			return [];
 		}
 		const number = numberIn(issue, "number", "an issue");
-		const comments = readComments(gh, repository, number);
+		const comments = commentsOn(tick, repository, number);
 		const comment = newestQuestionToTheOwner(comments, writer);
 		if (!comment) {
 			return [];
@@ -117,7 +122,7 @@ function reconciledQuestions(tick: Tick, repository: string): Question[] {
 		if (decision.repository !== repository || ids.has(decision.id) || !OPEN_STATES.includes(decision.state)) {
 			continue;
 		}
-		const comments = decision.answer === null ? [] : readComments(tick.gh, repository, decision.issue);
+		const comments = decision.answer === null ? [] : commentsOn(tick, repository, decision.issue);
 		record(tick, decision, answerAlreadyPosted(decision, comments) ?? { state: "closed" });
 	}
 	return current.flatMap(({ question, stopped }) => {
@@ -174,7 +179,7 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 		}
 		const targets = visualTargets(question.body);
 		const permissionOf = permissionsLookedUpOnce(tick.gh, question.repository);
-		const comments = readComments(tick.gh, question.repository, question.issue);
+		const comments = commentsOn(tick, question.repository, question.issue);
 		const inputs = comments.filter((each) => inputKindOf(each, permissionOf) !== undefined);
 		const composed = composedBody(verdict, { inputs, targets, commit });
 		if ("refused" in composed) {
@@ -237,6 +242,7 @@ function tickOf(watch: WatchParts, program: Tick["program"], config: MachineConf
 		watch,
 		program,
 		gh: withToken(program(GH), owner.token),
+		owners: config.taskOwnerIds,
 		places: dutyPlacesOf(watch),
 		writer: botLoginOf(slug),
 		runsRoot: places.runs,
