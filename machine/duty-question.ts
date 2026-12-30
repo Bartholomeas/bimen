@@ -68,7 +68,7 @@ Call the decide tool once, with "reason" as one or two plain sentences for the o
 function evidenceOf({ repository, comment, comments }: Question, writer: string, runsRoot: string): string[] {
 	const run = runMarkOf(comment.body)?.run ?? marksIn(comments, writer).at(-1)?.mark.run;
 	const work = run === undefined ? undefined : runFolderOf(runsRoot, runFolderName(repository, run)).work;
-	return work !== undefined && existsSync(work) ? [work] : [];
+	return work === undefined ? [] : [join(work, "code"), join(work, "tmp")].filter((folder) => existsSync(folder));
 }
 
 function threadOf({ comments, inputs }: Question): string {
