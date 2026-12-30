@@ -172,10 +172,34 @@ test("three correction rounds, no repeat charge for one SHA, private escalation"
 		const result: Decision = await review({});
 		assert.equal(result.kind, i === 3 ? "blocked" : "retry");
 		assert.deepEqual(await review({}), result);
-		assert.equal(calls, i + 1);
+		assert.equal(calls, 2 * (i + 1));
 		assert.equal(result.message.includes("Move toolbar"), i < 3);
 	}
 	assert.match(readFileSync(f.record.path("visual-blocker.txt"), "utf8"), /Move toolbar/);
+});
+
+test("only a difference that a second look confirms asks for changes, with the findings of that look", async () => {
+	for (const second of ["pass", "changes", "blocked"] as const) {
+		const f = fixture(`${design}\nVisual reference: prototype.html`);
+		f.capture();
+		f.capture(f.base, 2);
+		const looks = [
+			{ verdict: "pass", findings: "" },
+			{ verdict: "changes", findings: "First look" },
+			{ verdict: second, findings: second === "pass" ? "" : "Second look" },
+		] as const;
+		const seen: string[] = [];
+		const review = visualReviewFor(f.record, f.code, async (_session, _reference, actual) => {
+			seen.push(actual.toString());
+			return looks[seen.length - 1] ?? assert.fail("One look too many");
+		});
+		assert.ok(review);
+		const result = await review({});
+		assert.equal(result.kind, { pass: "pass", changes: "retry", blocked: "blocked" }[second]);
+		assert.deepEqual(seen, ["capture 1", "capture 2", "capture 2"]);
+		assert.doesNotMatch(result.message, /First look/);
+		assert.equal(result.message.includes("Target 2: Second look"), second === "changes");
+	}
 });
 
 test("an attended builder with a plan has no visual tool or visual gate", async () => {

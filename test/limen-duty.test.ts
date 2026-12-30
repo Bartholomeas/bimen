@@ -107,12 +107,12 @@ for (const [name, verdict] of [
 	});
 }
 
-test("the visual approval of the commit in the question is posted without another word", async () => {
+test("the visual approval of the commit in the question is posted with only the signature of the duty agent", async () => {
 	const world = dutyWorld();
 	world.ask("Accept?", markLine);
 	world.decides(() => ({ choice: "accept-visual", commit: COMMIT, reason: "It holds up.", touches: [] }));
 	assert.equal((await world.tick()).code, 0);
-	assert.deepEqual(world.posts, [`Accept visual ${COMMIT}`]);
+	assert.deepEqual(world.posts, [`Accept visual ${COMMIT}\n\nDecided by the duty agent on the owner's behalf.`]);
 });
 
 test("new visual exceptions keep the ones that the owner accepted, also during the decision", async () => {
@@ -132,7 +132,9 @@ test("new visual exceptions keep the ones that the owner accepted, also during t
 	});
 	const { code, shown } = await world.tick();
 	assert.equal(code, 0, shown);
-	assert.deepEqual(world.posts, ["Visual exceptions\n- docs/home.png: Other photo.\n- docs/menu.png: Wider menu."]);
+	assert.deepEqual(world.posts, [
+		"Visual exceptions\n- docs/home.png: Other photo.\n- docs/menu.png: Wider menu.\n\nDecided by the duty agent on the owner's behalf.",
+	]);
 });
 
 test("with a pinned owner an edited comment is no owner input, as for the watch", async () => {
@@ -156,7 +158,9 @@ test("with a pinned owner an edited comment is no owner input, as for the watch"
 	});
 	const { code, shown } = await world.tick();
 	assert.equal(code, 0, shown);
-	assert.deepEqual(world.posts, ["Visual exceptions\n- docs/home.png: Kept photo.\n- docs/menu.png: Wider menu."]);
+	assert.deepEqual(world.posts, [
+		"Visual exceptions\n- docs/home.png: Kept photo.\n- docs/menu.png: Wider menu.\n\nDecided by the duty agent on the owner's behalf.",
+	]);
 	assert.equal((await world.tick()).code, 0);
 	assert.equal((await world.status()).decisions[0].state, "answered");
 });

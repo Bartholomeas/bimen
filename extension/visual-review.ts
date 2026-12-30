@@ -66,21 +66,40 @@ async function readPair({ root, plan }: Review, head: string, number: number) {
 	return { reference, actual };
 }
 
+async function judgePair(
+	{ record, plan, assess }: Review,
+	head: string,
+	number: number,
+	pair: { reference: Buffer; actual: Buffer },
+	session: object,
+	stop: AbortSignal,
+): Promise<Assessment> {
+	const approved = plan.exceptions?.find(({ target }) => target === plan.targets[number - 1])?.difference;
+	const judge = async () => {
+		stop.throwIfAborted();
+		const result = await assess(session, pair.reference, pair.actual, stop, approved, plan.rules);
+		stop.throwIfAborted();
+		record.log(`visual target ${number} ${head} ${result.verdict}`);
+		return result;
+	};
+	const first = await judge();
+	return first.verdict === "changes" ? judge() : first;
+}
+
 async function compareTargets(
 	review: Review,
 	head: string,
 	session: object,
 	stop: AbortSignal,
 ): Promise<Decision | string[]> {
-	const { record, plan, root, missing, assess } = review;
+	const { record, plan, root, missing } = review;
 	const folder = visualFolder(head);
 	const findings: string[] = [];
 	for (let number = 1; number <= plan.targets.length; number++) {
 		const dir = join(root, folder, String(number));
-		let reference: Buffer;
-		let actual: Buffer;
+		let pair: Awaited<ReturnType<typeof readPair>>;
 		try {
-			({ reference, actual } = await readPair(review, head, number));
+			pair = await readPair(review, head, number);
 		} catch {
 			const failures = (missing.get(dir) ?? 0) + 1;
 			missing.set(dir, failures);
@@ -91,17 +110,13 @@ async function compareTargets(
 		}
 		let result: Assessment;
 		try {
-			stop.throwIfAborted();
-			const approved = plan.exceptions?.find(({ target }) => target === plan.targets[number - 1]);
-			result = await assess(session, reference, actual, stop, approved?.difference, plan.rules);
-			stop.throwIfAborted();
+			result = await judgePair(review, head, number, pair, session, stop);
 		} catch {
 			return {
 				kind: "blocked",
 				message: `Visual review unavailable for target ${number}. Check the image model and timeout. Evidence: ${folder}/${number}.`,
 			};
 		}
-		record.log(`visual target ${number} ${head} ${result.verdict}`);
 		if (result.verdict === "blocked") {
 			record.replaceWhole("visual-blocker.txt", result.findings);
 			return {
@@ -109,7 +124,7 @@ async function compareTargets(
 				message: `Cannot compare visual target ${number} at ${head}. Check the design and image provider. Details in the private run record (visual-blocker.txt).`,
 			};
 		}
-		saveVisualPair(record, head, number, reference, actual, result.findings);
+		saveVisualPair(record, head, number, pair.reference, pair.actual, result.findings);
 		if (result.verdict === "changes") {
 			findings.push(`Target ${number}: ${result.findings}`);
 		}
@@ -119,6 +134,8 @@ async function compareTargets(
 
 function changes(review: Review, attempts: Map<string, Decision>, head: string, findings: string[]): Decision {
 	const { record, plan } = review;
+	writeVisualReport(record, [...attempts.keys(), head], plan.targets.length);
+	record.replaceWhole(VISUAL_DECISION, visualDecision(plan, head));
 	if (attempts.size < REPAIRS && !plan.rejected) {
 		return {
 			kind: "retry",
@@ -126,8 +143,6 @@ function changes(review: Review, attempts: Map<string, Decision>, head: string, 
 		};
 	}
 	record.replaceWhole("visual-blocker.txt", findings.join("\n"));
-	writeVisualReport(record, [...attempts.keys(), head], plan.targets.length);
-	record.replaceWhole(VISUAL_DECISION, visualDecision(plan, head));
 	return {
 		kind: "blocked",
 		message: [

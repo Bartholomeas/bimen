@@ -1,4 +1,5 @@
 import { isRecord } from "../apps/api.ts";
+import { signedByTheDutyAgent } from "../github/answers.ts";
 import type { CommentOnGitHub } from "../github/comments.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import { visualExceptions } from "../host/visual-approval.ts";
@@ -21,7 +22,6 @@ export type AnswerFacts = {
 type Composed = { readonly body: string } | { readonly refused: string };
 
 const MOST_LETTERS_OF_AN_ANSWER = 10_000;
-const LAST_LINE_OF_AN_ANSWER = "Decided by the duty agent on the owner's behalf.";
 const ID_OF_THE_COMMENT_TO_POST = -1;
 
 const textOf = (value: unknown) => (typeof value === "string" ? value.trim() : "");
@@ -74,7 +74,7 @@ function composedAnswer(text: string): Composed {
 	if (/^(visual exceptions|accept visual)\b/i.test(text)) {
 		return { refused: "A visual decision needs its own choice, not the text of an answer." };
 	}
-	return { body: `${withoutSecrets(text)}\n\n${LAST_LINE_OF_AN_ANSWER}` };
+	return { body: signedByTheDutyAgent(withoutSecrets(text)) };
 }
 
 export const currentExceptions = ({ inputs, targets }: Pick<AnswerFacts, "inputs" | "targets">) =>
@@ -92,7 +92,7 @@ function composedExceptions(entries: readonly VisualException[], facts: AnswerFa
 		const difference = listed.get(target);
 		return difference === undefined ? [] : [`- ${target}: ${difference}`];
 	});
-	const body = ["Visual exceptions", ...lines].join("\n");
+	const body = signedByTheDutyAgent(["Visual exceptions", ...lines].join("\n"));
 	const posted = { id: ID_OF_THE_COMMENT_TO_POST, body, at: Number.MAX_SAFE_INTEGER, login: "", isBot: false };
 	const { rejected } = visualExceptions({ comments: [posted], texts: { has: () => true } }, facts.targets);
 	return rejected === undefined ? { body } : { refused: `The list of visual exceptions is invalid: ${rejected}.` };
@@ -106,6 +106,6 @@ export function composedBody(verdict: Exclude<Verdict, { choice: "owner" }>, fac
 		return composedExceptions(verdict.entries, facts);
 	}
 	return facts.commit !== null && verdict.commit === facts.commit
-		? { body: `Accept visual ${facts.commit}` }
+		? { body: signedByTheDutyAgent(`Accept visual ${facts.commit}`) }
 		: { refused: "Only the commit that the question names can be accepted." };
 }

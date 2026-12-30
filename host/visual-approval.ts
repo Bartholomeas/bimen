@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inPrivateRecord } from "../extension/record.ts";
 import { VISUAL_DECISION, type VisualPlan, visualDecision } from "../extension/visual-plan.ts";
-import { asksTheOwner } from "../github/answers.ts";
+import { asksTheOwner, withoutTheDutySignature } from "../github/answers.ts";
 import { sameName } from "../github/names.ts";
 import type { IssueRead } from "../github/read.ts";
 import { latestPublishedBuilderEnd } from "./previous-handoff.ts";
@@ -17,7 +17,7 @@ export function visualExceptions(
 ): Pick<VisualPlan, "exceptions" | "rejected"> {
 	const lines = read.comments
 		.filter((comment) => read.texts.has(`comment-${comment.id}`))
-		.map((comment) => comment.body.trim().split(/\r?\n/))
+		.map((comment) => withoutTheDutySignature(comment.body).split(/\r?\n/))
 		.findLast(([header = ""]) => EXCEPTIONS.test(header.trimEnd()));
 	if (EXCEPTIONS.exec(lines?.[0]?.trimEnd() ?? "")?.[1]) {
 		return { rejected: "the list now covers the whole issue, so its first line must be written without a commit" };
@@ -80,7 +80,10 @@ export function acceptedVisualHead(
 		return;
 	}
 	const answer = read.comments.findLast((c) => c.at > end.at && read.texts.has(`comment-${c.id}`));
-	if (!answer || !read.texts.get(`comment-${answer.id}`)?.answer || answer.body.trim() !== `Accept visual ${head}`) {
+	if (!answer || !read.texts.get(`comment-${answer.id}`)?.answer) {
+		return;
+	}
+	if (withoutTheDutySignature(answer.body) !== `Accept visual ${head}`) {
 		return;
 	}
 	const folder = runFolderOf(host.runsRoot, runFolderName(host.repository, end.mark.run));

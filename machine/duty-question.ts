@@ -60,7 +60,7 @@ Leave "touches" empty when none applies. A decision that touches any of them goe
 Call the decide tool once, with "reason" as one or two plain sentences for the owner and one choice:
 
 - answer: "text" is the reply to the builder, in English. State the decision first, then what to do. Do not grant more than the question needs.
-- visual-exceptions: "entries" lists each visual target whose difference from the design you accept, with that difference. Use the exact target names. Choose this only after you compared the captures yourself. Existing exceptions stay.
+- visual-exceptions: "entries" lists each visual target whose difference from the design you accept, with that difference. Use the exact target names. Name the region and what may differ there, such as its contrast or line weight, and what must still match. Leave out words of degree such as "faint" or "slight": the reviewer reads them as a limit and rejects the same difference again. Choose this only after you compared the captures yourself. Existing exceptions stay.
 - accept-visual: "commit" is the commit in question.json. Choose this only when the question asks for a visual approval of that commit and the captures hold up.
 - owner: only the owner can decide, for a reason named under "touches" or because the evidence needed is missing.
 `;

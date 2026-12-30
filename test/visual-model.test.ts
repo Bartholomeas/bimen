@@ -11,15 +11,13 @@ import { assessVisualPair } from "../extension/visual-model.ts";
 import { prepareVisualReview } from "../extension/visual-plan.ts";
 import { LINE_OF_A_QUESTION_TO_THE_OWNER } from "../github/answers.ts";
 import { type Handoff, readHandoff } from "../github/handoff.ts";
-import { endsWithAQuestionToTheOwner, planPublication } from "../github/publication.ts";
-import { commentInputs } from "../github/read.ts";
-import { marksIn } from "../github/run-mark.ts";
-import { loadTemplates } from "../github/templates.ts";
+import { endsWithAQuestionToTheOwner } from "../github/publication.ts";
 import { runFolderName } from "../host/run-folder.ts";
 import { acceptedVisualHead, visualApprovals } from "../host/visual-approval.ts";
 import { IDENTITY } from "./repository-templates.ts";
 import { gitFolder, runOnRealFilesAndGit } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
+import { markAuthor, origin, publishedBlock, replies, repository } from "./visual-owner.ts";
 
 const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1]);
 const JPEG = Buffer.from([255, 216, 255, 224, 2]);
@@ -72,15 +70,6 @@ const session = () => ({
 const stop = () => new AbortController().signal;
 const message = (text: string, stopReason = "stop") => ({ stopReason, content: [{ type: "text", text }] });
 
-const repository = "octo/alpha";
-const markAuthor = "builder[bot]";
-const origin = {
-	run: "alpha-44-builder-1",
-	role: "builder",
-	sandbox: "none",
-	machine: "test",
-	model: "offline",
-} as const;
 const ticket = "Visual reference: target.png";
 const enabled = "<!-- limen:visual-review -->";
 const handoff = { outcome: "ready", summary: "Implemented" };
@@ -91,49 +80,11 @@ const pixel = Buffer.from(
 
 function publishedQuestion(result: Handoff, commit: string, base: string) {
 	assert.ok(endsWithAQuestionToTheOwner(result));
-	const [step] = planPublication(loadTemplates(), result, {
-		repository,
-		issue: { number: 44, title: "Test account view" },
-		origin,
-		commit,
-		baseCommit: base,
-		code: { repository, head: "limen/44", base: "main" },
-		mark: {
-			run: origin.run,
-			role: origin.role,
-			machine: origin.machine,
-			state: "ended",
-			outcome: "blocked",
-			sawUpTo: 1,
-			lastSeen: 2,
-			endedAt: 3,
-		},
-		questionToTheOwner: [LINE_OF_A_QUESTION_TO_THE_OWNER],
-	});
-	assert.ok(step?.kind === "comment");
-	assert.ok(step.body.includes(`Accept visual ${commit}`));
-	assert.match(step.body, /\?[\s\S]*visual-report\.html[\s\S]*Iterate visual/);
-	assert.doesNotMatch(step.body, /private observation|synthetic-key/);
-	return step.body;
-}
-
-function replies(question: string, answers: string[], permission = "write") {
-	const comments = [
-		{ id: 1, body: question, at: 4, login: markAuthor, isBot: true },
-		...answers.map((body, i) => ({ id: i + 2, body, at: 5 + i, login: "person", isBot: false })),
-	];
-	const { texts } = commentInputs(
-		() => ({ status: 0, stdout: JSON.stringify({ permission }), stderr: "" }),
-		repository,
-		comments,
-		markAuthor,
-	);
-	return {
-		issue: { number: 44 },
-		comments,
-		marks: marksIn(comments, markAuthor),
-		texts: new Map(texts.map((t) => [t.id, t])),
-	};
+	const body = publishedBlock(result, commit, base);
+	assert.ok(body.includes(`Accept visual ${commit}`));
+	assert.match(body, /\?[\s\S]*visual-report\.html[\s\S]*Iterate visual/);
+	assert.doesNotMatch(body, /private observation|synthetic-key/);
+	return body;
 }
 
 function visualTask(extraReference?: string) {
@@ -187,7 +138,7 @@ async function rejectFour(task: ReturnType<typeof visualTask>) {
 			assert.match(result.content[0]?.text ?? "", /private observation/);
 		}
 	}
-	assert.equal(calls, 4);
+	assert.equal(calls, 8);
 	assert.equal(run.session.shutdowns, 1);
 	assert.match(readFileSync(record.path("visual-report.html"), "utf8"), /private observation/);
 	const question = publishedQuestion(readHandoff(readFileSync(record.path(RESULT_FILE), "utf8")), head, base);
@@ -220,7 +171,6 @@ test("only an authorized answer to the recorded visual question accepts this exa
 		assert.equal(acceptedVisualHead(host, other, head, plan), undefined);
 	}
 	assert.equal(acceptedVisualHead(host, read, head, { ...plan, targets: ["changed.png"] }), undefined);
-	assert.equal(acceptedVisualHead(host, read, head, { ...plan, base: head }), undefined);
 	assert.equal(acceptedVisualHead(host, read, base, plan), undefined);
 	const exceptions = [{ target: "target.png", difference: "Wider gap" }];
 	const changedSince = replies(question, ["Visual exceptions\n- target.png: Wider gap", accept]);
@@ -307,7 +257,7 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 	const finish = run.session.tools.get("finish");
 	assert.ok(finish);
 	const result = await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
-	assert.deepEqual(scoped, [true, false]);
+	assert.deepEqual(scoped, [true, false, false]);
 	assert.match(result.content[0]?.text ?? "", /other screen has the wrong heading/);
 	assert.ok(!result.terminate);
 
@@ -317,7 +267,7 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 	writeFileSync(join(other, "actual.png"), pixel);
 	writeFileSync(join(other, "head.txt"), next);
 	await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
-	assert.deepEqual(scoped, [true, false, true, false]);
+	assert.deepEqual(scoped, [true, false, false, true, false, false]);
 });
 
 test("the visual rules of the project reach the reviewer for every target, and other project text does not", async () => {

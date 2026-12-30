@@ -10,6 +10,17 @@ import type { TemplateFiles } from "./templates.ts";
 
 export const LINE_OF_A_QUESTION_TO_THE_OWNER = "<!-- limen-owner-needed -->";
 
+const SIGNATURE_OF_THE_DUTY_AGENT = "Decided by the duty agent on the owner's behalf.";
+
+export const signedByTheDutyAgent = (text: string) => `${text}\n\n${SIGNATURE_OF_THE_DUTY_AGENT}`;
+
+export function withoutTheDutySignature(body: string): string {
+	const text = body.trim();
+	return text.endsWith(`\n${SIGNATURE_OF_THE_DUTY_AGENT}`)
+		? text.slice(0, -SIGNATURE_OF_THE_DUTY_AGENT.length).trimEnd()
+		: text;
+}
+
 const holdsTheLine = (body: string, wanted: string) => body.split("\n").some((line) => line.trim() === wanted);
 
 export const asksTheOwner = (body: string) => holdsTheLine(body, LINE_OF_A_QUESTION_TO_THE_OWNER);
