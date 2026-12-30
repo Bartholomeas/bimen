@@ -12,15 +12,13 @@ import {
 	clockOf,
 	currentRunAccepted,
 	E2E_PROOF_MS,
+	type E2eNames,
 	type E2eProject,
 	type E2eScope,
+	e2eNames,
 	held,
 	knownReason,
 	LABEL_KEYS,
-	LEGACY_PREFIXES,
-	LEGACY_PROJECT,
-	MANAGED_PREFIXES,
-	MANAGED_PROJECT,
 	refuse,
 	rootInfo,
 	row,
@@ -43,27 +41,19 @@ function resourceProjectIds(labels: ReadonlyMap<string, string>): string[] {
 	return [...values];
 }
 
-function isCandidateProject(id: string, legacy: boolean): boolean {
-	if (MANAGED_PREFIXES.some((prefix) => id.startsWith(prefix))) {
-		return true;
-	}
-	if (legacy && LEGACY_PREFIXES.some((prefix) => id.startsWith(prefix))) {
-		return true;
-	}
-	if (id.startsWith("limen-bede-app-")) {
-		return true;
-	}
-	return false;
+function isCandidateProject(names: E2eNames | undefined, id: string, legacy: boolean): boolean {
+	return names !== undefined && (id.startsWith(names.candidatePrefix) || (legacy && names.legacy.test(id)));
 }
 
-function candidateProjects(inventory: Inventory, legacy: boolean): string[] {
+function candidateProjects(scope: E2eScope, inventory: Inventory, legacy: boolean): string[] {
+	const names = e2eNames(scope.pin.e2eRepository);
 	const ids = new Set<string>();
 	for (const resource of [...inventory.containers, ...inventory.networks, ...inventory.volumes]) {
 		for (const id of resourceProjectIds(resource.labels)) {
 			if (id.length > 255) {
 				refuse("inventory-limit");
 			}
-			if (isCandidateProject(id, legacy)) {
+			if (isCandidateProject(names, id, legacy)) {
 				ids.add(id);
 			}
 		}
@@ -286,8 +276,9 @@ export function evaluate(
 	expires: number,
 	includeProof: boolean,
 ): Evaluation {
-	if (!MANAGED_PROJECT.test(project)) {
-		if (LEGACY_PROJECT.test(project)) {
+	const names = e2eNames(scope.pin.e2eRepository);
+	if (!names?.managed.test(project)) {
+		if (names?.legacy.test(project)) {
 			return { result: row(project, null, "unverified", "legacy") };
 		}
 		return { result: row(project, null, "blocked", "invalid-project-name") };
@@ -345,7 +336,7 @@ export function e2eProjects(
 		rootInfo(scope);
 		const expires = now + E2E_PROOF_MS;
 		const inventory = readAll(openDocker(scope));
-		const projects = candidateProjects(inventory, legacy).map(
+		const projects = candidateProjects(scope, inventory, legacy).map(
 			(id) => evaluate(scope, id, inventory, expires, true).result,
 		);
 		return { projects };

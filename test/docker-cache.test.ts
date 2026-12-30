@@ -42,6 +42,7 @@ function fixture(t: TestContext) {
 		context: "fixture",
 		daemonId: "daemon-1",
 		socketPath: join(root, "fixture.sock"),
+		e2eRepository: "Bartholomeas/bede-app",
 		maintenanceScript,
 	};
 	let now = NOW;
@@ -123,7 +124,10 @@ printf '{"limitBytes":%s,%s\\n' "$limit" '${JSON.stringify(details).slice(1)}'
 
 function cacheConfig(root: string, pin: unknown) {
 	const config = join(root, "limen.json");
-	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { docker: pin } }));
+	writeFileSync(
+		config,
+		JSON.stringify({ repositories: ["octo/alpha", "bartholomeas/bede-app"], cleanup: { docker: pin } }),
+	);
 	return config;
 }
 
@@ -318,7 +322,7 @@ test("CLI status shows only private saved rows matching the pin; it never probes
 			}),
 			{ mode: 0o600 },
 		);
-	const config = cacheConfig(fx.root, fx.pin);
+	let config = cacheConfig(fx.root, fx.pin);
 	const status = () => {
 		const result = spawnSync(process.execPath, ["bin/limen.ts", "cleanup", "status", "--json"], {
 			cwd: CHECKOUT,
@@ -334,7 +338,26 @@ test("CLI status shows only private saved rows matching the pin; it never probes
 	assert.deepEqual(status(), []);
 	writeDedicated("daemon-1", { ...dedicated, usedBeforeBytes: 12 });
 	assert.deepEqual(status(), []);
+	writeDedicated("daemon-1", dedicated);
+	config = cacheConfig(fx.root, { ...fx.pin, e2eRepository: "octo/alpha" });
+	assert.deepEqual(status(), []);
+	config = cacheConfig(fx.root, { ...fx.pin, e2eRepository: undefined });
+	assert.deepEqual(status(), []);
 	assert.deepEqual(fx.commands(), []);
+});
+
+test("config refuses an unlisted E2E repository and automatic E2E cleanup without a repository", (t) => {
+	const fx = fixture(t);
+	const read = (pin: object) => readMachineConfig({ path: cacheConfig(fx.root, { ...fx.pin, ...pin }) });
+	assert.match(String(read({ e2eRepository: "octo/beta" })), /e2eRepository" names octo\/beta/);
+	for (const bad of ["alpha", "octo/a+b", "", null, ["octo/alpha"]]) {
+		assert.match(String(read({ e2eRepository: bad })), /cleanup\.docker\.e2eRepository" must be text/);
+	}
+	assert.match(String(read({ e2eRepository: undefined, reapE2E: true })), /reapE2E" needs the field/);
+	for (const pin of [{ reapE2E: true }, { e2eRepository: undefined }, { e2eRepository: undefined, reapE2E: false }]) {
+		const config = read(pin);
+		assert.ok(typeof config === "object", String(config));
+	}
 });
 
 test("config requires a positive safe integral byte limit and absolute script path", (t) => {

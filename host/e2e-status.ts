@@ -6,14 +6,15 @@ import { compareText } from "./e2e-inventory.ts";
 import {
 	CLEANUP_STATUS_FILE,
 	clockOf,
+	type E2eNames,
 	type E2eProject,
 	type E2eScope,
 	type E2eState,
+	e2eNames,
 	ensureChildDirectory,
 	hasControl,
 	held,
 	jsonObject,
-	MANAGED_PROJECT,
 	MOST_STATUS_BYTES,
 	MOST_STATUS_PROJECTS,
 	MOST_TEXT,
@@ -54,14 +55,14 @@ type SavedStatus = {
 	readonly projects: readonly SavedProject[];
 };
 
-function parseSavedProject(raw: unknown): SavedProject {
+function parseSavedProject(names: E2eNames | undefined, raw: unknown): SavedProject {
 	const value = jsonObject(raw, "status-invalid");
 	const keys = Object.keys(value);
 	if (keys.length !== 4 || !["id", "run", "state", "reason"].every((key) => Object.hasOwn(value, key))) {
 		refuse("status-invalid");
 	}
 	const id = value.id;
-	if (typeof id !== "string" || !MANAGED_PROJECT.test(id)) {
+	if (typeof id !== "string" || !names?.managed.test(id)) {
 		refuse("status-invalid");
 	}
 	const run = value.run;
@@ -105,10 +106,11 @@ function parseSavedStatus(scope: E2eScope, text: string): SavedStatus | undefine
 	if (!Array.isArray(value.projects) || value.projects.length > MOST_STATUS_PROJECTS) {
 		refuse("status-invalid");
 	}
+	const names = e2eNames(scope.pin.e2eRepository);
 	const projects: SavedProject[] = [];
 	const ids = new Set<string>();
 	for (const item of value.projects) {
-		const project = parseSavedProject(item);
+		const project = parseSavedProject(names, item);
 		if (ids.has(project.id)) {
 			refuse("status-invalid");
 		}

@@ -31,10 +31,9 @@ import {
 	E2E_PROOF_MS,
 	type E2eProject,
 	type E2eScope,
+	e2eNames,
 	held,
 	knownReason,
-	LEGACY_PROJECT,
-	MANAGED_PROJECT,
 	MOST_DELETE_BYTES,
 	PROOF,
 	REASON,
@@ -268,8 +267,12 @@ export function assessE2e(
 	if (isAutomatic && scope.pin.reapE2E !== true) {
 		return row(id, null, "unverified", "not-opted-in");
 	}
-	if (!MANAGED_PROJECT.test(id)) {
-		return row(id, null, "blocked", LEGACY_PROJECT.test(id) ? "legacy-excluded" : "invalid-project-name");
+	const names = e2eNames(scope.pin.e2eRepository);
+	if (!names) {
+		return row(id, null, "blocked", "repository-not-configured");
+	}
+	if (!names.managed.test(id)) {
+		return row(id, null, "blocked", names.legacy.test(id) ? "legacy-excluded" : "invalid-project-name");
 	}
 	if (!held(scope)) {
 		return row(id, null, "blocked", "request-expired-or-lock-lost");

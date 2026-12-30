@@ -9,7 +9,6 @@ import type { E2eScope } from "./e2e-state.ts";
 import { privateFolder } from "./private-inventory.ts";
 import { type CleanupScope, cleanupRunRepository } from "./retirement-record.ts";
 
-const BEDE = "bartholomeas/bede-app";
 const ownerOf = (hostName: string, root: string) => `${hostName}:${hash("sha256", root)}`;
 
 function clientDirectory(home: string) {
@@ -28,7 +27,8 @@ export function e2eScope(scope: CleanupScope, config: MachineConfig, host: Docke
 	if (!pin) {
 		return undefined;
 	}
-	const allowed = config.repositories.some((repository) => repository.toLowerCase() === BEDE);
+	const served = pin.e2eRepository?.toLowerCase();
+	const allowed = served !== undefined && config.repositories.some((name) => name.toLowerCase() === served);
 	const { root, key, now, held } = scope;
 	return {
 		root,
@@ -40,12 +40,12 @@ export function e2eScope(scope: CleanupScope, config: MachineConfig, host: Docke
 		clientDir: clientDirectory(host.home),
 		writableFolders: config.writableFolders ?? [],
 		rootOwnedCacheInstall: (config.sandbox ?? sandboxOfThePlatform(scope.platform)) === NO_SANDBOX,
-		acceptsRun: (id) => allowed && cleanupRunRepository(root, id)?.toLowerCase() === BEDE,
+		acceptsRun: (id) => allowed && cleanupRunRepository(root, id)?.toLowerCase() === served,
 	};
 }
 
 export function managedE2eEnvironment(pin: DockerPin | undefined, repository: string, root: string, host: DockerHost) {
-	if (!pin?.reapE2E || repository.toLowerCase() !== BEDE) {
+	if (!pin?.reapE2E || repository.toLowerCase() !== pin.e2eRepository?.toLowerCase()) {
 		return undefined;
 	}
 	return (run: string, sandbox: string, shared: string | undefined): ManagedE2eEnvironment | undefined => {

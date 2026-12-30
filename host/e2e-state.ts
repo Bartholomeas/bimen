@@ -33,14 +33,29 @@ export const MOST_LABEL_VALUE = 4096;
 
 export const MOST_TEXT = 512;
 
-export const MANAGED_PROJECT =
-	/^limen-bede-app-(?:e2e|stripe-smoke)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export type E2eNames = {
+	readonly managed: RegExp;
+	readonly legacy: RegExp;
+	readonly candidatePrefix: string;
+	readonly builder: string;
+};
 
-export const LEGACY_PROJECT = /^bede-app-(?:e2e|stripe-smoke)-/;
-
-export const MANAGED_PREFIXES = ["limen-bede-app-e2e-", "limen-bede-app-stripe-smoke-"];
-
-export const LEGACY_PREFIXES = ["bede-app-e2e-", "bede-app-stripe-smoke-"];
+export function e2eNames(repository: string | undefined): E2eNames | undefined {
+	if (repository === undefined) {
+		return undefined;
+	}
+	const name = repository
+		.slice(repository.indexOf("/") + 1)
+		.toLowerCase()
+		.replaceAll(".", "-");
+	const uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+	return {
+		managed: new RegExp(`^limen-${name}-(?:e2e|stripe-smoke)-${uuid}$`),
+		legacy: new RegExp(`^${name}-(?:e2e|stripe-smoke)-`),
+		candidatePrefix: `limen-${name}-`,
+		builder: `${name}-e2e`,
+	};
+}
 
 export const FULL_ID = /^[0-9a-f]{64}$/;
 

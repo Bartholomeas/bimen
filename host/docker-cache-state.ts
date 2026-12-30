@@ -12,15 +12,13 @@ import {
 } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { SHARED_FOLDER_IN_THE_RUNS_FOLDER } from "../extension/sandbox-plan.ts";
-import { type E2eScope, SHARED_E2E_FOLDER } from "./e2e-state.ts";
+import { type E2eScope, e2eNames, SHARED_E2E_FOLDER } from "./e2e-state.ts";
 import { codeOf } from "./error-facts.ts";
 import { pinnedPrivateEntry, privateFolder, unchangedPrivateEntry } from "./private-inventory.ts";
 
 const DEFAULT_FILE = "cache-default.json";
 
 const DEDICATED_FILE = "cache-dedicated.json";
-
-const DEDICATED_BUILDER = "bede-app-e2e";
 
 const CACHE_STATES = ["skipped", "unknown", "within-budget", "over-budget", "target-reached", "measured"] as const;
 
@@ -262,7 +260,8 @@ export function savedDefault(scope: CacheScope): DockerCacheRow | undefined {
 
 export function savedDedicated(scope: CacheScope): DockerCacheRow | undefined {
 	try {
-		return readSaved(scope, join(sharedState(scope), DEDICATED_FILE), DEDICATED_BUILDER);
+		const names = e2eNames(scope.pin.e2eRepository);
+		return names && readSaved(scope, join(sharedState(scope), DEDICATED_FILE), names.builder);
 	} catch {}
 }
 

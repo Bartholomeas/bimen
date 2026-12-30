@@ -34,9 +34,12 @@ function readerOf(machine: typeof MAC = MAC) {
 test("managed E2E settings bind the actual run only in the host PID namespace", () => {
 	const root = realpathSync(tempFolderOfATest("limen-e2e-"));
 	const shared = join(root, ".shared");
-	const pin = { context: "fixture", daemonId: "fixture-id", socketPath: join(root, "docker.sock"), reapE2E: true };
+	const unnamed = { context: "fixture", daemonId: "fixture-id", socketPath: join(root, "docker.sock"), reapE2E: true };
+	const pin = { ...unnamed, e2eRepository: "bartholomeas/Bede-App" };
 	const host = { home: root, hostName: "fixture" };
 	assert.equal(managedE2eEnvironment(pin, "o/r", root, host), undefined);
+	assert.equal(managedE2eEnvironment(pin, "other/bede-app", root, host), undefined);
+	assert.equal(managedE2eEnvironment(unnamed, "Bartholomeas/bede-app", root, host), undefined);
 	assert.equal(managedE2eEnvironment({ ...pin, reapE2E: false }, "Bartholomeas/bede-app", root, host), undefined);
 	const managed = managedE2eEnvironment(pin, "Bartholomeas/bede-app", root, host);
 	assert.ok(managed);

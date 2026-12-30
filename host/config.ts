@@ -84,11 +84,12 @@ function taskOwners(value: unknown, repositories: readonly string[]) {
 	);
 }
 
-function cleanupDockerAt(value: unknown): DockerPin {
+function cleanupDockerAt(value: unknown, repositories: readonly string[]): DockerPin {
 	const fields = objectAt(value, "cleanup.docker", [
 		"context",
 		"socketPath",
 		"daemonId",
+		"e2eRepository",
 		"reapE2E",
 		"defaultCacheMaxBytes",
 		"maintenanceScript",
@@ -96,10 +97,19 @@ function cleanupDockerAt(value: unknown): DockerPin {
 	if ("reapE2E" in fields && typeof fields.reapE2E !== "boolean") {
 		throw wrong("cleanup.docker.reapE2E", "must be a boolean");
 	}
+	if (fields.reapE2E === true && !("e2eRepository" in fields)) {
+		throw wrong("cleanup.docker.reapE2E", 'needs the field "cleanup.docker.e2eRepository"');
+	}
+	const e2eRepository = () => {
+		const name = textAt(fields.e2eRepository, "cleanup.docker.e2eRepository", REPOSITORY_NAME);
+		listedAt([name], "cleanup.docker.e2eRepository", repositories);
+		return name;
+	};
 	return {
 		context: textAt(fields.context, "cleanup.docker.context", /^[A-Za-z0-9][A-Za-z0-9_.-]*$/),
 		socketPath: absolutePathAt(fields.socketPath, "cleanup.docker.socketPath"),
 		daemonId: textAt(fields.daemonId, "cleanup.docker.daemonId", /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/),
+		...("e2eRepository" in fields ? { e2eRepository: e2eRepository() } : {}),
 		...(typeof fields.reapE2E === "boolean" ? { reapE2E: fields.reapE2E } : {}),
 		...("defaultCacheMaxBytes" in fields
 			? { defaultCacheMaxBytes: wholeNumberAbove0(fields.defaultCacheMaxBytes, "cleanup.docker.defaultCacheMaxBytes") }
@@ -110,14 +120,14 @@ function cleanupDockerAt(value: unknown): DockerPin {
 	};
 }
 
-function cleanupAt(value: unknown): NonNullable<MachineConfig["cleanup"]> {
+function cleanupAt(value: unknown, repositories: readonly string[]): NonNullable<MachineConfig["cleanup"]> {
 	const fields = objectAt(value, "cleanup", ["work", "docker"]);
 	if ("work" in fields && typeof fields.work !== "boolean") {
 		throw wrong("cleanup.work", "must be a boolean");
 	}
 	return {
 		...(typeof fields.work === "boolean" ? { work: fields.work } : {}),
-		...("docker" in fields ? { docker: cleanupDockerAt(fields.docker) } : {}),
+		...("docker" in fields ? { docker: cleanupDockerAt(fields.docker, repositories) } : {}),
 	};
 }
 
@@ -181,7 +191,7 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
 		engine,
 		...(engines ? { engines } : {}),
-		...("cleanup" in top ? { cleanup: cleanupAt(top.cleanup) } : {}),
+		...("cleanup" in top ? { cleanup: cleanupAt(top.cleanup, repositories) } : {}),
 		...sandbox,
 		...("references" in top ? { references: grantsOf(top.references, repositories) } : {}),
 		...("knowledge" in top ? { knowledge: grantsOf(top.knowledge, repositories, "knowledge") } : {}),

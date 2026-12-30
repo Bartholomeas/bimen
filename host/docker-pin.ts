@@ -6,6 +6,7 @@ export type DockerPin = {
 	readonly context: string;
 	readonly socketPath: string;
 	readonly daemonId: string;
+	readonly e2eRepository?: string;
 	readonly reapE2E?: boolean;
 	readonly defaultCacheMaxBytes?: number;
 	readonly maintenanceScript?: string;

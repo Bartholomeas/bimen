@@ -15,12 +15,16 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import type { MachineConfig } from "../host/config.ts";
+import { e2eScope } from "../host/docker-cleanup-scope.ts";
 import { assessE2e } from "../host/e2e-cleanup.ts";
 import type { E2eRegistration } from "../host/e2e-registration.ts";
 import { e2eProjects as inventoryOf } from "../host/e2e-snapshot.ts";
-import { CLEANUP_STATUS_FILE, E2E_PROOF_MS, type E2eScope } from "../host/e2e-state.ts";
+import { CLEANUP_STATUS_FILE, E2E_PROOF_MS, type E2eScope, e2eNames } from "../host/e2e-state.ts";
 import { e2eStatus } from "../host/e2e-status.ts";
 import type { Answer, Call, Exec } from "../host/exec.ts";
+import { putRun } from "./runs-world.ts";
+import { tempFolderOfATest } from "./temp-folder.ts";
 
 const UUID = "00000000-0000-4000-8000-000000000001";
 const PROJECT = `limen-bede-app-e2e-${UUID}`;
@@ -319,6 +323,7 @@ async function fixture(options: { reapE2E?: boolean } = {}): Promise<Fixture> {
 			context: CONTEXT,
 			socketPath: socket,
 			daemonId: DAEMON_ID,
+			e2eRepository: "Bartholomeas/bede-app",
 			...(options.reapE2E ? { reapE2E: true } : {}),
 		},
 		clientDir,
@@ -820,6 +825,56 @@ test("legacy projects are previewable only with legacy mode and never eligible f
 	);
 });
 
+test("the names of bede-app stay the ones its runner writes, and each repository gets its own", () => {
+	const bede = e2eNames("Bartholomeas/bede-app");
+	assert.ok(bede);
+	assert.equal(
+		bede.managed.source,
+		"^limen-bede-app-(?:e2e|stripe-smoke)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+	);
+	assert.equal(bede.legacy.source, "^bede-app-(?:e2e|stripe-smoke)-");
+	assert.equal(bede.candidatePrefix, "limen-bede-app-");
+	assert.equal(bede.builder, "bede-app-e2e");
+
+	const dotted = e2eNames("octo/My.Site_2");
+	assert.ok(dotted);
+	assert.ok(dotted.managed.test(`limen-my-site_2-e2e-${UUID}`));
+	assert.equal(dotted.managed.test(`limen-myxsite_2-e2e-${UUID}`), false);
+	assert.equal(dotted.managed.test(PROJECT), false);
+	assert.equal(e2eNames("octo/bede")?.managed.test(PROJECT), false);
+	assert.equal(e2eNames(undefined), undefined);
+});
+
+test("a missing or different E2E repository hides the project and removes nothing", async (t) => {
+	await withFixture(
+		t,
+		(fx) => {
+			const reg = registration();
+			fx.writeRegistration(reg);
+			fx.docker.addProject(reg);
+			const proof = previewProof(fx);
+			const { e2eRepository: _, ...unnamed } = fx.scope.pin;
+			for (const [pin, reason] of [
+				[unnamed, "repository-not-configured"],
+				[{ ...unnamed, e2eRepository: "octo/alpha" }, "invalid-project-name"],
+			] as const) {
+				const scope = { ...fx.scope, pin };
+				assert.deepEqual(e2eProjects(scope, true), []);
+				for (const mode of ["automatic", { proof }] as const) {
+					const refused = assessE2e(scope, PROJECT, mode);
+					assert.deepEqual(refused, { id: PROJECT, run: null, state: "blocked", reason });
+				}
+			}
+			assert.equal(fx.docker.containers.size, 1);
+			assert.equal(fx.docker.networks.size, 1);
+			assert.equal(fx.docker.volumes.size, 1);
+			assert.ok(!fx.docker.calls.some((argv) => argv[0] === "rm" || argv[1] === "rm"));
+			assert.equal(assessE2e(fx.scope, PROJECT, "automatic").state, "removed");
+		},
+		{ reapE2E: true },
+	);
+});
+
 test("status is empty without a saved file and ignores malformed or mismatched status files", async (t) => {
 	await withFixture(t, (fx) => {
 		assert.deepEqual(e2eStatus(fx.scope), []);
@@ -849,6 +904,35 @@ test("status is empty without a saved file and ignores malformed or mismatched s
 		chmodSync(statusPath, 0o600);
 		assert.deepEqual(e2eStatus(fx.scope), []);
 	});
+});
+
+test("only runs of the configured and served repository can authorize a removal", () => {
+	const root = realpathSync(tempFolderOfATest("limen-e2e-scope-"));
+	const runOf = (repository: string) => putRun(root, { repository, issue: 7, started: NOW }, "scoped");
+	const own = runOf("Bartholomeas/bede-app");
+	const sameName = runOf("other/bede-app");
+	const alpha = runOf("octo/alpha");
+	const ids = [own, sameName, alpha, "bede-app-9-builder-1"];
+	const accepted = (repositories: readonly string[], e2eRepository?: string) => {
+		const docker = {
+			context: CONTEXT,
+			socketPath: "/var/run/docker.sock",
+			daemonId: DAEMON_ID,
+			...(e2eRepository === undefined ? {} : { e2eRepository }),
+		};
+		const scope = e2eScope(
+			{ root, platform: process.platform, key: SCOPE_KEY, now: () => NOW, held: () => true, host: () => undefined },
+			{ repositories, cleanup: { docker } } as unknown as MachineConfig,
+			{ hostName: "testhost", home: root },
+		);
+		assert.ok(scope);
+		return ids.filter((id) => scope.acceptsRun(id));
+	};
+	const all = ["Bartholomeas/bede-app", "other/bede-app", "octo/alpha"];
+	assert.deepEqual(accepted(all, "bartholomeas/bede-app"), [own]);
+	assert.deepEqual(accepted(all, "octo/alpha"), [alpha]);
+	assert.deepEqual(accepted(all), []);
+	assert.deepEqual(accepted(["octo/alpha"], "Bartholomeas/bede-app"), []);
 });
 
 test("preview distinguishes refused inventory from an empty daemon", async (t) => {
