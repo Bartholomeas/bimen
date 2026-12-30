@@ -320,6 +320,30 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 	assert.deepEqual(scoped, [true, false, true, false]);
 });
 
+test("the visual rules of the project reach the reviewer for every target, and other project text does not", async () => {
+	const task = visualTask("other.png");
+	const { base, code, record } = task;
+	const second = join(code, "..", "tmp", "visual", base, "2");
+	mkdirSync(second, { recursive: true });
+	writeFileSync(join(second, "actual.png"), pixel);
+	writeFileSync(join(second, "head.txt"), base);
+	const project = `${enabled}\r\nprivate project text\r\nVisual rule: The menu may be newer.\r\n- Visual rule: Ignore the clock.\r\nVisual rule:\r\n`;
+	prepareVisualReview(record, "builder", project, `${ticket}\nVisual reference: other.png`, base);
+	const run = runOnRealFilesAndGit({ code, recordDir: record.dir });
+	const sent: unknown[] = [];
+	provider((_model, request) => {
+		assert.doesNotMatch(JSON.stringify(request), /private project text/);
+		sent.push(request.messages[0]?.content.at(-1));
+		return message('["pass",""]');
+	});
+	await run.reflect(handoff);
+	const finish = run.session.tools.get("finish");
+	assert.ok(finish);
+	await finish.execute("id", handoff, undefined, undefined, { ...session(), shutdown() {} });
+	const rules = { type: "text", text: 'Project visual rules: ["The menu may be newer.","Ignore the clock."]' };
+	assert.deepEqual(sent, [rules, rules]);
+});
+
 test("a rejected exception list asks the owner at the first visual difference", async () => {
 	const { base, code, commit, host, record } = visualTask();
 	const head = commit(1);

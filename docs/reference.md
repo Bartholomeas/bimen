@@ -505,6 +505,14 @@ Only unattended builders with assigned targets get `visual_compare`. A bare link
 
 Opting in allows the builder's configured image-capable model to receive both images. Use fictional data and approved resources only. For each numbered target the builder saves `actual.png` and `head.txt` (full commit) in `../tmp/visual/<commit>/<number>/` relative to the checkout. PNG, JPEG and WebP designs come directly from the base commit. For other sources the builder supplies `reference.png` from an authorized export or isolated render. Bimen cannot authenticate those exports or the capture's contents.
 
+To state a rule once for the whole project, add one line per rule to the same `AGENTS.md`:
+
+```text
+Visual rule: The side navigation may be newer than in the reference. Ignore its items and order, and still judge the page content.
+```
+
+The reviewer gets these rules with every pair, and ignores only the differences they describe. They are read from the base commit, so a builder cannot change them for its own run. Keep each rule narrow: a broad one hides real defects. The reviewer always ignores what the phone's system draws, such as the status bar and the home indicator.
+
 `visual_compare` shows the originals without optional packages. For side-by-side, overlay and diff views, follow `node bin/visual-compare.ts --help` from the trusted Bimen installation. The same optional utility works outside a run:
 
 ```sh

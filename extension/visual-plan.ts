@@ -15,11 +15,13 @@ export function referenceSource(target: string) {
 
 const PLAN = "visual-plan.json";
 const ENABLED = "<!-- limen:visual-review -->";
+const RULE = /^[ \t]*(?:[-*][ \t]+)?Visual rule:[ \t]*(\S.*?)[ \t\r]*$/gm;
 const COMMIT = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
 type VisualException = { target: string; difference: string };
 export type VisualPlan = {
 	base: string;
 	targets: string[];
+	rules?: string[];
 	accepted?: string;
 	exceptions?: VisualException[];
 	rejected?: string;
@@ -44,7 +46,8 @@ export function prepareVisualReview(
 		return "";
 	}
 	const { accepted, exceptions, rejected } = approvals?.({ base, targets }) ?? {};
-	record.replaceWhole(PLAN, JSON.stringify({ base, targets, accepted, exceptions, rejected }));
+	const rules = Array.from(project.matchAll(RULE), ([, rule]) => rule);
+	record.replaceWhole(PLAN, JSON.stringify({ base, targets, rules, accepted, exceptions, rejected }));
 	return [
 		"",
 		"",
@@ -75,6 +78,9 @@ export function prepareVisualReview(
 	].join("\n");
 }
 
+const isListOfTexts = (value: unknown) =>
+	Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0);
+
 function validExceptions(exceptions: unknown, targets: string[]): boolean {
 	if (!Array.isArray(exceptions) || !exceptions.length) {
 		return false;
@@ -98,9 +104,9 @@ export function visualPlan(record: RunRecord): VisualPlan | undefined {
 	if (
 		!COMMIT.test(plan?.base) ||
 		(plan.accepted !== undefined && !COMMIT.test(plan.accepted)) ||
-		!Array.isArray(plan.targets) ||
+		!isListOfTexts(plan.targets) ||
 		!plan.targets.length ||
-		!plan.targets.every((item: unknown) => typeof item === "string" && item.length > 0) ||
+		(plan.rules !== undefined && !isListOfTexts(plan.rules)) ||
 		(plan.exceptions !== undefined && !validExceptions(plan.exceptions, plan.targets)) ||
 		(plan.rejected !== undefined && typeof plan.rejected !== "string")
 	) {

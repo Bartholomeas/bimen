@@ -93,7 +93,7 @@ async function compareTargets(
 		try {
 			stop.throwIfAborted();
 			const approved = plan.exceptions?.find(({ target }) => target === plan.targets[number - 1]);
-			result = await assess(session, reference, actual, stop, approved?.difference);
+			result = await assess(session, reference, actual, stop, approved?.difference, plan.rules);
 			stop.throwIfAborted();
 		} catch {
 			return {
