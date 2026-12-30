@@ -187,7 +187,7 @@ You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets 
 
 ### See what needs a decision
 
-Run `bimen doctor --inbox` for all configured repositories or `bimen doctor --inbox --repo octo/alpha` for one. Add `--json` for a private report. The oldest outstanding questions come first. The command reads GitHub.com using your existing `gh` login. It uses the configured builder App's identity to recognize questions, but it does not read the App's signing key or use its access in place of yours. It never runs an engine, posts an answer or changes a label. A comment on a held issue from an authorized account can release the hold and spend another attempt.
+Run `bimen doctor --inbox` for all configured repositories or `bimen doctor --inbox --repo octo/alpha` for one. Add `--json` for a private report. The oldest outstanding questions come first. The command reads GitHub.com using your existing `gh` login. It uses the configured builder App's identity to recognize questions, but it does not read the App's signing key or use its access in place of yours. It never runs an engine, posts an answer or changes a label. A comment on a held issue from an authorized account can release the hold and spend another attempt. With `taskOwnerIds` set, only an unedited comment of that owner counts as an answer.
 
 Follow the link to read the original question. The report shows a decision category, wait time, recorded attempt counts and the question's own commit when available. Reviewer attempts are not a count of rejections. An unconfirmed entry links only to the issue. No issue or comment prose is copied into the report.
 

@@ -161,6 +161,20 @@ test("with a pinned owner an edited comment is no owner input, as for the watch"
 	assert.equal((await world.status()).decisions[0].state, "answered");
 });
 
+for (const edited of [true, false]) {
+	test(`with a pinned owner ${edited ? "an edited" : "an original"} reply ${edited ? "leaves the question open" : "answers the question"}`, async () => {
+		const world = dutyWorld(undefined, { taskOwnerIds: { "team/ink": OWNER_ID } });
+		world.ask();
+		world.minute();
+		world.say("person", "Use blue.");
+		Object.assign(world.comments.at(-1) ?? {}, { edited });
+		world.decides(() => answerOf("Use green."));
+		const { code, shown } = await world.tick();
+		assert.equal(code, 0, shown);
+		assert.equal(world.posts.length, edited ? 1 : 0);
+	});
+}
+
 test("a visual exception for a target that the issue does not assign is refused", async () => {
 	const world = dutyWorld(visualBody);
 	world.ask();
