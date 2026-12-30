@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { mainOfCreate } from "../apps/create.ts";
 import { doctorCommand } from "../cli/doctor.ts";
+import { dutyAnswerCommand, dutyStatusCommand, dutySwitchCommand, dutyTickCommand } from "../cli/duty.ts";
 import { endCommand } from "../cli/end.ts";
 import { repoAddCommand } from "../cli/repo-add.ts";
 import { paint, say, type Terminal, write, writeHanging } from "../cli/terminal.ts";
@@ -80,6 +81,38 @@ export const COMMANDS: readonly Command[] = [
 		arguments: "<N|default> [--config <file>]",
 		summary: "Set or clear the persistent live worker target.",
 		run: (args, parts) => watchSlotsCommand(args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "duty-on",
+		summary: "Let the duty agent answer owner questions on this Mac.",
+		run: (args, parts) => dutySwitchCommand("on", args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "duty-off",
+		summary: "Stop the duty agent, including a decision in progress.",
+		run: (args, parts) => dutySwitchCommand("off", args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "duty-status",
+		arguments: "[--json]",
+		summary: "Show the duty agent and its decisions.",
+		run: (args, parts) => dutyStatusCommand(args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "duty-answer",
+		arguments: "<id> <text>",
+		summary: "Answer a question yourself or change a decision of the duty agent.",
+		run: (args, parts) => dutyAnswerCommand(args, parts),
+	},
+	{
+		name: "watch",
+		subcommand: "duty-tick",
+		summary: "Check once for owner questions and decide at most one.",
+		run: (args, parts) => dutyTickCommand(args, parts),
 	},
 	{
 		name: "cleanup",

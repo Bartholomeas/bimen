@@ -138,6 +138,9 @@ To stop new runs with no update, drain the machine by hand: `touch <runs folder>
 | `bimen watch pause [--config <file>]` | Pauses new starts on this machine. Current runs finish as usual. The pause survives a watch restart. |
 | `bimen watch resume [--config <file>]` | Clears the operator pause. A maintenance drain still blocks new runs. |
 | `bimen watch slots N [--config <file>]` | Sets a persistent target across all repositories, builders and reviewers on this machine. `0` stops new starts without cancelling work. `default` removes the override and restores the watch's startup limit. |
+| `bimen watch duty-on`, `bimen watch duty-off` | Starts or stops the [duty agent](#let-an-agent-answer-for-you) on this Mac. |
+| `bimen watch duty-status [--json]` | Shows whether the duty agent is on, its last check and its decisions. |
+| `bimen watch duty-answer <id> <text>` | Posts your own answer to a question, also after the duty agent decided. |
 | `bimen doctor [--repo <owner/name>] [--engine [<name>]] [--json]` | Checks this machine and its repositories. `--engine` asks the default engine and each [engine profile](#choose-an-engine-for-one-issue) one short question. `--engine <name>` asks only that profile. An engine check failure exits 1. |
 | `bimen doctor --setup` | [Preview the next setup step](setup/preview.md) offline. No changes or readiness check. |
 | `bimen doctor --inbox [--repo <owner/name>] [--json]` | Lists pending decisions, unclaimed issues, and legacy ref warnings. Reads GitHub but never answers. |
@@ -162,6 +165,25 @@ On GitHub:
 `bimen doctor --admission run:mac engine:deep effort:low` checks the labels you supply, not the issue or its parent. Include any inherited values yourself. Two effort labels return `conflicting-efforts`. An empty or unsupported value returns `unsupported-effort`.
 
 Use `bimen doctor --admission run:mac role:builder --json` before assigning work. Pass the proposed labels separately (up to 100). Omit `--json` for a short line. `served` (exit 0) means the local configuration on disk serves the place and any named engine profile. A stopped, held, unsupported, conflicting, missing or unserved request, or an unreadable configuration, exits 1. `unserved-engine` means this machine serves the place but does not define the profile. `conflicting-engines` means more than one `engine:` label. Bad command usage exits 2. A proposed `role:researcher` is unsupported. Do not remove it to get a builder: that changes the intended access. No issue is read or changed. This does not inspect the running watch, capacity, permissions or any other machine.
+
+### Let an agent answer for you
+
+On a Mac, `bimen watch duty-on` starts a duty agent that answers owner questions as you, with your `gh` login. launchd runs `bimen watch duty-tick` every minute, also after a restart. One check decides at most one question, oldest first. `bimen watch duty-off` also ends a decision in progress.
+
+You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets one argument, a private folder with `prompt.md`, `question.json`, `issue.md` and `thread.md`, and it must write `verdict.json` there within 20 minutes and exit 0. `question.json` lists the workspace of the run that asked when it is still on this machine. The question text and that workspace come from sandboxed runs, so give the agent no way to change anything and let it read only those folders.
+
+`verdict.json` holds `reason`, `touches`, `choice` and the field of that choice:
+
+| `choice` | Field | Posted |
+| --- | --- | --- |
+| `answer` | `text` | The text and a line that names the duty agent. |
+| `visual-exceptions` | `entries` with `target` and `difference` | The accepted list with these entries added. |
+| `accept-visual` | `commit` | `Accept visual <commit>`, only for the commit of the question. |
+| `owner` | none | Nothing. The question waits for you. |
+
+`touches` lists `data-loss`, `production`, `security` or `money`. Anything in it leaves the question to you. So do a merge by hand, a question that cannot be verified, two failed attempts and a fifth question on one issue within a day.
+
+`bimen watch duty-status` lists the decisions with their reasons, those waiting for you first. The journal is `~/.local/share/limen/duty/journal.jsonl`. To answer one yourself or change a decision, use `bimen watch duty-answer <id> <text>`. It posts a new comment, so it can start another attempt.
 
 ### See what needs a decision
 

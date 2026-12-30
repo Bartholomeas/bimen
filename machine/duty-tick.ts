@@ -1,0 +1,272 @@
+import { readStoredApps } from "../apps/config.ts";
+import { botLoginOf } from "../apps/token.ts";
+import { visualTargets } from "../extension/visual-targets.ts";
+import { newestQuestionToTheOwner } from "../github/answers.ts";
+import { fieldsOf, labelNamesOf, numberIn, parseJson, readPages, textIn, textOrEmpty } from "../github/api-json.ts";
+import { type CommentOnGitHub, inputKindOf, permissionsLookedUpOnce, readComments } from "../github/comments.ts";
+import { hasLabel, NEEDS_OWNER_LABEL, STOP_LABEL } from "../github/names.ts";
+import { withoutSecrets } from "../github/without-secrets.ts";
+import type { MachineConfig } from "../host/config.ts";
+import { messageOf } from "../host/error-facts.ts";
+import { type Exec, succeeded } from "../host/exec.ts";
+import { limenPlacesOf } from "../host/limen-home.ts";
+import type { WatchParts } from "../host/watch-hosts.ts";
+import { INVENTORY_CHANGED } from "./decision-inbox.ts";
+import { appendDecision, type Decision, dutyPlacesOf, readDecisions } from "./duty-journal.ts";
+import { type AgentFacts, askTheAgent, type Question } from "./duty-question.ts";
+import { composedBody } from "./duty-verdict.ts";
+import { inboxReport } from "./inbox-read.ts";
+import { readOwnerToken, withToken } from "./read-identity.ts";
+import { GH } from "./reading.ts";
+
+type Tick = AgentFacts & { readonly watch: WatchParts; readonly gh: Exec };
+type Change = Pick<Decision, "state"> & Partial<Decision>;
+
+const MOST_ATTEMPTS = 2;
+const MOST_ANSWERS_FOR_AN_ISSUE = 4;
+const MS_IN_A_DAY = 24 * 60 * 60 * 1000;
+const MOST_LETTERS_OF_A_SHOWN_QUESTION = 400;
+const OPEN_STATES = ["deciding", "failed", "for-owner"];
+
+const shownQuestion = (body: string) =>
+	withoutSecrets(body.replace(/<!--[\s\S]*?-->/g, "").trim()).slice(0, MOST_LETTERS_OF_A_SHOWN_QUESTION);
+
+export function postAnswer(gh: Exec, repository: string, issue: number, body: string) {
+	const argv = ["api", "--method", "POST", `repos/${repository}/issues/${issue}/comments`, "--input", "-"];
+	const what = "the answer to a question";
+	const answer = succeeded(gh({ argv, stdin: JSON.stringify({ body }) }), what);
+	return textIn(fieldsOf(parseJson(answer, what), what), "html_url", what);
+}
+
+const linkOf = (repository: string, issue: number, comment: number) =>
+	`https://github.com/${repository}/issues/${issue}#issuecomment-${comment}`;
+
+function firstDecisionOn({ repository, issue, title, comment }: Question): Omit<Decision, "state" | "at"> {
+	return {
+		id: comment.id,
+		repository,
+		issue,
+		title: withoutSecrets(title),
+		link: linkOf(repository, issue, comment.id),
+		question: shownQuestion(comment.body),
+		answer: null,
+		reason: null,
+		touches: [],
+		by: null,
+		answerLink: null,
+		attempts: 0,
+	};
+}
+
+function record({ places, watch }: Tick, before: Omit<Decision, "state" | "at">, change: Change): Decision {
+	const kept = readDecisions(places).get(before.id);
+	if (kept?.by === "owner") {
+		return kept;
+	}
+	const decision = { ...before, ...kept, ...change, at: new Date(watch.now()).toISOString() };
+	appendDecision(places, decision);
+	return decision;
+}
+
+const sameText = (one: string, other: string) =>
+	one.replaceAll("\r\n", "\n").trim() === other.replaceAll("\r\n", "\n").trim();
+
+function answerAlreadyPosted(decision: Decision | undefined, comments: readonly CommentOnGitHub[]): Change | undefined {
+	if (typeof decision?.answer !== "string") {
+		return undefined;
+	}
+	const { id: question, answer } = decision;
+	const posted = comments.find(({ id, body }) => id > question && sameText(body, answer));
+	return posted
+		? { state: "answered", by: "duty", answerLink: linkOf(decision.repository, decision.issue, posted.id) }
+		: undefined;
+}
+
+function questionsOf({ gh, writer }: Tick, repository: string) {
+	const path = `repos/${repository}/issues?labels=${NEEDS_OWNER_LABEL}&state=open&per_page=100`;
+	const permissionOf = permissionsLookedUpOnce(gh, repository);
+	return readPages(gh, path, "the issues that wait for the owner").flatMap((value) => {
+		const issue = fieldsOf(value, "an issue");
+		if (issue.pull_request) {
+			return [];
+		}
+		const number = numberIn(issue, "number", "an issue");
+		const comments = readComments(gh, repository, number);
+		const comment = newestQuestionToTheOwner(comments, writer);
+		if (!comment) {
+			return [];
+		}
+		const question: Question = {
+			repository,
+			issue: number,
+			title: textIn(issue, "title", "an issue"),
+			body: textOrEmpty(issue, "body"),
+			comment,
+			comments,
+			inputs: comments.filter((each) => inputKindOf(each, permissionOf) !== undefined),
+		};
+		return [{ question, stopped: hasLabel(labelNamesOf(issue), STOP_LABEL) }];
+	});
+}
+
+function reconciledQuestions(tick: Tick, repository: string): Question[] {
+	const current = questionsOf(tick, repository);
+	const ids = new Set(current.map(({ question }) => question.comment.id));
+	const decisions = readDecisions(tick.places);
+	for (const decision of decisions.values()) {
+		if (decision.repository !== repository || ids.has(decision.id) || !OPEN_STATES.includes(decision.state)) {
+			continue;
+		}
+		const comments = decision.answer === null ? [] : readComments(tick.gh, repository, decision.issue);
+		record(tick, decision, answerAlreadyPosted(decision, comments) ?? { state: "closed" });
+	}
+	return current.flatMap(({ question, stopped }) => {
+		const state = decisions.get(question.comment.id)?.state;
+		return stopped || state === "answered" || state === "for-owner" ? [] : [question];
+	});
+}
+
+async function inboxItemOf({ watch, program }: Tick, { repository, issue, comment }: Question) {
+	const { problem, failures, items } = await inboxReport(watch, program, repository);
+	const reason = problem ?? failures.find((failure) => failure.reason !== INVENTORY_CHANGED)?.reason;
+	if (reason) {
+		throw new Error(`the inbox could not be confirmed: ${reason}`);
+	}
+	const item = items.find((each) => each.issue === issue);
+	return item?.kind === "unconfirmed" || item?.link.endsWith(`#issuecomment-${comment.id}`) ? item : undefined;
+}
+
+type InboxItem = NonNullable<Awaited<ReturnType<typeof inboxItemOf>>>;
+
+function reasonForTheOwner(tick: Tick, question: Question, item: InboxItem, before: Decision | undefined) {
+	if (item.kind === "unconfirmed") {
+		return "The question could not be verified on the issue.";
+	}
+	if (item.kind === "merge-by-hand") {
+		return "Only the owner merges by hand.";
+	}
+	if (before && before.attempts >= MOST_ATTEMPTS) {
+		return `The duty agent failed ${before.attempts} times. ${before.reason ?? "It ended without a decision."}`;
+	}
+	const answered = [...readDecisions(tick.places).values()].filter(
+		({ repository, issue, by, at }) =>
+			repository === question.repository &&
+			issue === question.issue &&
+			by === "duty" &&
+			tick.watch.now() - Date.parse(at) < MS_IN_A_DAY,
+	);
+	return answered.length >= MOST_ANSWERS_FOR_AN_ISSUE
+		? `The duty agent already answered ${answered.length} questions on this issue within a day.`
+		: undefined;
+}
+
+async function decide(tick: Tick, question: Question, item: InboxItem, before: Decision | undefined): Promise<void> {
+	const first = firstDecisionOn(question);
+	const attempt = (before?.attempts ?? 0) + 1;
+	record(tick, first, { state: "deciding", attempts: attempt, answer: null, reason: null });
+	const { questionCommit: commit, link, kind } = item;
+	try {
+		const verdict = askTheAgent(tick, { question, link, kind, commit, attempt, lastFailure: before?.reason ?? null });
+		const { reason, touches } = verdict;
+		if (verdict.choice === "owner" || touches.length > 0) {
+			record(tick, first, { state: "for-owner", reason, touches });
+			return;
+		}
+		const targets = visualTargets(question.body);
+		const permissionOf = permissionsLookedUpOnce(tick.gh, question.repository);
+		const comments = readComments(tick.gh, question.repository, question.issue);
+		const inputs = comments.filter((each) => inputKindOf(each, permissionOf) !== undefined);
+		const composed = composedBody(verdict, { inputs, targets, commit });
+		if ("refused" in composed) {
+			throw new Error(composed.refused);
+		}
+		const still = await inboxItemOf(tick, question);
+		if (!still || still.kind === "unconfirmed") {
+			record(tick, first, { state: "closed", reason });
+			return;
+		}
+		const { body } = composed;
+		if (record(tick, first, { state: "deciding", answer: body, reason }).by === "owner") {
+			return;
+		}
+		const answerLink = postAnswer(tick.gh, question.repository, question.issue, body);
+		record(tick, first, { state: "answered", by: "duty", answerLink });
+	} catch (error) {
+		record(tick, first, { state: "failed", reason: withoutSecrets(messageOf(error)) });
+		throw error;
+	}
+}
+
+async function handle(tick: Tick, question: Question): Promise<boolean> {
+	const { comment, comments, inputs } = question;
+	const before = readDecisions(tick.places).get(comment.id);
+	const first = firstDecisionOn(question);
+	const posted = answerAlreadyPosted(before, comments);
+	if (posted) {
+		record(tick, first, posted);
+		return false;
+	}
+	const answered = inputs.some(({ at }) => at > comment.at);
+	const item = answered ? undefined : await inboxItemOf(tick, question);
+	if (!item) {
+		if (before?.state !== "closed") {
+			record(tick, first, { state: "closed" });
+		}
+		return false;
+	}
+	const reason = reasonForTheOwner(tick, question, item, before);
+	if (reason) {
+		record(tick, first, { state: "for-owner", reason });
+		return false;
+	}
+	await decide(tick, question, item, before);
+	return true;
+}
+
+function tickOf(watch: WatchParts, program: Tick["program"], config: MachineConfig): Tick {
+	const owner = readOwnerToken(watch.environment, program(GH));
+	if (typeof owner === "string") {
+		throw new Error(owner);
+	}
+	const places = limenPlacesOf({ ...watch, runsFolder: config.runsFolder });
+	const slug = readStoredApps(places.appsFile).builder?.slug;
+	if (!slug) {
+		throw new Error(`${places.appsFile} names no builder App.`);
+	}
+	return {
+		watch,
+		program,
+		gh: withToken(program(GH), owner.token),
+		places: dutyPlacesOf(watch),
+		writer: botLoginOf(slug),
+		runsRoot: places.runs,
+	};
+}
+
+export async function dutyTick(
+	watch: WatchParts,
+	program: Tick["program"],
+	config: MachineConfig,
+): Promise<readonly string[]> {
+	const tick = tickOf(watch, program, config);
+	const problems: string[] = [];
+	const waiting: Question[] = [];
+	for (const repository of config.repositories) {
+		try {
+			waiting.push(...reconciledQuestions(tick, repository));
+		} catch (error) {
+			problems.push(`${repository}: ${messageOf(error)}`);
+		}
+	}
+	waiting.sort((one, other) => one.comment.at - other.comment.at);
+	for (const question of waiting) {
+		try {
+			if (await handle(tick, question)) {
+				break;
+			}
+		} catch (error) {
+			problems.push(`${question.repository}#${question.issue}: ${messageOf(error)}`);
+		}
+	}
+	return problems.map((problem) => withoutSecrets(problem));
+}
