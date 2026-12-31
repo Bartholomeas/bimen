@@ -191,7 +191,6 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 	};
 }
 
-// The queue file stays in place while the next tick reads GitHub; a dead Watch is told apart by its lock.
 const LONGEST_EXPECTED_TICK_MS = 10 * 60 * 1000;
 
 async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSignal) {

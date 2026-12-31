@@ -3,7 +3,7 @@ import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
 import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
-import { queuePriority, type WantsAStart, withinRepository } from "../loop/start.ts";
+import { type WantsAStart, withinRepository } from "../loop/start.ts";
 import type { Action, MachineView } from "../loop/world.ts";
 import { endRun, sayStop } from "./act-end.ts";
 import { closeLanded, merge } from "./act-merge.ts";
@@ -31,7 +31,7 @@ import type { Settings } from "./settings.ts";
 import { reportSpecStatus } from "./spec-status.ts";
 import { type ActionOf, engineOfTheIssue, type Host, type TickState } from "./tick-state.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
-import type { WatchQueue } from "./watch-queue.ts";
+import { queueOfTick, queueRounds, type WatchQueue } from "./watch-queue.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
 import type { ActivityOfATick } from "./watch-wake.ts";
 
@@ -221,40 +221,6 @@ const sayWithTheIssue =
 	(state, action, line) =>
 		print(`${state.host.repository}#${action.issue}: ${line}`);
 
-export function queueRounds<T extends Pick<Start, "order" | "action" | "oldestUnseen">>(
-	starts: readonly T[],
-	lastOrder?: number,
-) {
-	const result: T[] = [];
-	for (const priority of [0, 1]) {
-		const groups = Map.groupBy(
-			starts.filter((s) => queuePriority(s.action) === priority),
-			(s) => s.order,
-		);
-		const orders = [...groups.keys()];
-		if (lastOrder === undefined) {
-			orders.sort((a, b) => (groups.get(a)?.[0]?.oldestUnseen ?? 0) - (groups.get(b)?.[0]?.oldestUnseen ?? 0) || a - b);
-		} else {
-			const last = lastOrder;
-			orders.sort((a, b) => Number(a <= last) - Number(b <= last) || a - b);
-		}
-		for (let round = 0; ; round++) {
-			const before = result.length;
-			for (const order of orders) {
-				const item = groups.get(order)?.[round];
-				if (item) {
-					result.push(item);
-					lastOrder = order;
-				}
-			}
-			if (result.length === before) {
-				break;
-			}
-		}
-	}
-	return result;
-}
-
 export function startWhileThereIsRoom(
 	starts: readonly Start[],
 	settings: Settings,
@@ -372,58 +338,6 @@ function heldForQueue(
 	return undefined;
 }
 
-function kindOf(start: Start): "build" | "review" | "fix" {
-	if (start.action.review) {
-		return "review";
-	}
-	if (start.action.fix) {
-		return "fix";
-	}
-	return "build";
-}
-
-function publishQueueForTick(
-	publishQueue: ((queue: WatchQueue) => void) | undefined,
-	host: Host | undefined,
-	repositories: readonly string[],
-	hosts: HostsOfThisTick,
-	ofEachRepository: readonly OfARepository[],
-	starts: readonly Start[],
-	cursorBeforeStarts: number | undefined,
-	cursorAfterStarts: number | undefined,
-	started: number,
-) {
-	if (!publishQueue) {
-		return;
-	}
-	const actuallyStarted = new Set(
-		queueRounds(starts, cursorBeforeStarts)
-			.slice(0, started)
-			.map((start) => `${start.state.host.repository}#${start.action.issue}`),
-	);
-	const next = queueRounds(
-		ofEachRepository
-			.flatMap((each) => each.queueStarts)
-			.filter((candidate) => !actuallyStarted.has(`${candidate.state.host.repository}#${candidate.action.issue}`)),
-		cursorAfterStarts,
-	);
-	const waits = ofEachRepository.flatMap((each, index) =>
-		each.waits.map((wait) => ({ repository: repositories[index] ?? "", number: wait.issue, reason: wait.reason })),
-	);
-	const held = heldForQueue(host, repositories, hosts, started);
-	publishQueue({
-		repositories: repositories.filter((_, index) => ofEachRepository[index] !== NOT_READ),
-		next: next.map((start) => ({
-			repository: start.state.host.repository,
-			number: start.action.issue,
-			kind: kindOf(start),
-		})),
-		waits,
-		...(held ? { held } : {}),
-		observedAt: host?.now() ?? Date.now(),
-	});
-}
-
 export function watchTick(
 	repositories: readonly string[],
 	hosts: HostsOfThisTick,
@@ -461,16 +375,20 @@ export function watchTick(
 	const starts = ofEachRepository.flatMap((each) => each.starts);
 	const cursorBeforeStarts = memory.lastOrder;
 	const started = startWhileThereIsRoom(starts, settings, sayWithTheIssue(print), hasSpace, memory);
-	publishQueueForTick(
-		publishQueue,
-		hostOfThisMachine,
-		repositories,
-		hosts,
-		ofEachRepository,
-		starts,
-		cursorBeforeStarts,
-		memory.lastOrder,
-		started,
+	publishQueue?.(
+		queueOfTick({
+			repositories: repositories.filter((_, index) => ofEachRepository[index] !== NOT_READ),
+			waits: ofEachRepository.flatMap((each, index) =>
+				each.waits.map((wait) => ({ repository: repositories[index] ?? "", number: wait.issue, reason: wait.reason })),
+			),
+			held: heldForQueue(hostOfThisMachine, repositories, hosts, started),
+			observedAt: hostOfThisMachine?.now() ?? Date.now(),
+			candidates: ofEachRepository.flatMap((each) => each.queueStarts),
+			starts,
+			started,
+			cursorBeforeStarts,
+			cursorAfterStarts: memory.lastOrder,
+		}),
 	);
 	const idle = started === 0 && ofEachRepository.every((each) => each.activity === "idle");
 	return idle ? "idle" : "active";
