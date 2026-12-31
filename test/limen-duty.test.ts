@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { hiddenLine } from "../github/hidden-line.ts";
 import { endedMarkLine } from "../github/run-mark.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { runFolderName, runFolderOf } from "../host/run-folder.ts";
@@ -34,26 +35,24 @@ test("the duty agent answers a question once and keeps the reason", async () => 
 	const { decisions, lastProblem } = await world.status();
 	assert.equal(lastProblem, null);
 	assert.equal(decisions.length, 1);
-	assert.deepEqual(
-		{ ...decisions[0], at: "" },
-		{
-			id,
-			repository: "team/ink",
-			issue: 7,
-			title: "A page",
-			link: `https://github.com/team/ink/issues/7#issuecomment-${id}`,
-			state: "answered",
-			at: "",
-			question: decisions[0].question,
-			answer: world.posts[0],
-			reason: "The request leaves this open.",
-			touches: [],
-			by: "duty",
-			answerLink: `https://github.com/team/ink/issues/7#issuecomment-${id + 1}`,
-			attempts: 1,
-		},
-	);
-	assert.match(decisions[0].question, /^Which color\?/);
+	assert.deepEqual(decisions[0], {
+		id,
+		repository: "team/ink",
+		issue: 7,
+		title: "A page",
+		link: `https://github.com/team/ink/issues/7#issuecomment-${id}`,
+		state: "answered",
+		at: "2026-12-14T12:01:00.000Z",
+		question: "Which color?",
+		questionAt: "2026-12-14T12:00:00.000Z",
+		answer: world.posts[0],
+		reason: "The request leaves this open.",
+		touches: [],
+		by: "duty",
+		answerLink: `https://github.com/team/ink/issues/7#issuecomment-${id + 1}`,
+		pullRequestLink: null,
+		attempts: 1,
+	});
 });
 
 for (const touch of ["data-loss", "production", "security", "money"]) {
@@ -352,9 +351,64 @@ test("a failed read of GitHub is a problem and closes no decision", async () => 
 	await world.tick();
 	world.failing.add("repos/team/ink/issues?labels=needs-owner&state=open&per_page=100");
 	assert.equal((await world.tick()).code, 1);
-	const { decisions, lastProblem } = await world.status();
+	const { decisions, lastProblem, failures } = await world.status();
 	assert.equal(decisions[0].state, "for-owner");
 	assert.match(lastProblem, /team\/ink: /);
+	assert.deepEqual(
+		failures.map(({ target }: { target: string }) => target),
+		["team/ink"],
+	);
+});
+
+test("poll failure onset is tracked independently and resets after recovery", async () => {
+	const world = dutyWorld(undefined, { repositories: ["team/ink", "team/other"] });
+	const failed = (repo: string) => `repos/team/${repo}/issues?labels=needs-owner&state=open&per_page=100`;
+	world.failing.add(failed("ink"));
+	assert.equal((await world.tick()).code, 1);
+	world.failing.add(failed("other"));
+	assert.equal((await world.tick()).code, 1);
+	const second = await world.status();
+	assert.equal(second.lastCheckAt, "2026-12-14T12:02:00.000Z");
+	assert.deepEqual(
+		second.failures.map(({ target, since }: { target: string; since: string }) => [target, since]),
+		[
+			["team/ink", "2026-12-14T12:01:00.000Z"],
+			["team/other", "2026-12-14T12:02:00.000Z"],
+		],
+	);
+	world.failing.delete(failed("ink"));
+	assert.equal((await world.tick()).code, 1);
+	assert.deepEqual((await world.status()).failures, second.failures.slice(1));
+	world.failing.delete(failed("other"));
+	world.failing.add(failed("ink"));
+	assert.equal((await world.tick()).code, 1);
+	const { failures } = await world.status();
+	assert.equal(failures[0].target, "team/ink");
+	assert.equal(failures[0].since, "2026-12-14T12:04:00.000Z");
+	world.failing.clear();
+	assert.equal((await world.tick()).code, 0);
+	assert.deepEqual((await world.status()).failures, []);
+});
+
+test("a merge-by-hand decision exposes only its validated pull request link", async () => {
+	const world = dutyWorld();
+	world.ask(`Please merge this manually.\n${hiddenLine("merge-by-hand", { pullRequest: 8, paths: [] })}`);
+	world.decides(() => answerOf("Only the owner merges by hand."));
+	await world.tick();
+	const {
+		decisions: [decision],
+	} = await world.status();
+	assert.equal(decision.pullRequestLink, "https://github.com/team/ink/pull/8");
+	assert.equal(decision.questionAt, "2026-12-14T12:00:00.000Z");
+	assert.equal(decision.at, "2026-12-14T12:01:00.000Z");
+});
+
+test("an invalid merge-by-hand marker does not expose a pull request link", async () => {
+	const world = dutyWorld();
+	world.ask(`Question?\n${hiddenLine("merge-by-hand", { pullRequest: "not-a-number", paths: [] })}`);
+	world.decides(() => answerOf("No link."));
+	await world.tick();
+	assert.equal((await world.status()).decisions[0].pullRequestLink, null);
 });
 
 test("a question on a stopped issue is decided only after the stop ends", async () => {

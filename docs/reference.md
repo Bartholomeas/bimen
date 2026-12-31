@@ -139,7 +139,7 @@ To stop new runs with no update, drain the machine by hand: `touch <runs folder>
 | `bimen watch resume [--config <file>]` | Clears the operator pause. A maintenance drain still blocks new runs. |
 | `bimen watch slots N [--config <file>]` | Sets a persistent target across all repositories, builders and reviewers on this machine. `0` stops new starts without cancelling work. `default` removes the override and restores the watch's startup limit. |
 | `bimen watch duty-on`, `bimen watch duty-off` | Starts or stops the [duty agent](#let-an-agent-answer-for-you) on this Mac. |
-| `bimen watch duty-status [--json]` | Shows whether the duty agent is on, its last check and its decisions. |
+| `bimen watch duty-status [--json]` | Shows whether the duty agent is on, when current check failures began, and its decisions. |
 | `bimen watch duty-answer <id> <text>` | Posts your own answer to a question, also after the duty agent decided. |
 | `bimen doctor [--repo <owner/name>] [--engine [<name>]] [--json]` | Checks this machine and its repositories. `--engine` asks the default engine and each [engine profile](#choose-an-engine-for-one-issue) one short question. `--engine <name>` asks only that profile. An engine check failure exits 1. |
 | `bimen doctor --setup` | [Preview the next setup step](setup/preview.md) offline. No changes or readiness check. |
@@ -169,6 +169,8 @@ Use `bimen doctor --admission run:mac role:builder --json` before assigning work
 ### Let an agent answer for you
 
 On a Mac, `bimen watch duty-on` starts a duty agent that answers owner questions as you, with your `gh` login. launchd runs `bimen watch duty-tick` every minute, also after a restart. One check decides at most one question, oldest first. `bimen watch duty-off` also ends a decision in progress. With `taskOwnerIds` set, the agent sees the same comments as the watch: those of the builder App and the owner's own, without the ones edited later.
+
+If a repository check returns `404`, verify that the active `gh` account can read that repository. GitHub also returns `404` for private repositories the account cannot access. A check failure is not an owner question.
 
 You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets one argument, a private folder with `prompt.md`, `question.json`, `issue.md` and `thread.md`, and it must write `verdict.json` there within 20 minutes and exit 0. `question.json` lists the workspace of the run that asked when it is still on this machine. The question text and that workspace come from sandboxed runs, so give the agent no way to change anything and let it read only those folders.
 

@@ -77,6 +77,7 @@ function issueOnGitHub(body: string, clock: Clock) {
 			[repo]: { id: 100, full_name: REPOSITORY, has_issues: true },
 			[`${repo}/issues?state=open&per_page=100`]: [open],
 			[`${repo}/issues?labels=needs-owner&state=open&per_page=100`]: [waiting],
+			"repos/team/other/issues?labels=needs-owner&state=open&per_page=100": [[]],
 			[`${repo}/git/matching-refs/limen?per_page=100`]: [[]],
 			[`${repo}/issues/${ISSUE}/comments`]: [written],
 			[`${repo}/issues/${ISSUE}/comments?per_page=100`]: [written],

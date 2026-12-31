@@ -16,15 +16,22 @@ export type Decision = {
 	readonly state: DutyState;
 	readonly at: string;
 	readonly question: string;
+	readonly questionAt?: string;
 	readonly answer: string | null;
 	readonly reason: string | null;
 	readonly touches: readonly string[];
 	readonly by: "duty" | "owner" | null;
 	readonly answerLink: string | null;
+	readonly pullRequestLink?: string | null;
 	readonly attempts: number;
 };
 
-export type LastCheck = { readonly at: string; readonly problem: string | null };
+export type CheckFailure = { readonly target: string | null; readonly reason: string; readonly since: string };
+export type LastCheck = {
+	readonly at: string;
+	readonly problem: string | null;
+	readonly failures: readonly CheckFailure[];
+};
 
 export type DutyPlaces = {
 	readonly folder: string;
@@ -97,6 +104,10 @@ export function readLastCheck({ lastCheck }: DutyPlaces): LastCheck | undefined 
 	if (!existsSync(lastCheck)) {
 		return undefined;
 	}
-	const { at, problem } = JSON.parse(readFileSync(lastCheck, "utf8"));
-	return { at: String(at), problem: typeof problem === "string" ? problem : null };
+	const { at, problem, failures } = JSON.parse(readFileSync(lastCheck, "utf8"));
+	return {
+		at: String(at),
+		problem: typeof problem === "string" ? problem : null,
+		failures: Array.isArray(failures) ? failures : [],
+	};
 }

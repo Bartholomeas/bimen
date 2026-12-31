@@ -6,6 +6,7 @@ import { limenPlacesOf } from "../host/limen-home.ts";
 import { waitForTheLockOfTheLocalCopy } from "../host/lock-file.ts";
 import {
 	appendDecision,
+	type CheckFailure,
 	type Decision,
 	type DutyPlaces,
 	dutyPlacesOf,
@@ -61,10 +62,21 @@ export async function dutyTickCommand(args: readonly string[], parts: DutyParts)
 		const config = readMachineConfig(configPathOf(undefined, limenPlacesOf(watch)), watch);
 		const problems =
 			typeof config === "string"
-				? [config]
-				: await dutyTick(watch, machine.program, config).catch((error: unknown) => [messageOf(error)]);
-		const problem = problems.join("\n") || null;
-		writeLastCheck(places, { at: new Date(watch.now()).toISOString(), problem });
+				? [{ target: null, reason: config }]
+				: await dutyTick(watch, machine.program, config).catch((error: unknown) => [
+						{ target: null, reason: messageOf(error) },
+					]);
+		const problem = problems.map(failureText).join("\n") || null;
+		const at = new Date(watch.now()).toISOString();
+		const previous = new Map(readLastCheck(places)?.failures.map(({ target, since }) => [target, since]));
+		const failures = problems.map(
+			({ target, reason }): CheckFailure => ({
+				target,
+				reason,
+				since: previous.get(target) ?? at,
+			}),
+		);
+		writeLastCheck(places, { at, problem, failures });
 		if (problem) {
 			throw endCommand(problem, 1);
 		}
@@ -89,8 +101,12 @@ function decisionsIn(places: DutyPlaces): ReadonlyMap<number, Decision> {
 	}
 }
 
-function lineOf({ id, state, repository, issue, title, reason }: Decision): string {
-	return `${state}  ${repository}#${issue}  ${id}  ${title}${reason === null ? "" : `\n  ${reason}`}`;
+function failureText({ target, reason }: Omit<CheckFailure, "since">): string {
+	return target === null ? reason : `${target}: ${reason}`;
+}
+
+function lineOf({ id, state, repository, issue, title, reason, pullRequestLink }: Decision): string {
+	return `${state}  ${repository}#${issue}  ${id}  ${title}${reason === null ? "" : `\n  ${reason}`}${pullRequestLink ? `\n  Pull request: ${pullRequestLink}` : ""}`;
 }
 
 export function dutyStatusCommand(args: readonly string[], parts: DutyParts): number {
@@ -105,6 +121,7 @@ export function dutyStatusCommand(args: readonly string[], parts: DutyParts): nu
 		problem: whyDutyCannotRun(facts) ?? null,
 		lastCheckAt: lastCheck?.at ?? null,
 		lastProblem: lastCheck?.problem ?? null,
+		failures: lastCheck?.failures ?? [],
 		decisions: shownDecisions(decisionsIn(places).values()),
 	};
 	if (values.json) {
@@ -112,7 +129,13 @@ export function dutyStatusCommand(args: readonly string[], parts: DutyParts): nu
 		return 0;
 	}
 	write(parts.terminal, `The duty agent is ${status.on ? "on" : "off"}. Last check: ${status.lastCheckAt ?? "never"}.`);
-	for (const line of [status.problem, status.lastProblem, ...status.decisions.map(lineOf)]) {
+	for (const line of [
+		status.problem,
+		...(status.failures.length
+			? status.failures.map((failure) => `${failureText(failure)}. Failing since ${failure.since}.`)
+			: [status.lastProblem]),
+		...status.decisions.map(lineOf),
+	]) {
 		if (line) {
 			write(parts.terminal, line);
 		}

@@ -1,7 +1,7 @@
 import { readStoredApps } from "../apps/config.ts";
 import { botLoginOf } from "../apps/token.ts";
 import { visualTargets } from "../extension/visual-targets.ts";
-import { newestQuestionToTheOwner } from "../github/answers.ts";
+import { newestQuestionAsksToMergeByHand, newestQuestionToTheOwner } from "../github/answers.ts";
 import { fieldsOf, labelNamesOf, numberIn, parseJson, readPages, textIn, textOrEmpty } from "../github/api-json.ts";
 import { type CommentOnGitHub, inputKindOf, permissionsLookedUpOnce, readComments } from "../github/comments.ts";
 import { hasLabel, NEEDS_OWNER_LABEL, STOP_LABEL } from "../github/names.ts";
@@ -13,7 +13,7 @@ import { type Exec, succeeded } from "../host/exec.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import type { WatchParts } from "../host/watch-hosts.ts";
 import { INVENTORY_CHANGED } from "./decision-inbox.ts";
-import { appendDecision, type Decision, dutyPlacesOf, readDecisions } from "./duty-journal.ts";
+import { appendDecision, type CheckFailure, type Decision, dutyPlacesOf, readDecisions } from "./duty-journal.ts";
 import { type AgentFacts, askTheAgent, type Question, rejectedTargetsOf } from "./duty-question.ts";
 import { composedBody } from "./duty-verdict.ts";
 import { inboxReport } from "./inbox-read.ts";
@@ -46,7 +46,11 @@ export function postAnswer(gh: Exec, repository: string, issue: number, body: st
 const linkOf = (repository: string, issue: number, comment: number) =>
 	`https://github.com/${repository}/issues/${issue}#issuecomment-${comment}`;
 
-function firstDecisionOn({ repository, issue, title, comment }: Question): Omit<Decision, "state" | "at"> {
+function firstDecisionOn(
+	{ writer }: Tick,
+	{ repository, issue, title, comment }: Question,
+): Omit<Decision, "state" | "at"> {
+	const merge = newestQuestionAsksToMergeByHand([comment], writer);
 	return {
 		id: comment.id,
 		repository,
@@ -54,11 +58,16 @@ function firstDecisionOn({ repository, issue, title, comment }: Question): Omit<
 		title: withoutSecrets(title),
 		link: linkOf(repository, issue, comment.id),
 		question: shownQuestion(comment.body),
+		questionAt: new Date(comment.at).toISOString(),
 		answer: null,
 		reason: null,
 		touches: [],
 		by: null,
 		answerLink: null,
+		pullRequestLink:
+			merge && Number.isSafeInteger(merge.pullRequest) && merge.pullRequest > 0
+				? `https://github.com/${repository}/pull/${merge.pullRequest}`
+				: null,
 		attempts: 0,
 	};
 }
@@ -172,7 +181,7 @@ function reasonForTheOwner(tick: Tick, question: Question, item: InboxItem, befo
 }
 
 async function decide(tick: Tick, question: Question, item: InboxItem, before: Decision | undefined): Promise<void> {
-	const first = firstDecisionOn(question);
+	const first = firstDecisionOn(tick, question);
 	const attempt = (before?.attempts ?? 0) + 1;
 	record(tick, first, { state: "deciding", attempts: attempt, answer: null, reason: null });
 	const { questionCommit: commit, link, kind } = item;
@@ -213,7 +222,7 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 async function handle(tick: Tick, question: Question): Promise<boolean> {
 	const { comment, comments, inputs } = question;
 	const before = readDecisions(tick.places).get(comment.id);
-	const first = firstDecisionOn(question);
+	const first = firstDecisionOn(tick, question);
 	const posted = answerAlreadyPosted(before, comments);
 	if (posted) {
 		record(tick, first, posted);
@@ -261,15 +270,15 @@ export async function dutyTick(
 	watch: WatchParts,
 	program: Tick["program"],
 	config: MachineConfig,
-): Promise<readonly string[]> {
+): Promise<readonly Omit<CheckFailure, "since">[]> {
 	const tick = tickOf(watch, program, config);
-	const problems: string[] = [];
+	const problems: Omit<CheckFailure, "since">[] = [];
 	const waiting: Question[] = [];
 	for (const repository of config.repositories) {
 		try {
 			waiting.push(...reconciledQuestions(tick, repository));
 		} catch (error) {
-			problems.push(`${repository}: ${messageOf(error)}`);
+			problems.push({ target: repository, reason: withoutSecrets(messageOf(error)) });
 		}
 	}
 	waiting.sort((one, other) => one.comment.at - other.comment.at);
@@ -279,8 +288,8 @@ export async function dutyTick(
 				break;
 			}
 		} catch (error) {
-			problems.push(`${question.repository}#${question.issue}: ${messageOf(error)}`);
+			problems.push({ target: `${question.repository}#${question.issue}`, reason: withoutSecrets(messageOf(error)) });
 		}
 	}
-	return problems.map((problem) => withoutSecrets(problem));
+	return problems;
 }
