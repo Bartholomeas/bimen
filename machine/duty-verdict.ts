@@ -1,4 +1,5 @@
 import { isRecord } from "../apps/api.ts";
+import type { RejectedTarget } from "../extension/visual-report.ts";
 import { signedByTheDutyAgent } from "../github/answers.ts";
 import type { CommentOnGitHub } from "../github/comments.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
@@ -18,6 +19,7 @@ export type AnswerFacts = {
 	readonly inputs: readonly CommentOnGitHub[];
 	readonly targets: string[];
 	readonly commit: string | null;
+	readonly rejected: readonly RejectedTarget[];
 };
 type Composed = { readonly body: string } | { readonly refused: string };
 
@@ -88,6 +90,14 @@ function composedExceptions(entries: readonly VisualException[], facts: AnswerFa
 		}
 		listed.set(target, withoutSecrets(difference));
 	}
+	const uncovered = facts.rejected
+		.map(({ target }) => target)
+		.filter((target) => facts.targets.includes(target) && !entries.some((entry) => entry.target === target));
+	if (uncovered.length > 0) {
+		return {
+			refused: `The visual review also rejected ${uncovered.join(", ")}. List an exception for every rejected target, or choose accept-visual or owner.`,
+		};
+	}
 	const lines = facts.targets.flatMap((target) => {
 		const difference = listed.get(target);
 		return difference === undefined ? [] : [`- ${target}: ${difference}`];
@@ -100,7 +110,12 @@ function composedExceptions(entries: readonly VisualException[], facts: AnswerFa
 
 export function composedBody(verdict: Exclude<Verdict, { choice: "owner" }>, facts: AnswerFacts): Composed {
 	if (verdict.choice === "answer") {
-		return composedAnswer(verdict.text);
+		return facts.rejected.length > 0
+			? {
+					refused:
+						"The visual review rejected this commit and does not read the text of an answer. Choose accept-visual, visual-exceptions or owner.",
+				}
+			: composedAnswer(verdict.text);
 	}
 	if (verdict.choice === "visual-exceptions") {
 		return composedExceptions(verdict.entries, facts);

@@ -115,6 +115,97 @@ test("the visual approval of the commit in the question is posted with only the 
 	assert.deepEqual(world.posts, [`Accept visual ${COMMIT}\n\nDecided by the duty agent on the owner's behalf.`]);
 });
 
+const TARGETS = ["docs/home.png", "docs/menu.png"];
+
+function rejectedAppearance(world: World, head = COMMIT) {
+	const { runs } = limenPlacesOf({ home: world.home, environment: {} });
+	const { record } = runFolderOf(runs, runFolderName("team/ink", "ink-7-builder-1"));
+	mkdirSync(record, { recursive: true });
+	writeFileSync(join(record, "visual-decision.json"), JSON.stringify({ targets: TARGETS, head }));
+	for (const [index, findings] of ["", "The menu is wider."].entries()) {
+		const pair = { reference: "png", actual: "png", findings };
+		writeFileSync(join(record, `visual-${head}-${index + 1}.json`), JSON.stringify(pair));
+	}
+	return record;
+}
+
+const exceptionFor = (target: string) => ({
+	choice: "visual-exceptions",
+	entries: [{ target, difference: "Width." }],
+	reason: "Small.",
+	touches: [],
+});
+
+test("a plain answer to a rejected appearance is refused and goes to the owner after the second attempt", async () => {
+	const world = dutyWorld(visualBody);
+	rejectedAppearance(world);
+	world.ask("Is this blocked?", markLine);
+	world.decides((folder) => {
+		const { rejected } = JSON.parse(readFileSync(join(folder, "question.json"), "utf8"));
+		assert.deepEqual(rejected, [{ target: "docs/menu.png", findings: "The menu is wider." }]);
+		return answerOf("The width is fine.");
+	});
+	assert.match((await world.tick()).shown, /does not read the text of an answer/);
+	await world.tick();
+	assert.match(
+		readFileSync(join(world.asked[1] ?? "", "prompt.md"), "utf8"),
+		/last attempt failed\n\nThe visual review rejected this commit/,
+	);
+	await world.tick();
+	assert.equal(world.asked.length, 2);
+	assert.deepEqual(world.posts, []);
+	assert.equal((await world.status()).decisions[0].state, "for-owner");
+});
+
+for (const [name, verdict, post] of [
+	["an exception for the rejected target", exceptionFor("docs/menu.png"), "Visual exceptions\n- docs/menu.png: Width."],
+	[
+		"an approval of the commit",
+		{ choice: "accept-visual", commit: COMMIT, reason: "Fine.", touches: [] },
+		`Accept visual ${COMMIT}`,
+	],
+] as const) {
+	test(`${name} answers a rejected appearance`, async () => {
+		const world = dutyWorld(visualBody);
+		rejectedAppearance(world);
+		world.ask("Is this blocked?", markLine);
+		world.decides(() => verdict);
+		const { code, shown } = await world.tick();
+		assert.equal(code, 0, shown);
+		assert.deepEqual(world.posts, [`${post}\n\nDecided by the duty agent on the owner's behalf.`]);
+	});
+}
+
+test("a visual exception that leaves out a rejected target is refused, also when the target has an older one", async () => {
+	const world = dutyWorld(visualBody);
+	rejectedAppearance(world);
+	world.say("person", "Visual exceptions\n- docs/menu.png: Color.");
+	world.minute();
+	world.ask("Is this blocked?", markLine);
+	world.decides(() => exceptionFor("docs/home.png"));
+	assert.match((await world.tick()).shown, /also rejected docs\/menu\.png/);
+	assert.deepEqual(world.posts, []);
+});
+
+test("a rejection of an earlier commit leaves a plain answer possible", async () => {
+	const world = dutyWorld(visualBody);
+	rejectedAppearance(world, "b".repeat(40));
+	world.ask("Which color?", markLine);
+	world.decides(() => answerOf("Use blue."));
+	const { code, shown } = await world.tick();
+	assert.equal(code, 0, shown);
+	assert.equal(world.posts.length, 1);
+});
+
+test("a damaged record of a visual rejection posts nothing", async () => {
+	const world = dutyWorld(visualBody);
+	writeFileSync(join(rejectedAppearance(world), "visual-decision.json"), "{");
+	world.ask("Is this blocked?", markLine);
+	world.decides(() => answerOf("Go on."));
+	assert.equal((await world.tick()).code, 1);
+	assert.deepEqual(world.posts, []);
+});
+
 test("new visual exceptions keep the ones that the owner accepted, also during the decision", async () => {
 	const world = dutyWorld(visualBody);
 	world.ask();

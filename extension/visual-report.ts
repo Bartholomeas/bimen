@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
 	closeSync,
 	constants,
+	existsSync,
 	fstatSync,
 	fsyncSync,
 	openSync,
@@ -12,10 +13,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { inPrivateRecord, type RunRecord } from "./record.ts";
+import { VISUAL_DECISION } from "./visual-plan.ts";
 
 const REPORT = "visual-report.html";
 type Format = "png" | "jpg" | "webp";
 type Pair = { reference: Format; actual: Format; findings: string };
+export type RejectedTarget = { readonly target: string; readonly findings: string };
 
 function format(bytes: Buffer): Format {
 	if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
@@ -108,6 +111,24 @@ function readPair(dir: string, name: string): Pair {
 	} finally {
 		closeSync(file);
 	}
+}
+
+export function rejectedVisualTargets(recordDir: string, head: string): readonly RejectedTarget[] {
+	if (!existsSync(join(recordDir, VISUAL_DECISION))) {
+		return [];
+	}
+	const rejected = inPrivateRecord(recordDir, (dir) => {
+		const decision: { head: string; targets: string[] } = JSON.parse(readFileSync(join(dir, VISUAL_DECISION), "utf8"));
+		return decision.head === head
+			? decision.targets
+					.map((target, index) => ({ target, findings: readPair(dir, pairName(head, index + 1)).findings }))
+					.filter(({ findings }) => findings)
+			: [];
+	});
+	if (!rejected) {
+		throw Error("Cannot securely open the private visual evidence record.");
+	}
+	return rejected;
 }
 
 function evidenceSection(name: string, pair: Pair, active: boolean): string {

@@ -181,6 +181,8 @@ You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets 
 | `accept-visual` | `commit` | `Accept visual <commit>`, only for the commit of the question, and the same line. |
 | `owner` | none | Nothing. The question waits for you. |
 
+When the visual review rejected the commit of the question, `question.json` lists the targets and findings under `rejected`. The review does not read plain text, so `answer` is refused then, and `visual-exceptions` must list every rejected target. This needs the private record of the run that asked on this machine.
+
 `touches` lists `data-loss`, `production`, `security` or `money`. Anything in it leaves the question to you. So do a merge by hand, a question that cannot be verified, two failed attempts and a fifth question on one issue within a day.
 
 `bimen watch duty-status` lists the decisions with their reasons, those waiting for you first. The journal is `~/.local/share/limen/duty/journal.jsonl`. To answer one yourself or change a decision, use `bimen watch duty-answer <id> <text>`. It posts a new comment, so it can start another attempt.

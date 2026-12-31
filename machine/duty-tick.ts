@@ -14,7 +14,7 @@ import { limenPlacesOf } from "../host/limen-home.ts";
 import type { WatchParts } from "../host/watch-hosts.ts";
 import { INVENTORY_CHANGED } from "./decision-inbox.ts";
 import { appendDecision, type Decision, dutyPlacesOf, readDecisions } from "./duty-journal.ts";
-import { type AgentFacts, askTheAgent, type Question } from "./duty-question.ts";
+import { type AgentFacts, askTheAgent, type Question, rejectedTargetsOf } from "./duty-question.ts";
 import { composedBody } from "./duty-verdict.ts";
 import { inboxReport } from "./inbox-read.ts";
 import { readOwnerToken, withToken } from "./read-identity.ts";
@@ -177,7 +177,9 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 	record(tick, first, { state: "deciding", attempts: attempt, answer: null, reason: null });
 	const { questionCommit: commit, link, kind } = item;
 	try {
-		const verdict = askTheAgent(tick, { question, link, kind, commit, attempt, lastFailure: before?.reason ?? null });
+		const rejected = rejectedTargetsOf(question, commit, tick);
+		const lastFailure = before?.reason ?? null;
+		const verdict = askTheAgent(tick, { question, link, kind, commit, rejected, attempt, lastFailure });
 		const { reason, touches } = verdict;
 		if (verdict.choice === "owner" || touches.length > 0) {
 			record(tick, first, { state: "for-owner", reason, touches });
@@ -187,7 +189,7 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 		const permissionOf = permissionsLookedUpOnce(tick.gh, question.repository);
 		const comments = commentsOn(tick, question.repository, question.issue);
 		const inputs = comments.filter((each) => inputKindOf(each, permissionOf) !== undefined);
-		const composed = composedBody(verdict, { inputs, targets, commit });
+		const composed = composedBody(verdict, { inputs, targets, commit, rejected });
 		if ("refused" in composed) {
 			throw new Error(composed.refused);
 		}
