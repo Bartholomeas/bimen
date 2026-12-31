@@ -67,7 +67,7 @@ export function queuePriority(start: Pick<WantsAStart, "attempt" | "review" | "f
 	return start.review || start.fix || start.attempt > 1 ? 0 : 1;
 }
 
-function withinRepository(a: WantsAStart, b: WantsAStart) {
+export function withinRepository(a: WantsAStart, b: WantsAStart) {
 	return (
 		queuePriority(a) - queuePriority(b) ||
 		(queuePriority(a) === 0 ? a.oldestUnseen - b.oldestUnseen : 0) ||

@@ -49,7 +49,14 @@ const claimOf = (number: number, attempt = 1) => ({ kind: "claim-and-start", iss
 
 test("an issue that waits takes no slot from the next one, and a met or allowed prerequisite holds nothing", () => {
 	const next = issue({ number: 9, inputs: [{ ...request, at: 6 }] });
-	assert.deepEqual(decided(issue({ prerequisites: [landed, open] }), next), [claimOf(9)]);
+	const waits: { issue: number; reason: string }[] = [];
+	assert.deepEqual(
+		decide([issue({ prerequisites: [landed, open] }), next], machine, limits, NOW, undefined, (number, reason) =>
+			waits.push({ issue: number, reason }),
+		),
+		[claimOf(9)],
+	);
+	assert.deepEqual(waits, [{ issue: 8, reason: "#7 is open" }]);
 	assert.deepEqual(decided(issue({ prerequisites: [landed, { ...open, allowedBy: "comment-1" }] }), next), [
 		claimOf(8),
 	]);

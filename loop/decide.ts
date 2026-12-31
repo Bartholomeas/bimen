@@ -47,6 +47,7 @@ export function decide(
 	limits: Limits,
 	now: number,
 	canStart?: (start: WantsAStart) => boolean,
+	observeWait?: (issue: number, reason: string) => void,
 ): Action[] {
 	const actions: Action[] = [];
 	const wantStarts: WantsAStart[] = [];
@@ -73,7 +74,7 @@ export function decide(
 			actions.push(...forRunWithNoLocalRunHere(issue, limits, now));
 			continue;
 		}
-		considerStart(issue, machine, limits, now, actions, wantStarts, canStart);
+		considerStart(issue, machine, limits, now, actions, wantStarts, canStart, observeWait);
 	}
 	const alive = machine.localRuns.filter((run) => run.processAlive).length;
 	const room = machine.pausedForAnOutage || machine.drains ? 0 : Math.max(0, machine.mostRunsAtOneTime - alive);
@@ -88,6 +89,7 @@ function considerStart(
 	actions: Action[],
 	wantStarts: WantsAStart[],
 	canStart?: (start: WantsAStart) => boolean,
+	observeWait?: (issue: number, reason: string) => void,
 ) {
 	if (!issue.schedule) {
 		actions.push(...landingActions(issue));
@@ -105,7 +107,9 @@ function considerStart(
 		} else if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(decision))) {
 			wantStarts.push(decision);
 		}
-	} else if (decision && decision.kind !== "nothing" && decision.kind !== "waits") {
+	} else if (decision?.kind === "waits") {
+		observeWait?.(issue.number, decision.reason);
+	} else if (decision && decision.kind !== "nothing") {
 		actions.push(decision);
 	}
 }

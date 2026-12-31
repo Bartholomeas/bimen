@@ -3,7 +3,7 @@ import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
 import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
-import { queuePriority } from "../loop/start.ts";
+import { queuePriority, type WantsAStart, withinRepository } from "../loop/start.ts";
 import type { Action, MachineView } from "../loop/world.ts";
 import { endRun, sayStop } from "./act-end.ts";
 import { closeLanded, merge } from "./act-merge.ts";
@@ -31,6 +31,7 @@ import type { Settings } from "./settings.ts";
 import { reportSpecStatus } from "./spec-status.ts";
 import { type ActionOf, engineOfTheIssue, type Host, type TickState } from "./tick-state.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
+import type { WatchQueue } from "./watch-queue.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
 import type { ActivityOfATick } from "./watch-wake.ts";
 
@@ -94,6 +95,8 @@ type Start = {
 };
 type Decided = {
 	readonly starts: Start[];
+	readonly queueStarts: Start[];
+	readonly waits: readonly { readonly issue: number; readonly reason: string }[];
 	readonly actions: readonly Action[];
 	readonly machine: MachineView;
 	readonly appliedAnAction: boolean;
@@ -142,6 +145,8 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 	};
 	const operatorPaused = operatorPausedIn(host.runsRoot);
 	const candidates = new Map<number, Pick<Start, "state" | "oldestUnseen">>();
+	const wanted: { readonly start: WantsAStart; readonly candidate: Start }[] = [];
+	const waits: { issue: number; reason: string }[] = [];
 	const children = new Set(
 		repository.nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number),
 	);
@@ -153,9 +158,6 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		settings.limits,
 		now,
 		(start) => {
-			if (operatorPaused) {
-				return false;
-			}
 			const read = issues.get(start.issue);
 			if (!read) {
 				return false;
@@ -164,12 +166,28 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 			const parent = !start.review && (read.specification?.labels ?? children.has(start.issue));
 			const state = start.review && !read.reviewScope ? tick : selectionState(tick, parent);
 			if (typeof state === "string") {
-				say(tick, { ...start, kind: "claim-and-start" }, `skipped ${start.review ? "reviewer" : "builder"}: ${state}`);
+				if (!operatorPaused) {
+					say(
+						tick,
+						{ ...start, kind: "claim-and-start" },
+						`skipped ${start.review ? "reviewer" : "builder"}: ${state}`,
+					);
+				}
 				return false;
 			}
+			const action = {
+				kind: "claim-and-start" as const,
+				issue: start.issue,
+				attempt: start.attempt,
+				...(start.review ? { review: start.review } : {}),
+				...(start.fix ? { fix: start.fix } : {}),
+			};
+			const candidate = { order, oldestUnseen: start.oldestUnseen, state, action };
+			wanted.push({ start, candidate });
 			candidates.set(start.issue, { state, oldestUnseen: start.oldestUnseen });
-			return true;
+			return !operatorPaused;
 		},
+		(issue, reason) => waits.push({ issue, reason }),
 	);
 	for (const action of actions) {
 		const read = issues.get(action.issue);
@@ -192,7 +210,8 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 			say(state, action, line);
 		}
 	}
-	return { starts, actions, machine, appliedAnAction };
+	const queueStarts = wanted.sort((a, b) => withinRepository(a.start, b.start)).map(({ candidate }) => candidate);
+	return { starts, queueStarts, waits, actions, machine, appliedAnAction };
 }
 
 type Print = (line: string) => void;
@@ -271,10 +290,20 @@ function aLandingWaits({ view }: IssueRead): boolean {
 	return view.stop === undefined && isAtTheGate(view) && !itsPullRequestWasReadAndNotFound;
 }
 
-type OfARepository = { readonly starts: readonly Start[]; readonly activity: ActivityOfATick };
+type OfARepository = {
+	readonly starts: readonly Start[];
+	readonly queueStarts: readonly Start[];
+	readonly waits: readonly { readonly issue: number; readonly reason: string }[];
+	readonly activity: ActivityOfATick;
+};
 
 const ACTIVITY_OF_A_REPOSITORY_THAT_THE_TICK_DID_NOT_READ: ActivityOfATick = "active";
-const NOT_READ: OfARepository = { starts: [], activity: ACTIVITY_OF_A_REPOSITORY_THAT_THE_TICK_DID_NOT_READ };
+const NOT_READ: OfARepository = {
+	starts: [],
+	queueStarts: [],
+	waits: [],
+	activity: ACTIVITY_OF_A_REPOSITORY_THAT_THE_TICK_DID_NOT_READ,
+};
 
 function tickOfARepository(
 	{ host, order }: Omit<Repository, "runsHere">,
@@ -301,7 +330,12 @@ function tickOfARepository(
 		...(send ? { trace: { send: send.bind(undefined, repositoryId) } } : {}),
 	};
 	const repository = { host: here, order, runsHere, nearby };
-	const { starts, appliedAnAction } = decideAndAct(repository, issues, settings, sayWithTheIssue(print));
+	const { starts, queueStarts, waits, appliedAnAction } = decideAndAct(
+		repository,
+		issues,
+		settings,
+		sayWithTheIssue(print),
+	);
 	const aLocalRunLives = runsHere.some((local) => local.processAlive);
 	const aLandingWaitsHere = [...issues.values()].some(aLandingWaits);
 	const active = aLocalRunLives || aLandingWaitsHere || anIssueChanged || appliedAnAction || roleQuestions.size > 0;
@@ -311,7 +345,83 @@ function tickOfARepository(
 			host.updateWorkIndex?.(host, nearby, read, local);
 		}
 	}
-	return { starts, activity: active ? "active" : "idle" };
+	return { starts, queueStarts, waits, activity: active ? "active" : "idle" };
+}
+
+function heldForQueue(
+	host: Host | undefined,
+	repositories: readonly string[],
+	hosts: HostsOfThisTick,
+	started: number,
+): WatchQueue["held"] {
+	if (started > 0) {
+		return undefined;
+	}
+	if (host && operatorPausedIn(host.runsRoot)) {
+		return "paused";
+	}
+	if (host && drainsIn(host.runsRoot)) {
+		return "draining";
+	}
+	for (const repository of repositories) {
+		const candidateHost = hosts.get(repository);
+		if (typeof candidateHost === "object" && candidateHost.outage.pausedAt(candidateHost.now())) {
+			return "outage";
+		}
+	}
+	return undefined;
+}
+
+function kindOf(start: Start): "build" | "review" | "fix" {
+	if (start.action.review) {
+		return "review";
+	}
+	if (start.action.fix) {
+		return "fix";
+	}
+	return "build";
+}
+
+function publishQueueForTick(
+	publishQueue: ((queue: WatchQueue) => void) | undefined,
+	host: Host | undefined,
+	repositories: readonly string[],
+	hosts: HostsOfThisTick,
+	ofEachRepository: readonly OfARepository[],
+	starts: readonly Start[],
+	cursorBeforeStarts: number | undefined,
+	cursorAfterStarts: number | undefined,
+	started: number,
+) {
+	if (!publishQueue) {
+		return;
+	}
+	const actuallyStarted = new Set(
+		queueRounds(starts, cursorBeforeStarts)
+			.slice(0, started)
+			.map((start) => `${start.state.host.repository}#${start.action.issue}`),
+	);
+	const next = queueRounds(
+		ofEachRepository
+			.flatMap((each) => each.queueStarts)
+			.filter((candidate) => !actuallyStarted.has(`${candidate.state.host.repository}#${candidate.action.issue}`)),
+		cursorAfterStarts,
+	);
+	const waits = ofEachRepository.flatMap((each, index) =>
+		each.waits.map((wait) => ({ repository: repositories[index] ?? "", number: wait.issue, reason: wait.reason })),
+	);
+	const held = heldForQueue(host, repositories, hosts, started);
+	publishQueue({
+		repositories: repositories.filter((_, index) => ofEachRepository[index] !== NOT_READ),
+		next: next.map((start) => ({
+			repository: start.state.host.repository,
+			number: start.action.issue,
+			kind: kindOf(start),
+		})),
+		waits,
+		...(held ? { held } : {}),
+		observedAt: host?.now() ?? Date.now(),
+	});
 }
 
 export function watchTick(
@@ -324,6 +434,7 @@ export function watchTick(
 	send: SendTrace | undefined,
 	hasSpace?: () => boolean,
 	inventory?: ReturnType<typeof readRunsFolder>,
+	publishQueue?: (queue: WatchQueue) => void,
 ): ActivityOfATick {
 	const hostOfThisMachine = repositories
 		.map((repository) => hosts.get(repository))
@@ -348,7 +459,19 @@ export function watchTick(
 	const read = new Set(repositories.filter((_, index) => ofEachRepository[index] !== NOT_READ));
 	forgetUnpolledHeads(memory, read);
 	const starts = ofEachRepository.flatMap((each) => each.starts);
+	const cursorBeforeStarts = memory.lastOrder;
 	const started = startWhileThereIsRoom(starts, settings, sayWithTheIssue(print), hasSpace, memory);
+	publishQueueForTick(
+		publishQueue,
+		hostOfThisMachine,
+		repositories,
+		hosts,
+		ofEachRepository,
+		starts,
+		cursorBeforeStarts,
+		memory.lastOrder,
+		started,
+	);
 	const idle = started === 0 && ofEachRepository.every((each) => each.activity === "idle");
 	return idle ? "idle" : "active";
 }

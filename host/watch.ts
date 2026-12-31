@@ -40,8 +40,9 @@ import {
 } from "./watch-hosts.ts";
 import { labelsOfEachRepositoryOnce } from "./watch-labels.ts";
 import { watchLogOf } from "./watch-log.ts";
+import { publishWatchQueue } from "./watch-queue.ts";
 import { forgetUnpolledHeads, type WatchMemory } from "./watch-reads.ts";
-import { type ActivityOfATick, sleepThatAWakeEnds } from "./watch-wake.ts";
+import { type ActivityOfATick, MOST_TIMES_OF_THE_TICK_TIME, sleepThatAWakeEnds } from "./watch-wake.ts";
 import { workIndexes } from "./work-index.ts";
 import { noBuilderApp } from "./writer.ts";
 
@@ -190,6 +191,9 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 	};
 }
 
+// The queue file stays in place while the next tick reads GitHub; a dead Watch is told apart by its lock.
+const LONGEST_EXPECTED_TICK_MS = 10 * 60 * 1000;
+
 async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSignal) {
 	const { config, settings, endOfTick, send, indexes, lock } = watch;
 	const outage = outside.outage ?? outageMemoryOf(settings.limits.outageBackoffMs);
@@ -236,6 +240,13 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 					send,
 					() => admitted && hasSpace(),
 					inventory,
+					(queue) =>
+						publishWatchQueue(
+							runsRoot,
+							lock,
+							queue,
+							settings.tickMs * MOST_TIMES_OF_THE_TICK_TIME + LONGEST_EXPECTED_TICK_MS,
+						),
 				);
 				sayTheDrain();
 				clean((repository) => {

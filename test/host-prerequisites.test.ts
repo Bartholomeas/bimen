@@ -74,9 +74,10 @@ function world(t: TestContext) {
 		const read = () => readsOfRepository(host, [], memory, settings, (line) => lines.push(line)).issues;
 		const say = (_tick: unknown, _action: unknown, line: string) => lines.push(line);
 		const act = (issues: IssuesOfThisTick) => {
-			const { starts, actions } = decideAndAct({ host, order: 0, runsHere: [] }, issues, settings, say);
+			const { starts, queueStarts, actions } = decideAndAct({ host, order: 0, runsHere: [] }, issues, settings, say);
 			const claims = actions.flatMap((action) => (action.kind === "claim-and-start" ? [action.issue] : []));
-			return { claims, actions, start: () => startWhileThereIsRoom(starts, settings, say) };
+			const queue = queueStarts.map((each) => each.action.issue);
+			return { claims, actions, queue, start: () => startWhileThereIsRoom(starts, settings, say) };
 		};
 		return { lines, read, act, tick: () => act(read()), said: () => lines.join("\n"), runsRoot };
 	};
@@ -89,6 +90,22 @@ function world(t: TestContext) {
 	const facts = { addIssue, close, addPull, person, finishBlocked, commitOn, questions, labels, later };
 	return { github, remote, watch, ...facts };
 }
+
+test("the published order of retries is the order of the claims: the oldest new input first, not the lowest number", (t) => {
+	const { addIssue, finishBlocked, person, later, watch } = world(t);
+	addIssue(2);
+	addIssue(7);
+	finishBlocked(2, 1);
+	finishBlocked(7, 1);
+	later();
+	person(7, "@limen go on");
+	later();
+	person(2, "@limen go on");
+	later();
+	const { claims, queue } = watch().tick();
+	assert.deepEqual(claims, [7]);
+	assert.deepEqual(queue, [7, 2]);
+});
 
 test("an open blocker holds its issue and no other one: a parent, a mention and an issue that it blocks start in the one free slot", (t) => {
 	const { addIssue, watch, questions, labels } = world(t);
