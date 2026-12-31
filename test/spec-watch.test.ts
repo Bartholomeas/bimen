@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { Exec } from "../host/exec.ts";
 import { localRunsHere } from "../host/machine.ts";
@@ -80,6 +82,10 @@ test(
 		Object.assign(world.parts, { gh });
 		const messages = () => github.comments.filter((row) => row.issue === 7 && row.body.includes("<!-- limen-spec "));
 		let readyTicks = 0;
+		const planned = () => {
+			const queue = JSON.parse(readFileSync(join(world.runsRoot, ".watch-queue.json"), "utf8"));
+			return queue.plan.map((entry: { number: number; state: string }) => `${entry.number} ${entry.state}`).sort();
+		};
 		let pending = 0;
 		world.afterEachTick.push(() => {
 			const pull = github.pullRequests[0];
@@ -99,16 +105,22 @@ test(
 			if (!parent.labels.includes("run:mac")) {
 				world.controller.abort();
 			} else if (messages().length && ++readyTicks === 2) {
+				assert.deepEqual(planned(), ["7 landing", "8 landing", "9 landing"]);
+				pull.draft = false;
+				ticket(21);
+			} else if (readyTicks === 3) {
+				// Ready for review: integrated tickets still await the merge, a late one is held.
+				assert.deepEqual(planned(), ["21 outside", "7 landing", "8 landing", "9 landing"]);
+				github.issues.delete(21);
 				assert.equal(first.state, "open");
 				assert.equal(second.state, "open");
-				assert.equal(pull.draft, true);
+				assert.equal(pull.draft, false);
 				assert.equal(pull.head, "run/7");
 				assert.equal(pull.base, "main");
 				assert.equal(pull.state, "open");
 				assert.deepEqual(pull.body.match(/^Closes #\d+$/gm), ["Closes #8", "Closes #9"]);
 				const contents = world.parts.git({ cwd: bare, argv: ["show", `${head}:hello.txt`] });
 				assert.equal(contents.stdout, "hello.txt from the fake engine.\n".repeat(2));
-				pull.draft = false;
 				const merge = exec({
 					argv: ["api", "--method", "PUT", `repos/${ALPHA}/pulls/${pull.number}/merge`, "-f", `sha=${head}`],
 					environment: { GH_TOKEN: github.token ?? "" },
@@ -239,6 +251,8 @@ test("closing the assigned parent cannot dispatch a standalone child", TEST_THAT
 	world.afterEachTick.push(({ number }) => {
 		assert.deepEqual(localRunsHere(world.runsRoot), []);
 		if (number === 2) {
+			const queue = JSON.parse(readFileSync(join(world.runsRoot, ".watch-queue.json"), "utf8"));
+			assert.deepEqual(queue.plan, [{ repository: ALPHA, number: 8, state: "outside", reason: "blocked" }]);
 			world.controller.abort();
 		}
 	});

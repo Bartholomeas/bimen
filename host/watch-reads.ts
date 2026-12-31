@@ -9,10 +9,11 @@ import { currentRunOf, type IssueView } from "../loop/world.ts";
 import { messageOf } from "./error-facts.ts";
 import { readIssueForTick } from "./issue-read.ts";
 import type { LocalRunHere } from "./machine.ts";
+import type { NearbyWork } from "./nearby-work.ts";
 import { issuesWhoseRunGotNotes } from "./notes.ts";
 import { emptyPrerequisiteMemory, type PrerequisiteMemory, withPrerequisites } from "./prerequisites.ts";
 import type { Settings } from "./settings.ts";
-import { scheduleIssues, specCandidates } from "./spec-schedule.ts";
+import { type SpecificationsOfThisTick, scheduleIssues, specCandidates } from "./spec-schedule.ts";
 import { SPEC_LOCK } from "./spec-status.ts";
 import type { Host } from "./tick-state.ts";
 import { stopWithdrawnTickets } from "./ticket-cancellation.ts";
@@ -265,13 +266,19 @@ const mayStart = (view: IssueView) => view.open && view.stop === undefined && cu
 const lineOfTheCost = (host: Host, cost: number, requests: number) =>
 	`${host.repository}: one poll of the open issues and pull requests costs ${cost} GraphQL point(s) in ${requests} request(s).`;
 
+export type RepositoryReads = ReadsOfThisTick & {
+	readonly repositoryId: number | undefined;
+	readonly nearby: NearbyWork;
+	readonly specifications: SpecificationsOfThisTick;
+};
+
 export function readsOfRepository(
 	host: Host,
 	runsHere: readonly LocalRunHere[],
 	memory: WatchMemory,
 	settings: Settings,
 	print: Print,
-) {
+): RepositoryReads {
 	const remembered = memoryOf(memory, host.repository, host);
 	const observedAt = host.now();
 	const check = checkWatchPage(host);
@@ -313,7 +320,7 @@ export function readsOfRepository(
 		print,
 	);
 	stopWithdrawnTickets(host, runsHere, poll.issues, issues, locks.ofARun, print);
-	scheduleIssues(host, issues, poll.issues, runsHere, print);
+	const specifications = scheduleIssues(host, issues, poll.issues, runsHere, print);
 	const gotNotes = issuesWhoseRunGotNotes(host, runsHere);
 	const landed = landing ? withLandings(host, issues, poll.pullRequests, landing, print, gotNotes) : issues;
 	const machineWithNoLocalRuns = { ...settings.machine, localRuns: [] };
@@ -332,6 +339,7 @@ export function readsOfRepository(
 			headContradicted: (issue: number) => landing?.pulls.get(issue)?.headContradicted === true,
 		},
 		issues: withPrerequisites(host, landed, poll, remembered.prerequisites, wantsAStart, print),
+		specifications,
 		roleQuestions,
 		anIssueChanged,
 	};

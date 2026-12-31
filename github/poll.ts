@@ -27,6 +27,7 @@ export const POLL_QUERY = `query($owner: String!, $name: String!, $issues: Boole
       nodes {
         id number updatedAt comments { totalCount }
         ${ISSUE_GRAPH_FIELDS}
+        parent { labels(first: 100) { nodes { name } } }
         ${TITLE_FIELDS}
       }
     }
@@ -144,6 +145,8 @@ function polledPullRequestOf(
 
 export type ListedIssue = {
 	readonly hasParent?: true;
+	/** The parent's labels, also for a parent that is closed and so not among the polled issues. */
+	readonly parentLabels?: readonly string[];
 	readonly number: number;
 	readonly labels: readonly string[];
 	readonly change: string;

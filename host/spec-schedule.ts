@@ -144,6 +144,7 @@ function planSpec(
 	for (const child of children) {
 		issues.set(child.issue.number, asTicket({ ...child, draftScope }, parent, progress));
 	}
+	return progress;
 }
 
 function assignmentEnded(local: LocalRunHere | undefined, graph: IssueGraph, grouped: boolean) {
@@ -154,23 +155,31 @@ function assignmentEnded(local: LocalRunHere | undefined, graph: IssueGraph, gro
 	return graph.total > 0 || (spec ? !grouped || spec !== graph.parent : grouped);
 }
 
+export type SpecificationsOfThisTick = ReadonlyMap<number, Pick<Progress, "gate" | "integrated" | "draft"> | null>;
+
 function planGroups(
 	host: Host,
 	issues: IssuesOfThisTick,
 	groups: Map<number, IssueRead[]>,
 	print: (line: string) => void,
-) {
+): SpecificationsOfThisTick {
+	const specifications = new Map<number, Pick<Progress, "gate" | "integrated"> | null>();
 	for (const [number, children] of groups) {
 		const parent = issues.get(number);
 		if (!parent?.graph) {
 			continue;
 		}
 		try {
-			planSpec(host, issues, parent, children, print);
+			const progress = planSpec(host, issues, parent, children, print);
+			if (progress) {
+				specifications.set(number, progress);
+			}
 		} catch (error) {
+			specifications.set(number, null);
 			print(`${host.repository}#${number}: specification waits: ${messageOf(error)}`);
 		}
 	}
+	return specifications;
 }
 
 function groupTicket(groups: Map<number, IssueRead[]>, read: IssueRead, graph: IssueGraph, grouped: boolean) {
@@ -223,7 +232,7 @@ export function scheduleIssues(
 			print(`${host.repository}#${number}: incomplete dependency data, no start`);
 		}
 	}
-	planGroups(host, issues, groups, print);
+	return planGroups(host, issues, groups, print);
 }
 
 function verifiedBlockers(host: Host, parent: IssueRead, graph: IssueGraph, publishing?: string) {

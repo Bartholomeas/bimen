@@ -14,6 +14,18 @@ const changeMarkOf = ({ updatedAt, comments, labels }: WhatChanges) =>
 const fieldsAt = (fields: Fields, name: string) => fieldsOf(fields[name], `the field "${name}" of ${WHAT}`);
 const UNREADABLE_LINKS: readonly BlockingIssue[] = [{ name: "unconfirmed prerequisites", state: "unreadable" }];
 
+function parentLabelsOf(issue: Fields): readonly string[] | undefined {
+	if (!issue.parent) {
+		return undefined;
+	}
+	const labels = fieldsAt(issue, "parent").labels;
+	if (!labels) {
+		return undefined;
+	}
+	const nodes = listOf(fieldsOf(labels, WHAT).nodes ?? [], WHAT);
+	return nodes.map((row) => textIn(fieldsOf(row, WHAT), "name", WHAT));
+}
+
 function observedLinks(issue: Fields, repository: string) {
 	try {
 		return blockedByOf(issue, repository);
@@ -29,12 +41,14 @@ function listedIssueOf(value: unknown, repository: string, unknownScope: boolean
 	const updatedAt = textIn(node, "updatedAt", WHAT);
 	const comments = numberIn(fieldsAt(node, "comments"), "totalCount", WHAT);
 	const change = changeMarkOf({ updatedAt, comments, labels });
+	const parentLabels = parentLabelsOf(node);
 	return {
 		number,
 		labels,
 		change,
 		updatedAt,
 		...(node.parent ? { hasParent: true } : {}),
+		...(parentLabels ? { parentLabels } : {}),
 		graph: unknownScope || partial ? { ...graph, incomplete: true } : graph,
 		blockedBy: unknownScope ? UNREADABLE_LINKS : observedLinks(node, repository),
 	};

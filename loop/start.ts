@@ -67,12 +67,52 @@ export function queuePriority(start: Pick<WantsAStart, "attempt" | "review" | "f
 	return start.review || start.fix || start.attempt > 1 ? 0 : 1;
 }
 
-export function withinRepository(a: WantsAStart, b: WantsAStart) {
+export function withinRepository(
+	a: Pick<WantsAStart, "attempt" | "review" | "fix" | "oldestUnseen" | "issue">,
+	b: typeof a,
+) {
 	return (
 		queuePriority(a) - queuePriority(b) ||
 		(queuePriority(a) === 0 ? a.oldestUnseen - b.oldestUnseen : 0) ||
 		a.issue - b.issue
 	);
+}
+
+export function queueRounds<
+	T extends {
+		readonly order: number;
+		readonly oldestUnseen: number;
+		readonly action: Pick<WantsAStart, "attempt" | "review" | "fix">;
+	},
+>(starts: readonly T[], lastOrder?: number): T[] {
+	const result: T[] = [];
+	for (const priority of [0, 1]) {
+		const groups = Map.groupBy(
+			starts.filter((start) => queuePriority(start.action) === priority),
+			(start) => start.order,
+		);
+		const orders = [...groups.keys()];
+		if (lastOrder === undefined) {
+			orders.sort((a, b) => (groups.get(a)?.[0]?.oldestUnseen ?? 0) - (groups.get(b)?.[0]?.oldestUnseen ?? 0) || a - b);
+		} else {
+			const last = lastOrder;
+			orders.sort((a, b) => Number(a <= last) - Number(b <= last) || a - b);
+		}
+		for (let round = 0; ; round++) {
+			const before = result.length;
+			for (const order of orders) {
+				const item = groups.get(order)?.[round];
+				if (item) {
+					result.push(item);
+					lastOrder = order;
+				}
+			}
+			if (result.length === before) {
+				break;
+			}
+		}
+	}
+	return result;
 }
 
 export function claimsWithinRoom(starts: readonly WantsAStart[], room: number): Action[] {

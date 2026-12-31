@@ -3,7 +3,8 @@ import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
 import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
-import { type WantsAStart, withinRepository } from "../loop/start.ts";
+import type { PlanRepository } from "../loop/plan.ts";
+import { queueRounds, type WantsAStart, withinRepository } from "../loop/start.ts";
 import type { Action, MachineView } from "../loop/world.ts";
 import { endRun, sayStop } from "./act-end.ts";
 import { closeLanded, merge } from "./act-merge.ts";
@@ -31,7 +32,8 @@ import type { Settings } from "./settings.ts";
 import { reportSpecStatus } from "./spec-status.ts";
 import { type ActionOf, engineOfTheIssue, type Host, type TickState } from "./tick-state.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
-import { queueOfTick, queueRounds, type WatchQueue } from "./watch-queue.ts";
+import { aLandingWaits, planInputOf, runningStartsIn } from "./watch-plan.ts";
+import { queueOfTick, type WatchQueue } from "./watch-queue.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
 import type { ActivityOfATick } from "./watch-wake.ts";
 
@@ -251,12 +253,8 @@ export function startWhileThereIsRoom(
 	return applied;
 }
 
-function aLandingWaits({ view }: IssueRead): boolean {
-	const itsPullRequestWasReadAndNotFound = view.landing !== undefined && view.landing.pullRequest === undefined;
-	return view.stop === undefined && isAtTheGate(view) && !itsPullRequestWasReadAndNotFound;
-}
-
 type OfARepository = {
+	readonly plan?: PlanRepository;
 	readonly starts: readonly Start[];
 	readonly queueStarts: readonly Start[];
 	readonly waits: readonly { readonly issue: number; readonly reason: string }[];
@@ -296,7 +294,7 @@ function tickOfARepository(
 		...(send ? { trace: { send: send.bind(undefined, repositoryId) } } : {}),
 	};
 	const repository = { host: here, order, runsHere, nearby };
-	const { starts, queueStarts, waits, appliedAnAction } = decideAndAct(
+	const { starts, queueStarts, waits, appliedAnAction, actions } = decideAndAct(
 		repository,
 		issues,
 		settings,
@@ -311,7 +309,8 @@ function tickOfARepository(
 			host.updateWorkIndex?.(host, nearby, read, local);
 		}
 	}
-	return { starts, queueStarts, waits, activity: active ? "active" : "idle" };
+	const plan = planInputOf(host, order, reads, runsHere, settings.machine.places, actions);
+	return { starts, queueStarts, waits, plan, activity: active ? "active" : "idle" };
 }
 
 function heldForQueue(
@@ -388,6 +387,8 @@ export function watchTick(
 			started,
 			cursorBeforeStarts,
 			cursorAfterStarts: memory.lastOrder,
+			planInputs: ofEachRepository.flatMap((each) => each.plan ?? []),
+			runningStarts: runningStartsIn(hostOfThisMachine, started),
 		}),
 	);
 	const idle = started === 0 && ofEachRepository.every((each) => each.activity === "idle");

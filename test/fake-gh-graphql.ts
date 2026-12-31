@@ -25,7 +25,15 @@ function issueNodeOf(github: FakeGitHub, issue: FakeIssue, children: readonly Fa
 		number: issue.number,
 		id: `issue-${issue.number}`,
 		state: stateOf(issue),
-		parent: issue.parent === undefined ? null : { id: `issue-${issue.parent}`, number: issue.parent, repository },
+		parent:
+			issue.parent === undefined
+				? null
+				: {
+						id: `issue-${issue.parent}`,
+						number: issue.parent,
+						repository,
+						labels: { nodes: (github.issues.get(issue.parent)?.labels ?? []).map((name) => ({ name })) },
+					},
 		subIssuesSummary: {
 			total: children.length,
 			completed: children.filter((child) => child.state === "closed").length,

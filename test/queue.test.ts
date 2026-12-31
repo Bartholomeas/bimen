@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { queueRounds } from "../host/watch-queue.ts";
-import { claimsWithinRoom, type WantsAStart } from "../loop/start.ts";
+import { claimsWithinRoom, queueRounds, type WantsAStart } from "../loop/start.ts";
 
 const want = (issue: number, attempt = 1): WantsAStart => ({
 	kind: "wants-a-start",
