@@ -102,6 +102,33 @@ test("expiry saves the analytics of a run first, and a failing tool does not blo
 	assert.deepEqual(lines, ["Analytics of alpha-2-builder-1 could not be saved."]);
 });
 
+test("a process that enters a run while its analytics are saved keeps the run", async () => {
+	const { root, ended, lines } = fixture();
+	const entered = ended(1);
+	const other = ended(2);
+	const before = process.cwd();
+	const cleaner = cleanup(
+		root,
+		"studio",
+		(line) => lines.push(line),
+		undefined,
+		async ({ folder }) => {
+			if (folder.root === entered.root) {
+				process.chdir(entered.work);
+			}
+		},
+	);
+	try {
+		cleaner.expire(readRunsFolder(root).runs, NOW);
+		await cleaner.settled();
+		assert.ok(existsSync(entered.work), lines.join("\n"));
+		assert.equal(existsSync(other.root), false);
+		assert.deepEqual(lines, []);
+	} finally {
+		process.chdir(before);
+	}
+});
+
 test("a run that changes, or a watch that stops, while the analytics are saved keeps the run", async () => {
 	const { root, ended, lines } = fixture();
 	const changed = ended(1);

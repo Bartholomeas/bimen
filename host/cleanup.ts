@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { LOCAL_RUN_FILE, OVER_FILE, RESULT_FILE } from "../extension/record.ts";
 import { outcomeOf } from "../extension/roles.ts";
@@ -11,7 +11,7 @@ import type { RunMark } from "../loop/world.ts";
 import { FULL_COMMIT } from "./build.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import type { RunInTheFolder } from "./machine.ts";
-import { processesOfTheUser, processPresence } from "./process.ts";
+import { isInTheFolder, processesOfTheUser, processPresence } from "./process.ts";
 import {
 	type LocalRunFacts,
 	localRunFrom,
@@ -42,6 +42,10 @@ function identity(path: string, device: number) {
 		throw Error("Not a local directory");
 	}
 	return `${info.dev}:${info.ino}:${info.birthtimeMs}`;
+}
+
+function inUse(path: string, { processes } = processesOfTheUser()) {
+	return !processes || processes.some(({ folder }) => isInTheFolder(folder, path));
 }
 
 function closed(root: string, { folder, facts }: Attempt, now: number) {
@@ -229,10 +233,7 @@ export function cleanup(
 				}
 				processes ??= processesOfTheUser();
 				const path = realpathSync(local.folder.root);
-				if (
-					!processes.processes ||
-					processes.processes.some((p) => p.folder === path || p.folder.startsWith(path + sep))
-				) {
+				if (inUse(path, processes)) {
 					continue;
 				}
 				const target = identity(local.folder.root, state.device);
@@ -241,7 +242,7 @@ export function cleanup(
 						return true;
 					}
 					await save?.(local).catch(() => print(`Analytics of ${local.facts.run} could not be saved.`));
-					if (stop?.aborted) {
+					if (stop?.aborted || inUse(path)) {
 						return true;
 					}
 					const check = closed(root, local, now);

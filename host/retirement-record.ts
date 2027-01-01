@@ -178,7 +178,7 @@ export function row(
 	};
 }
 
-export function readRecord(run: Run, name: string, limit: number) {
+function readRecord(run: Run, name: string, limit: number) {
 	return fileIn(run.folder.record, run.record.dev, name, limit);
 }
 
