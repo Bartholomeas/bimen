@@ -39,7 +39,11 @@ import { putRun } from "./runs-world.ts";
 import { until } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 
-export async function cleanup(parts: WatchParts, mode: "status" | "preview" | "apply", ...args: string[]) {
+export async function cleanup(
+	parts: WatchParts,
+	mode: "status" | "preview" | "apply" | "discard-work",
+	...args: string[]
+) {
 	const lines: string[] = [];
 	const terminal = terminalOf(
 		new Writable({
@@ -393,6 +397,42 @@ test("live watch refuses an apply that expires during its final remote validatio
 		assert.equal(report.runs[0]?.reason, "request-expired-or-lock-lost");
 		assert.ok(existsSync(folder.work));
 		assert.ok(!readdirSync(folder.root).some((name) => name.startsWith(".retiring-")));
+	} finally {
+		stop.abort();
+		assert.equal(await loop, 0);
+	}
+});
+
+test("live discard removes one unpublished workspace and keeps its raw session", { timeout: 25_000 }, async () => {
+	const { folder, root, config, id, watch, advance } = await fixture(false, true);
+	writeFileSync(config, JSON.stringify({ repositories: ["octo/alpha"], cleanup: { work: false } }));
+	rmSync(join(folder.record, CLEANUP_CLOSURE), { force: true });
+	rmSync(join(folder.record, PUBLICATION_RECEIPT), { force: true });
+	const session = join(folder.record, "session", "operator-test.jsonl");
+	mkdirSync(join(folder.record, "session"), { recursive: true });
+	writeFileSync(session, '{"event":"session evidence"}\n');
+	writeFileSync(join(folder.code, "unpublished.txt"), "not backed by a remote");
+	advance(3 * 60 * 60_000);
+
+	const stop = new AbortController();
+	const loop = watchCommand([], watch, stop.signal);
+	try {
+		await until(() => existsSync(cleanupSocketPath(root).path), "watch control socket");
+		const candidate = `${id}:octo/alpha`;
+		const multiple = await cleanup(watch, "discard-work", "--candidate", candidate, "--candidate", candidate);
+		assert.equal(multiple.error, "invalid-workspace-discard");
+		assert.ok(existsSync(folder.work));
+		const result = await retryProcessRefusal(
+			() => cleanup(watch, "discard-work", "--candidate", candidate),
+			(report) => report.runs[0]?.reason === "process",
+		);
+		assert.equal(result.code, 0, JSON.stringify(result));
+		assert.deepEqual(
+			result.runs.map(({ id, state }) => [id, state]),
+			[[id, "removed"]],
+		);
+		assert.ok(!existsSync(folder.work));
+		assert.equal(readFileSync(session, "utf8"), '{"event":"session evidence"}\n');
 	} finally {
 		stop.abort();
 		assert.equal(await loop, 0);

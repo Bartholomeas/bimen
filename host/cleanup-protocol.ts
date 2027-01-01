@@ -22,7 +22,7 @@ export type CleanupRequest = {
 	readonly previewRuns?: readonly string[];
 	readonly e2eCandidates?: readonly CleanupCandidate[];
 } & (
-	| { readonly mode: "manual-remove"; readonly candidates: readonly ManualTarget[] }
+	| { readonly mode: "manual-remove" | "discard-work"; readonly candidates: readonly ManualTarget[] }
 	| {
 			readonly mode: Exclude<ArtifactMode, "manual-remove"> | "preview" | "apply";
 			readonly candidates: readonly CleanupCandidate[];
@@ -42,7 +42,11 @@ export const manualMode = (mode: CleanupRequest["mode"]): mode is ManualMode =>
 export const artifactMode = (mode: CleanupRequest["mode"]): mode is ArtifactMode =>
 	mode === "artifact-preview" || mode === "artifact-apply" || manualMode(mode);
 export const cleanupApplies = (mode: CleanupRequest["mode"]) =>
-	mode === "apply" || mode === "artifact-apply" || mode === "manual-apply" || mode === "manual-remove";
+	mode === "apply" ||
+	mode === "artifact-apply" ||
+	mode === "manual-apply" ||
+	mode === "manual-remove" ||
+	mode === "discard-work";
 
 function orderedFields(_key: string, value: unknown) {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -147,6 +151,23 @@ export function cleanupRequest(
 	if (cleanupApplies(mode) ? count === 0 || count > MAX_CANDIDATES : count !== 0) {
 		throw Error("cleanup-candidate-count");
 	}
+	if (mode === "discard-work") {
+		const [id, repository, extra] = work[0]?.split(":", 3) ?? [];
+		if (
+			legacy ||
+			e2e.length ||
+			work.length !== 1 ||
+			!id ||
+			id.startsWith(".") ||
+			!/^[A-Za-z0-9_.+-]{1,255}$/.test(id) ||
+			!repository ||
+			!REPOSITORY_NAME.test(repository) ||
+			extra !== undefined
+		) {
+			throw Error("invalid-workspace-discard");
+		}
+		return { mode, legacy, candidates: [{ id, repository }] };
+	}
 	if (mode === "manual-remove") {
 		if (legacy || e2e.length) {
 			throw Error("invalid-artifact-request");
@@ -181,7 +202,7 @@ export function parseCleanupRequest(text: string, expected: Handshake): CleanupR
 		throw Error("incompatible-watch-scope-or-generation");
 	}
 	if (
-		(mode !== "preview" && mode !== "apply" && !artifactMode(mode)) ||
+		(mode !== "preview" && mode !== "apply" && mode !== "discard-work" && !artifactMode(mode)) ||
 		typeof legacy !== "boolean" ||
 		!Array.isArray(candidates) ||
 		candidates.some((candidate) => typeof candidate !== "string") ||

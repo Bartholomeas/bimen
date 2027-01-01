@@ -1,15 +1,16 @@
 import { hash, randomUUID } from "node:crypto";
 import { lstatSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { inPrivateRecord, OVER_FILE } from "../extension/record.ts";
+import { basename, dirname, join, relative } from "node:path";
+import { inPrivateRecord, OVER_FILE, SESSION_FOLDER } from "../extension/record.ts";
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { fieldsOf } from "../github/api-json.ts";
 import { CLEANUP_SCAFFOLD } from "./cleanup-closure.ts";
-import { detachVerified, knownReason, quarantined, retirementLease } from "./retirement-guard.ts";
+import { detachVerified, knownReason, quarantined, requireCurrent, retirementLease } from "./retirement-guard.ts";
 import {
 	type CleanupCandidate,
 	type CleanupRun,
 	type CleanupScope,
+	type CleanupState,
 	digest,
 	EXACT,
 	endTime,
@@ -20,6 +21,7 @@ import {
 	PROOF_MS,
 	type Run,
 	readRecord,
+	readyForArchive,
 	records,
 	refuse,
 	row,
@@ -28,7 +30,8 @@ import {
 	STATUS,
 } from "./retirement-record.ts";
 import { remoteProof } from "./retirement-remote.ts";
-import { retirementTree } from "./retirement-tree.ts";
+import { type RetirementTree, retirementSubtree, retirementTree } from "./retirement-tree.ts";
+import { RECORD_FOLDER } from "./run-folder.ts";
 import { workProcessPresence } from "./work-process.ts";
 
 export { artifactPreview, artifactRefusal, assessArtifact, removeManualArtifact } from "./retirement-artifact.ts";
@@ -69,8 +72,8 @@ function checkScaffold(
 	}
 }
 
-function saveResult(run: Run, result: CleanupRun, now: number) {
-	inPrivateRecord(run.folder.record, (record) => {
+function saveResult(run: Run, result: CleanupRun, now: number, archive = true) {
+	return inPrivateRecord(run.folder.record, (record) => {
 		const current = statSync(record, EXACT);
 		if (identity(current) !== identity(run.record)) {
 			refuse("changed");
@@ -84,7 +87,7 @@ function saveResult(run: Run, result: CleanupRun, now: number) {
 				reason: result.reason,
 				workBytes: result.workBytes,
 				at: now,
-				archiveAfterMerge: result.state === "removed" && run.facts.cleanupWork,
+				archiveAfterMerge: archive && result.state === "removed" && run.facts.cleanupWork,
 			})}\n`,
 			{ flag: "wx", mode: 0o600 },
 		);
@@ -95,6 +98,7 @@ function saveResult(run: Run, result: CleanupRun, now: number) {
 				unlinkSync(pending);
 			}
 		}
+		return true;
 	});
 }
 
@@ -218,4 +222,147 @@ export function assessWork(
 		} catch {}
 	}
 	return result;
+}
+
+const DISCARD_AGE_MS = 2 * 60 * 60_000;
+
+function discardClosure(run: Run, now: () => number) {
+	const { over, overFile } = endTime(run, now);
+	if (now() - over < DISCARD_AGE_MS) {
+		refuse("too-recent");
+	}
+	if (run.facts.pushing) {
+		refuse("pending");
+	}
+	return digest([identity(run.record), run.localStamp, overFile.stamp]);
+}
+
+function discardRecordTree(run: Run) {
+	let hasSession = false;
+	const tree = retirementSubtree(run.folder.root, RECORD_FOLDER, undefined, (_path, relative, info) => {
+		if (
+			relative.startsWith(`${SESSION_FOLDER}/`) &&
+			relative.endsWith(".jsonl") &&
+			info.isFile() &&
+			info.nlink === 1n &&
+			info.size > 0n
+		) {
+			hasSession = true;
+		}
+		return true;
+	});
+	for (const path of tree.entries.keys()) {
+		if (basename(path).startsWith(".retiring-")) {
+			refuse("quarantined");
+		}
+	}
+	if (!hasSession) {
+		refuse("missing-session");
+	}
+	return tree.stamp;
+}
+
+function checkDiscardTree(folder: Run["folder"], tree: RetirementTree) {
+	const checkout = relative(folder.work, folder.code);
+	const gitDir = join(checkout, ".git");
+	for (const [path, entry] of tree.entries) {
+		const name = basename(path).toLowerCase();
+		if (name.startsWith(".retiring-")) {
+			refuse("quarantined");
+		}
+		if (path.toLowerCase() === checkout && entry.kind === "symlink") {
+			refuse("unsafe-tree");
+		}
+		if (
+			(name === ".git" && (path !== gitDir || entry.kind !== "directory")) ||
+			((name === "worktrees" || name === "commondir" || name === "gitdir") && dirname(path).toLowerCase() === gitDir)
+		) {
+			refuse("git-unsafe");
+		}
+	}
+}
+
+function discardFailureState(reason: string): CleanupState {
+	if (reason === "quarantined") {
+		return "interrupted";
+	}
+	return reason === "not-over" ? "active" : "blocked";
+}
+
+export function discardWork(
+	scope: CleanupScope,
+	id: string,
+	repository: string,
+	active: () => boolean = () => true,
+): CleanupRun {
+	let run: Run | undefined;
+	let bytes: string | null = null;
+	const current = () => scope.held() && active();
+	try {
+		requireCurrent(current);
+		run = runAt(scope.root, id);
+		const { folder, facts } = run;
+		if (facts.repository !== repository) {
+			refuse("identity");
+		}
+		if (!scope.manualRepositories?.includes(repository)) {
+			refuse("repository-unavailable");
+		}
+		const closure = discardClosure(run, scope.now);
+		if (quarantined(folder)) {
+			refuse("quarantined");
+		}
+		const lock = join(folder.record, ".retirement");
+		if (lstatSync(lock, { throwIfNoEntry: false })) {
+			refuse("retirement-busy");
+		}
+		if (!lstatSync(folder.work, { throwIfNoEntry: false })) {
+			return row(id, run, "absent", "no-work");
+		}
+		const lease = retirementLease(run, scope, lock, true);
+		try {
+			const tree = retirementTree(folder);
+			bytes = String(tree.bytes);
+			checkDiscardTree(folder, tree);
+			const gone = () => workProcessPresence(folder.work, facts.pid, scope.platform) === "gone";
+			const retained = discardRecordTree(run);
+			if (!gone()) {
+				refuse("process");
+			}
+			const [state, reason] = detachVerified(
+				tree,
+				lease.owns,
+				current,
+				() => true,
+				() => {
+					if (!gone()) {
+						refuse("process");
+					}
+					if (quarantined(folder)) {
+						refuse("quarantined");
+					}
+					const latest = runAt(scope.root, id);
+					if (discardClosure(latest, scope.now) !== closure || discardRecordTree(latest) !== retained) {
+						return false;
+					}
+					return (
+						!readyForArchive(latest) ||
+						saveResult(latest, row(id, latest, "blocked", "changed", bytes), scope.now(), false) === true
+					);
+				},
+			);
+			const result = row(id, run, state, state === "removed" ? "discarded" : reason, bytes);
+			if ((state === "removed" || state === "interrupted") && lease.owns()) {
+				try {
+					saveResult(run, result, scope.now(), false);
+				} catch {}
+			}
+			return result;
+		} finally {
+			lease.close();
+		}
+	} catch (error) {
+		const reason = knownReason(error);
+		return row(id, run, discardFailureState(reason), reason, bytes);
+	}
 }

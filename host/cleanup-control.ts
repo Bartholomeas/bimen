@@ -17,7 +17,14 @@ import { previewDockerCache } from "./docker-cache.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import type { E2eProject } from "./e2e-state.ts";
-import { artifactPreview, artifactRefusal, assessArtifact, assessWork, removeManualArtifact } from "./retirement.ts";
+import {
+	artifactPreview,
+	artifactRefusal,
+	assessArtifact,
+	assessWork,
+	discardWork,
+	removeManualArtifact,
+} from "./retirement.ts";
 import {
 	type CleanupReport,
 	type CleanupRun,
@@ -53,7 +60,11 @@ function resultReport(
 	if (artifactMode(mode)) {
 		return { ...cleanupReport(scope.root, results), kind: "artifacts", dependencyVerification: 1 };
 	}
-	return cleanupReport(scope.root, results, scope.e2e ? { context: scope.e2e.pin.context, projects } : undefined);
+	return cleanupReport(
+		scope.root,
+		results,
+		scope.e2e && mode !== "discard-work" ? { context: scope.e2e.pin.context, projects } : undefined,
+	);
 }
 
 function stopApply(scope: CleanupScope, { request, results, projects }: Pending, reason: string): CleanupReport {
@@ -93,7 +104,9 @@ function applyCandidate(
 	active?: () => boolean,
 ) {
 	if ("repository" in candidate) {
-		return removeManualArtifact(scope, candidate.id, candidate.repository, active);
+		return mode === "discard-work"
+			? discardWork(scope, candidate.id, candidate.repository, active)
+			: removeManualArtifact(scope, candidate.id, candidate.repository, active);
 	}
 	return artifactMode(mode)
 		? assessArtifact(scope, candidate.id, candidate.proof, active, manualMode(mode))
@@ -262,7 +275,7 @@ function reportOf(answer: CleanupReply, request: CleanupRequest) {
 		return undefined;
 	}
 	if (
-		mode === "manual-remove" &&
+		(mode === "manual-remove" || mode === "discard-work") &&
 		(report.runs.length !== candidates.length ||
 			report.runs.some((row, index) => {
 				const target = candidates[index];

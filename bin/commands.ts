@@ -151,6 +151,13 @@ export const COMMANDS: readonly Command[] = [
 	},
 	{
 		name: "cleanup",
+		subcommand: "discard-work",
+		arguments: "--json --candidate <run-id>:<owner/repository>",
+		summary: "Permanently discard one old run's workspace without requiring publication. Keep the record and session.",
+		run: (args, parts) => cleanupCommand("discard-work", args, parts),
+	},
+	{
+		name: "cleanup",
 		subcommand: "manual-remove",
 		arguments: "--json --candidate <id>:<repository>",
 		summary: "Permanently remove selected manual directories without a separate preview.",
