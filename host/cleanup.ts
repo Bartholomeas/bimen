@@ -240,11 +240,14 @@ export function cleanup(
 					if (stop?.aborted) {
 						return true;
 					}
+					await save?.(local).catch(() => print(`Analytics of ${local.facts.run} could not be saved.`));
+					if (stop?.aborted) {
+						return true;
+					}
 					const check = closed(root, local, now);
 					if (check?.id !== state.id || check.end !== state.end) {
 						return false;
 					}
-					await save?.(local).catch(() => print(`Analytics of ${local.facts.run} could not be saved.`));
 					await discard(local.folder.root, state.device, target);
 					return true;
 				});

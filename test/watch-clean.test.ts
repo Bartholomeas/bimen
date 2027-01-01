@@ -102,6 +102,33 @@ test("expiry saves the analytics of a run first, and a failing tool does not blo
 	assert.deepEqual(lines, ["Analytics of alpha-2-builder-1 could not be saved."]);
 });
 
+test("a run that changes, or a watch that stops, while the analytics are saved keeps the run", async () => {
+	const { root, ended, lines } = fixture();
+	const changed = ended(1);
+	const stopped = ended(2);
+	const facts = readLocalRun(changed.record);
+	assert.ok(facts);
+	const stop = new AbortController();
+	const cleaner = cleanup(
+		root,
+		"studio",
+		(line) => lines.push(line),
+		stop.signal,
+		async ({ folder }) => {
+			if (folder.root === changed.root) {
+				writeFileSync(join(changed.record, LOCAL_RUN_FILE), localRunText({ ...facts, pushing: "a".repeat(40) }));
+			} else {
+				stop.abort();
+			}
+		},
+	);
+	cleaner.expire(readRunsFolder(root).runs, NOW);
+	await cleaner.settled();
+	assert.ok(existsSync(changed.work) && existsSync(stopped.work), lines.join("\n"));
+	assert.equal(lines.length, 1);
+	assert.match(lines[0] ?? "", /^Kept alpha-1-builder-1:/);
+});
+
 test("the default watch clears hundreds of expired attempts with a live neighbour and leaves shared data alone", async () => {
 	const world = watchWorld([ALPHA]);
 	world.writeConfig(settings);
