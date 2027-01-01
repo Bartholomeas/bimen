@@ -9,7 +9,11 @@ type Watch = {
 };
 const WHAT = "the watch poll";
 
-function checkConnection(connection: Fields | undefined, seen: Set<number>, issueGraphErrors?: ReadonlySet<number>) {
+function checkConnection(
+	connection: Fields | undefined,
+	seen: Set<number> | undefined,
+	issueGraphErrors?: ReadonlySet<number>,
+) {
 	if (!connection) {
 		return;
 	}
@@ -17,6 +21,9 @@ function checkConnection(connection: Fields | undefined, seen: Set<number>, issu
 	const rows = listOf(connection.nodes, WHAT);
 	if (typeof info.hasNextPage !== "boolean" || (info.hasNextPage && (!rows.length || !info.endCursor))) {
 		throw new Error(`Incomplete page in ${WHAT}`);
+	}
+	if (!seen) {
+		return;
 	}
 	for (const [index, row] of rows.entries()) {
 		if (row === null && issueGraphErrors?.has(index)) {
@@ -32,7 +39,7 @@ function checkConnection(connection: Fields | undefined, seen: Set<number>, issu
 
 export function checkWatchPage({ repository, taskOwnerId, targetBranch }: Watch) {
 	let first: Fields | undefined;
-	const seen = new Set<number>();
+	const seen = taskOwnerId ? new Set<number>() : undefined;
 	return ({ repository: page, partial, issueGraphErrors, issues, pulls }: Observation) => {
 		first ??= page;
 		const { visibility, databaseId } = page;
@@ -48,6 +55,8 @@ export function checkWatchPage({ repository, taskOwnerId, targetBranch }: Watch)
 		if (targetBranch && visibility !== "PRIVATE") {
 			throw new Error(`Target ${targetBranch} requires a private repository.`);
 		}
+		checkConnection(issues, seen, issueGraphErrors);
+		checkConnection(pulls, seen);
 		if (!taskOwnerId) {
 			if (visibility !== "PRIVATE") {
 				throw new Error(`Set taskOwnerIds for ${repository} before watching a non-private repository`);
@@ -62,7 +71,5 @@ export function checkWatchPage({ repository, taskOwnerId, targetBranch }: Watch)
 		) {
 			throw new Error(`Missing or inconsistent repository ID in ${WHAT}`);
 		}
-		checkConnection(issues, seen, issueGraphErrors);
-		checkConnection(pulls, seen);
 	};
 }

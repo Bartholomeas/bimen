@@ -96,6 +96,7 @@ export type PullRequestView = {
 	readonly head: string;
 	readonly reviewLabel: boolean;
 	readonly approvedOnHead: boolean;
+	readonly carriedApproval?: { readonly base: string; readonly commit: string; readonly byReviewer: boolean };
 	readonly reviewOnHead: ReviewOnHead | undefined;
 	readonly reconsider?: Reconsideration;
 	readonly changesTheRule: boolean;
@@ -143,6 +144,7 @@ export type IssueView = {
 	readonly stop?: { readonly said: boolean };
 	readonly askedToMergeByHand?: MergeByHand;
 	readonly inputs: readonly Input[];
+	readonly missesACountedComment?: true;
 	readonly runs: readonly RunMark[];
 	readonly landing?: Landing;
 	readonly prerequisites?: readonly Prerequisite[];
@@ -188,6 +190,7 @@ type ClaimAndStart = WorkOnAPullRequest & {
 	readonly kind: "claim-and-start";
 	readonly issue: number;
 	readonly attempt: number;
+	readonly afterOtherWork?: true;
 };
 
 type OnRun = { readonly issue: number; readonly run: string };
@@ -200,6 +203,7 @@ export type Action =
 	| { [K in KindOnARun]: OnRun & { readonly kind: K } }[KindOnARun]
 	| ({ readonly kind: "ask-owner"; readonly issue: number } & QuestionToTheOwner)
 	| (OnPullRequest & MergeOfAHead & { readonly kind: "merge" })
+	| (OnPullRequest & { readonly kind: "update-branch"; readonly head: string })
 	| (OnPullRequest & { readonly kind: "close-landed" })
 	| { [K in KindOnAnIssue]: { readonly kind: K; readonly issue: number } }[KindOnAnIssue];
 

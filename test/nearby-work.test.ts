@@ -8,7 +8,7 @@ import { firstMessage } from "../host/first-message.ts";
 import { nearbyWorkBlock, observedWork } from "../host/nearby-work.ts";
 import { projectPicture } from "../host/project-picture.ts";
 import { PROPOSED_LIMITS } from "../host/settings.ts";
-import type { LocksOfThisTick } from "../host/watch-reads.ts";
+import type { LocksOfThisTick } from "../host/watch-locks.ts";
 import { failed, fieldOf, ok, okText } from "./fake-gh.ts";
 import { AT, gitHubWith, HEAD, issue, isTitleRead, labelsOf, pullRequest, R, titleChecks } from "./poll-world.ts";
 

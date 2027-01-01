@@ -1,6 +1,6 @@
 import { lstatSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { mergedRunPull } from "../github/pull-requests.ts";
+import { mergedRunPull } from "../github/merged-run-pull.ts";
 import { type Exec, execOf } from "./exec.ts";
 import { pinnedPrivateEntry, privateFolder, unchangedPrivateEntry } from "./private-inventory.ts";
 import { artifactCheckoutProof } from "./retirement-git.ts";

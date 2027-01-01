@@ -1,4 +1,3 @@
-import { ISSUES_ON_ONE_PAGE, PULL_REQUESTS_ON_ONE_PAGE } from "../github/poll.ts";
 import type { Answer } from "../host/exec.ts";
 import {
 	type Api,
@@ -12,6 +11,7 @@ import {
 } from "./fake-gh.ts";
 import { blockedByOnGitHub, blockersOf, withTheErrorsOfHiddenLinks } from "./fake-gh-links.ts";
 import { headOf } from "./fake-gh-pulls.ts";
+import { rollupAnswer } from "./fake-gh-rollup.ts";
 
 const SUFFIX_THAT_GRAPHQL_LEAVES_OUT = /\[bot\]$/;
 const ISSUE_THAT_THE_QUERY_NAMES = /(issue\d+): issue\(number: (\d+)\)/g;
@@ -75,6 +75,10 @@ function pullNodeOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 	};
 }
 
+const tipOf = (bare: string, reference: string) => ({
+	target: { oid: branchHead(bare, reference.replace("refs/heads/", "")) },
+});
+
 function pageOf<T>(all: readonly T[], after: string | undefined, size: number) {
 	const start = after === undefined ? 0 : Number(after);
 	const end = start + size;
@@ -111,6 +115,23 @@ function issueTitleOf(issue: FakeIssue | undefined, repository: object) {
 	};
 }
 
+const scopeOf = (github: FakeGitHub, owner: string | undefined) => ({
+	databaseId: github.databaseId,
+	nameWithOwner: github.repository,
+	owner: github.organizationId
+		? { __typename: "Organization", id: github.organizationId }
+		: { __typename: "User", id: owner },
+	visibility: "PRIVATE",
+});
+
+function refsOf(github: FakeGitHub, bare: string, target: string | undefined) {
+	const name = github.defaultBranch ?? "main";
+	return {
+		defaultBranchRef: { name, ...(github.pollNamesTheBases ? tipOf(bare, `refs/heads/${name}`) : {}) },
+		...(target === undefined ? {} : { targetRef: tipOf(bare, target) }),
+	};
+}
+
 export function graphqlApi({ path, call, github }: Api, bare: string): Answer | undefined {
 	if (path !== "graphql") {
 		return undefined;
@@ -121,6 +142,13 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 		return failed(`GraphQL: Could not resolve to a Repository with the name '${named}'.`);
 	}
 	const query = field("query");
+	const rollup = rollupAnswer(query ?? "", (commit) => ({
+		runs: github.checks.get(commit) ?? [],
+		statuses: github.combinedStatuses.get(commit)?.statuses ?? [],
+	}));
+	if (rollup) {
+		return rollup;
+	}
 	if (query?.includes("query ParentModel(")) {
 		return parentModelOf(github, Number(field("number")));
 	}
@@ -130,14 +158,7 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 		const node = issue ? issueNodeOf(github, issue, childrenByParent.get(issue.number) ?? []) : null;
 		return ok({ data: { repository: { nameWithOwner: github.repository, issue: node } } });
 	}
-	const scope = {
-		databaseId: github.databaseId,
-		nameWithOwner: github.repository,
-		owner: github.organizationId
-			? { __typename: "Organization", id: github.organizationId }
-			: { __typename: "User", id: field("owner") },
-		visibility: "PRIVATE",
-	};
+	const scope = scopeOf(github, field("owner"));
 	const issuesInTheQuery = [...(query ?? "").matchAll(ISSUE_THAT_THE_QUERY_NAMES)];
 	if (issuesInTheQuery.length > 0) {
 		const titles = Object.fromEntries(
@@ -153,11 +174,11 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 		field("pullRequests") === "true"
 			? github.pullRequests.filter((pull) => pull.state === "open").sort((a, b) => a.number - b.number)
 			: undefined;
-	const issuePage = issues && pageOf(issues, field("issuesAfter"), ISSUES_ON_ONE_PAGE);
-	const pullPage = pullRequests && pageOf(pullRequests, field("pullRequestsAfter"), PULL_REQUESTS_ON_ONE_PAGE);
+	const issuePage = issues && pageOf(issues, field("issuesAfter"), Number(field("issueSize")));
+	const pullPage = pullRequests && pageOf(pullRequests, field("pullRequestsAfter"), Number(field("pullSize")));
 	const repository = {
 		...scope,
-		defaultBranchRef: { name: "main" },
+		...refsOf(github, bare, field("hasTarget") === "true" ? (field("target") ?? "") : undefined),
 		...(issuePage && {
 			issues: {
 				...issuePage,

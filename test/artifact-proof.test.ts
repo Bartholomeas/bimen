@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { mergedRunPull } from "../github/pull-requests.ts";
+import { mergedRunPull } from "../github/merged-run-pull.ts";
 import { type Exec, execOf, succeeded } from "../host/exec.ts";
 import { artifactCheckoutProof } from "../host/retirement-git.ts";
 import { runFolderOf } from "../host/run-folder.ts";

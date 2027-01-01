@@ -47,6 +47,7 @@ function listedIssueOf(value: unknown, repository: string, unknownScope: boolean
 		labels,
 		change,
 		updatedAt,
+		comments,
 		...(node.parent ? { hasParent: true } : {}),
 		...(parentLabels ? { parentLabels } : {}),
 		graph: unknownScope || partial ? { ...graph, incomplete: true } : graph,

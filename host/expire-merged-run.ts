@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tuiPath } from "../bin/tui.ts";
 import { inPrivateRecord, saveOnce } from "../extension/record.ts";
-import { mergedRunPull } from "../github/pull-requests.ts";
+import { mergedRunPull } from "../github/merged-run-pull.ts";
 import { execOf } from "./exec.ts";
 import { privateFolder } from "./private-inventory.ts";
 import {

@@ -16,7 +16,14 @@ import {
 } from "./api-json.ts";
 import type { BlockingIssue } from "./blocked-by.ts";
 import type { Lock } from "./claim.ts";
-import { type CommentOnGitHub, inputKindOf, permissionsLookedUpOnce, readComments, timeOf } from "./comments.ts";
+import {
+	type CommentOnGitHub,
+	collaboratorsLookedUpOnce,
+	inputKindOf,
+	permissionsLookedUpOnce,
+	readComments,
+	timeOf,
+} from "./comments.ts";
 import { type FastLabel, fastLabelOf, readStopLabel, type StopLabel } from "./label-events.ts";
 import { assignmentForRoleQuestion, faultOfTheLabels, isRoleLabel, readLabels } from "./names.ts";
 import { ownerTask } from "./owner-task.ts";
@@ -74,12 +81,13 @@ export type InputText = {
 };
 export function commentInputs(gh: Exec, repository: string, comments: readonly CommentOnGitHub[], writer: string) {
 	const permissionOf = permissionsLookedUpOnce(gh, repository);
+	const isACollaborator = collaboratorsLookedUpOnce(gh, repository);
 	const isAnAnswer = answersTheOwner(comments, writer);
 	const inputs: Input[] = [];
 	const texts: InputText[] = [];
 	for (const comment of comments) {
 		const id = `comment-${comment.id}`;
-		const kind = inputKindOf(comment, permissionOf);
+		const kind = inputKindOf(comment, permissionOf, isACollaborator);
 		if (kind) {
 			const answer = isAnAnswer(comment);
 			const asksForARun = kind === "request" ? ({ asksForARun: true } as const) : {};
@@ -103,6 +111,8 @@ export type IssueRead = {
 	readonly texts: ReadonlyMap<string, InputText>;
 	readonly marks: readonly MarkOnGitHub[];
 	readonly comments: readonly CommentOnGitHub[];
+	readonly commentsInTheList: number;
+	readonly listIsShort?: true;
 	readonly lock?: Lock;
 	readonly stop?: StopLabel;
 	readonly fastLabel?: FastLabel;
@@ -157,7 +167,9 @@ function issueAndComments(source: Source, number: number, parent?: number) {
 	if (taskOwnerId) {
 		return ownerTask(source, number, taskOwnerId, parent);
 	}
-	return { ...issueFrom(gh, repository, number), comments: readComments(gh, repository, number) };
+	const issue = issueFrom(gh, repository, number);
+	const comments = readComments(gh, repository, number);
+	return { ...issue, comments, commentsInTheList: comments.length };
 }
 
 export function readForRoleQuestion(
@@ -191,7 +203,7 @@ export function readIssue(
 
 function readFrom(
 	{ gh, repository, markAuthor }: Source,
-	{ issue, open, author, authorIsABot, comments }: ReturnType<typeof issueAndComments>,
+	{ issue, open, author, authorIsABot, comments, commentsInTheList }: ReturnType<typeof issueAndComments>,
 	labels: ReturnType<typeof readLabels>,
 	canLand: boolean,
 ): IssueRead {
@@ -226,6 +238,7 @@ function readFrom(
 		texts,
 		marks,
 		comments,
+		commentsInTheList,
 		...(stop ? { stop } : {}),
 		...(questionBudget ? { questionBudget } : {}),
 	};

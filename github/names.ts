@@ -1,4 +1,4 @@
-import { ROLES, type Role, roleOfAnIssueNamed } from "../extension/roles.ts";
+import { ROLE_THAT_CHANGES_THE_GUIDES, ROLES, type Role, roleOfAnIssueNamed } from "../extension/roles.ts";
 import { messageOf } from "../host/error-facts.ts";
 
 type RunName = {
@@ -33,6 +33,7 @@ const RUN_ID = /^(.+)-(\d+)-([a-z]+)-(\d+)$/;
 export const placeLabel = (place: string) => `${PLACE_PREFIX}${place}`;
 export const hasPlaceLabel = (labels: readonly string[]) =>
 	labels.some((label) => label.toLowerCase().startsWith(PLACE_PREFIX));
+export const roleLabel = (role: Role) => `${ROLE_PREFIX}${role}`;
 export const engineLabel = (profile: string) => `${ENGINE_PREFIX}${profile}`;
 
 export function runId(name: RunName): string {
@@ -57,8 +58,10 @@ export const isARunBranch = (branch: string) => RUN_BRANCH.test(branch);
 export const sameName = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 export const hasLabel = (labels: readonly string[], name: string) => labels.some((label) => sameName(label, name));
 
+const LABELS_OF_UPKEEP = [KNOWLEDGE_MAINTENANCE_LABEL, roleLabel(ROLE_THAT_CHANGES_THE_GUIDES)];
+
 export const isKnowledgeMaintenance = (labels: readonly string[]) =>
-	labels.some((label) => sameName(label, KNOWLEDGE_MAINTENANCE_LABEL));
+	labels.some((label) => LABELS_OF_UPKEEP.some((ofUpkeep) => sameName(label, ofUpkeep)));
 
 export function labelsOfAMachine(places: readonly string[], engines: readonly string[] = []): string[] {
 	const labels = [

@@ -20,7 +20,7 @@ import { runFolderOf } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { reviewWorld } from "./review-world.ts";
-import { DAY_MS, putRun } from "./runs-world.ts";
+import { putRun } from "./runs-world.ts";
 import { until } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 import { ALPHA, FAKE_MODEL, TIMES_LONGER_THAN_A_TEST, watchWorld } from "./watch-world.ts";
@@ -91,8 +91,7 @@ test("real CLI preview uses the live watch and keeps active, unpublished, and fo
 	const root = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
 	const started = Date.now() - 60_000;
 	const active = putRun(root, { repository: ALPHA, issue: 1, started, pid: process.pid });
-	const old = started - 8 * DAY_MS;
-	const ended = putRun(root, { repository: ALPHA, issue: 2, started: old, over: old + 1_000 });
+	const ended = putRun(root, { repository: ALPHA, issue: 2, started, over: started + 1_000 });
 	mkdirSync(join(root, "foreign", "record"), { recursive: true });
 	const watch = watchOn(world, root);
 	try {
@@ -357,7 +356,6 @@ test("watch retires a newly published builder while another run stays live", BUD
 	const finished = world.folderOf("alpha-7-builder-1");
 	const live = world.folderOf("alpha-8-builder-1");
 	const watch = watchOn(world);
-	const root = realpathSync(world.runsRoot);
 	try {
 		await until(
 			() => [finished, live].every(({ record }) => existsSync(join(record, "local.json"))),
@@ -377,7 +375,6 @@ test("watch retires a newly published builder while another run stays live", BUD
 		assert.ok(readFileSync(join(finished.record, RESULT_FILE), "utf8").includes('"ready"'));
 		assert.equal(existsSync(join(live.record, OVER_FILE)), false);
 		assert.ok(existsSync(live.code));
-		assert.equal(cleanupStatus(root).runs.find((row) => row.issue === 7)?.state, "removed");
 	} finally {
 		world.controller.abort();
 		assert.equal(await watch, 0, world.lines.join("\n"));
@@ -406,7 +403,6 @@ test("a published reviewer is retired without a new pull request", BUDGET, async
 		}
 		assert.equal(github.pullRequests.length, 1);
 		assert.equal(review.reviewsByTheReviewer().length, 1);
-		assert.equal(cleanupStatus(root).runs.find(({ role }) => role === "reviewer")?.state, "removed");
 	} finally {
 		world.controller.abort();
 		assert.equal(await watch, 0, world.lines.join("\n"));

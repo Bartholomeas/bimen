@@ -3,7 +3,13 @@ import { botLoginOf } from "../apps/token.ts";
 import { visualTargets } from "../extension/visual-targets.ts";
 import { newestQuestionAsksToMergeByHand, newestQuestionToTheOwner } from "../github/answers.ts";
 import { fieldsOf, labelNamesOf, numberIn, parseJson, readPages, textIn, textOrEmpty } from "../github/api-json.ts";
-import { type CommentOnGitHub, inputKindOf, permissionsLookedUpOnce, readComments } from "../github/comments.ts";
+import {
+	type CommentOnGitHub,
+	collaboratorsLookedUpOnce,
+	inputKindOf,
+	permissionsLookedUpOnce,
+	readComments,
+} from "../github/comments.ts";
 import { hasLabel, NEEDS_OWNER_LABEL, STOP_LABEL } from "../github/names.ts";
 import { ownerComments } from "../github/owner-task.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
@@ -105,6 +111,7 @@ function questionsOf(tick: Tick, repository: string) {
 	const { gh, writer } = tick;
 	const path = `repos/${repository}/issues?labels=${NEEDS_OWNER_LABEL}&state=open&per_page=100`;
 	const permissionOf = permissionsLookedUpOnce(gh, repository);
+	const isACollaborator = collaboratorsLookedUpOnce(gh, repository);
 	return readPages(gh, path, "the issues that wait for the owner").flatMap((value) => {
 		const issue = fieldsOf(value, "an issue");
 		if (issue.pull_request) {
@@ -123,7 +130,7 @@ function questionsOf(tick: Tick, repository: string) {
 			body: textOrEmpty(issue, "body"),
 			comment,
 			comments,
-			inputs: comments.filter((each) => inputKindOf(each, permissionOf) !== undefined),
+			inputs: comments.filter((each) => inputKindOf(each, permissionOf, isACollaborator) !== undefined),
 		};
 		return [{ question, stopped: hasLabel(labelNamesOf(issue), STOP_LABEL) }];
 	});
@@ -196,8 +203,9 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 		}
 		const targets = visualTargets(question.body);
 		const permissionOf = permissionsLookedUpOnce(tick.gh, question.repository);
+		const isACollaborator = collaboratorsLookedUpOnce(tick.gh, question.repository);
 		const comments = commentsOn(tick, question.repository, question.issue);
-		const inputs = comments.filter((each) => inputKindOf(each, permissionOf) !== undefined);
+		const inputs = comments.filter((each) => inputKindOf(each, permissionOf, isACollaborator) !== undefined);
 		const composed = composedBody(verdict, { inputs, targets, commit, rejected });
 		if ("refused" in composed) {
 			throw new Error(composed.refused);

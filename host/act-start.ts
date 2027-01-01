@@ -1,19 +1,24 @@
 import { rmSync } from "node:fs";
 import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import type { GuideBoundary } from "../extension/guide-boundary.ts";
 import { missingPin } from "../extension/knowledge.ts";
-import { TASK_FILE } from "../extension/record.ts";
+import { BOUNDARY_FILE, type RunRecord, TASK_FILE } from "../extension/record.ts";
+import type { Reference } from "../extension/references.ts";
+import { ROLE_THAT_CHANGES_THE_GUIDES, type Role } from "../extension/roles.ts";
 import { prepareVisualReview } from "../extension/visual-plan.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
 import { ensureLabels } from "../github/gh.ts";
 import { branchName, builderSelection, isKnowledgeMaintenance, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
 import { builderRequest } from "../github/owner-task.ts";
+import { RULE_FILE } from "../github/repository-rule.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
 import type { RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
+import { artifactBaseOf, withBaseArtifacts } from "./base-artifacts.ts";
 import { writeCleanupScaffold } from "./cleanup-closure.ts";
 import { seedFor } from "./dependency-seed.ts";
 import { type EngineChoice, packagesOfTheEngine, secretsOfTheMachine, startEngine } from "./engine.ts";
@@ -31,7 +36,7 @@ import {
 	writeLocalRun,
 } from "./run-folder.ts";
 import { blockAfterTheTask, type RunTask, taskForRun } from "./run-task.ts";
-import { writeSandboxSettings } from "./sandbox-choice.ts";
+import { type SandboxChoice, writeSandboxSettings } from "./sandbox-choice.ts";
 import { freshAssignment } from "./spec-schedule.ts";
 import { confirmTarget } from "./target-guard.ts";
 import {
@@ -86,6 +91,46 @@ function recordStart(
 	}
 }
 
+const NO_GRANT_FOR_A_REQUIRED_SOURCE =
+	"A required knowledge source is not approved on this machine. Check the project pins and machine grants.";
+
+function sandboxWithTheKnowledge(host: Host, knowledge?: readonly Reference[]): SandboxChoice | undefined {
+	const current = host.sandboxAtStart?.() ?? host.sandbox;
+	if (!knowledge) {
+		return current;
+	}
+	const notGranted = current.name === "none" || missingPin(knowledge, current.knowledgeGrants);
+	return notGranted ? undefined : { ...current, knowledge };
+}
+
+type GuidesOfTheProject = { readonly guides: readonly string[]; readonly maintainer?: string };
+
+function guidesThatLimitTheRun(host: Host, role: Role, { guides, maintainer }: GuidesOfTheProject): readonly string[] {
+	const theSettingHasEffect = maintainer !== undefined && !host.taskOwnerId && !host.targetBranch;
+	const isLimited = role === ROLE_THAT_CHANGES_THE_GUIDES || (role === "builder" && theSettingHasEffect);
+	return isLimited ? guides : [];
+}
+
+function writeTheBoundaryOfTheRun(
+	record: RunRecord,
+	workspace: WorkspaceWithRefs,
+	guidesOfEveryRun: readonly string[],
+) {
+	if (guidesOfEveryRun.length === 0) {
+		return;
+	}
+	const { branch, base, head: start } = workspace;
+	const boundary: GuideBoundary = { branch, base, start, ruleFile: RULE_FILE, guidesOfEveryRun };
+	record.replaceWhole(BOUNDARY_FILE, `${JSON.stringify(boundary)}\n`);
+}
+
+function engineExit(host: Host, run: string) {
+	return (exit: number | null) => {
+		host.outage.engineExited({ repository: host.repository, run }, exit);
+		host.wake();
+	};
+}
+
 function startLocally(tick: TickState, claimed: Claimed): Started {
 	const { host } = tick;
 	const run = createRunFolder(host.runsRoot, runFolderName(host.repository, claimed.mark.run));
@@ -123,32 +168,30 @@ function startInFolder(
 	const cleanup = cleanupAtStart(host, folder.record, fixedPrompt.text);
 	const review = claimed.review && { pullRequest: claimed.review.pullRequest, commit: workspace.head };
 	const { details, repair } = blockAfterTheTask(tick, claimed, workspace);
-	const current = host.sandboxAtStart?.() ?? host.sandbox;
-	const { knowledge } = fixedPrompt;
-	if (knowledge && (current.name === "none" || missingPin(knowledge, current.knowledgeGrants))) {
-		return {
-			fault: "A required knowledge source is not approved on this machine. Check the project pins and machine grants.",
-		};
+	const sandbox = sandboxWithTheKnowledge(host, fixedPrompt.knowledge);
+	if (!sandbox) {
+		return { fault: NO_GRANT_FOR_A_REQUIRED_SOURCE };
 	}
-	const managedE2e = host.managedE2e?.(basename(folder.root), current.name, current.shared);
-	const sandbox = {
-		...current,
-		...(knowledge ? { knowledge } : {}),
+	const managedE2e = host.managedE2e?.(basename(folder.root), sandbox.name, sandbox.shared);
+	const artifacts = artifactBaseOf(tick.nearby?.poll, workspace);
+	const granted = {
+		...withBaseArtifacts(host, sandbox, artifacts, folder.work),
 		...(managedE2e ? { managedE2e } : {}),
 	};
+	const guidesThatLimit = guidesThatLimitTheRun(host, mark.role, fixedPrompt);
 	const visual = prepareVisualReview(record, mark.role, fixedPrompt.text, read.issue.body, workspace.base, (plan) =>
 		visualApprovals(host, read, workspace.head, plan),
 	);
-	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, sandbox, folder.code) + visual);
+	const environment = { sandbox, granted, guidesThatLimit };
+	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, environment, folder.code) + visual);
 	if (review === undefined) {
 		writeTheIssueTextOfTheRun(record, read.issue);
 	}
+	writeTheBoundaryOfTheRun(record, workspace, guidesThatLimit);
 	const name = `${host.repository}#${read.issue.number} ${mark.role}`;
-	writeSandboxSettings(record, sandbox, mark.role === "builder" ? host.repository : undefined, host.repository);
-	const onExit = (exit: number | null) => {
-		host.outage.engineExited({ repository: host.repository, run: mark.run }, exit);
-		host.wake();
-	};
+	const builder = mark.role === "builder" ? host.repository : undefined;
+	writeSandboxSettings(record, granted, builder, host.repository, read.issue.number);
+	const onExit = engineExit(host, mark.run);
 	const telemetry = host.trace ? { startFacts: startFacts(tick, mark, claimed, fixedPrompt.text, workspace.head) } : {};
 	const seed = host.dependencyHome ? seedFor(host.dependencyHome, host.repository, sandbox) : undefined;
 	const scope = indexScopeAtStart(tick, workspace.defaultBranch);

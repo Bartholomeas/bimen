@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { GIT_TIME_LIMIT_MS, variablesThatKeepGitInTheCheckout, withoutLocalGitVariables } from "./git-environment.ts";
+import {
+	changesOutsideTheRole,
+	fetchedBasesIn,
+	type GuideBoundary,
+	questionAboutTheGuides,
+	refusalOfTheChanges,
+} from "./guide-boundary.ts";
 import { readProposal } from "./knowledge-proposal.ts";
 import type { Pi, SettleEvent, ToolResult } from "./pi-api.ts";
 import { faultOfThePrerequisites, issuesNamedIn } from "./prerequisites.ts";
@@ -16,6 +23,7 @@ type Ending = {
 	readonly record: RunRecord;
 	readonly status: RunStatus;
 	readonly checkouts: readonly string[];
+	readonly boundary?: GuideBoundary | undefined;
 };
 type Handoff = Readonly<Record<string, unknown>>;
 
@@ -27,7 +35,10 @@ const AFTER_THE_WORKFLOW_REFUSAL =
 	"Take these changes out of your unpushed commits; a revert commit on top may not be enough. Describe the needed change in the summary for the owner. If you cannot, call finish with the outcome blocked.";
 const WHY_IN_THE_LOG = {
 	files: "the checkout has files that are not committed",
+	workflows: "the commits change GitHub workflows",
 	prerequisites: "its prerequisites cannot be used",
+	guides: "the run changed files that its role may not change",
+	corrections: "the run changed a guide that every run loads, and finish asks once if its own change needs that",
 } as const;
 const AFTER_THE_REFUSAL =
 	"Commit what belongs to the task and delete the rest, then call finish again. If you cannot, call finish with the outcome blocked.";
@@ -52,33 +63,68 @@ function leavesItsWorkOnTheBranch(run: Ending, handoff: Handoff): boolean {
 	return does.publishesAPullRequest === true || theNextRunGoesOnFromIt;
 }
 
-function refusalOf(run: Ending, handoff: Handoff): string | undefined {
+type Refusal = {
+	readonly why: keyof typeof WHY_IN_THE_LOG;
+	readonly says: string;
+	readonly asksAbout?: readonly string[];
+};
+type AskedAbout = ReadonlySet<string>;
+
+function listedWithinTheLimit(files: readonly string[]): string[] {
+	const listed = files.slice(0, MOST_UNCOMMITTED_FILES_LISTED);
+	return files.length > listed.length ? [...listed, `and ${files.length - listed.length} more`] : listed;
+}
+
+function refusalOfTheGuides(run: Ending, asked: AskedAbout): Refusal | undefined {
+	const { role, checkouts } = run;
+	if (!run.boundary) {
+		return undefined;
+	}
+	const boundary = { ...run.boundary, fetchedBases: fetchedBasesIn(run.record.dir) };
+	const outside = checkouts.flatMap((folder) => changesOutsideTheRole(role, boundary, folder));
+	const never = outside.filter((change) => !change.mayFollowFromTheTask).map(({ path }) => path);
+	if (never.length > 0) {
+		return { why: "guides", says: refusalOfTheChanges(role, boundary, listedWithinTheLimit(never)) };
+	}
+	const asksAbout = outside.map(({ path }) => path).filter((path) => !asked.has(path));
+	return asksAbout.length > 0
+		? { why: "corrections", says: questionAboutTheGuides(boundary, listedWithinTheLimit(asksAbout)), asksAbout }
+		: undefined;
+}
+
+function refusalOfTheWorkflows(run: Ending): Refusal | undefined {
+	const workflows = run.checkouts.flatMap(unpushedWorkflowFilesOf);
+	return workflows.length > 0
+		? { why: "workflows", says: [REFUSED_WORKFLOWS, ...workflows, AFTER_THE_WORKFLOW_REFUSAL].join("\n") }
+		: undefined;
+}
+
+function refusalOfTheFiles(run: Ending, asked: AskedAbout): Refusal | undefined {
+	const files = run.checkouts.flatMap(uncommittedFilesOf);
+	if (files.length > 0) {
+		return { why: "files", says: [REFUSED_FINISH, ...listedWithinTheLimit(files), AFTER_THE_REFUSAL].join("\n") };
+	}
+	return run.role === "maintainer"
+		? (refusalOfTheGuides(run, asked) ?? refusalOfTheWorkflows(run))
+		: (refusalOfTheWorkflows(run) ?? refusalOfTheGuides(run, asked));
+}
+
+function refusalOf(run: Ending, handoff: Handoff, asked: AskedAbout): Refusal | undefined {
 	const named = outcomeOf(run.role, handoff);
 	const canWait = whatTheOutcomeDoes(run.role, named).canWaitForIssues === true;
 	const fault = faultOfThePrerequisites({ named, canWait }, handoff.prerequisites);
 	if (fault) {
-		return fault;
+		return { why: "prerequisites", says: fault };
 	}
-	if (!leavesItsWorkOnTheBranch(run, handoff)) {
-		return undefined;
-	}
-	const files = run.checkouts.flatMap(uncommittedFilesOf);
-	if (files.length === 0) {
-		const workflows = run.checkouts.flatMap(unpushedWorkflowFilesOf);
-		return workflows.length === 0
-			? undefined
-			: [REFUSED_WORKFLOWS, ...workflows, AFTER_THE_WORKFLOW_REFUSAL].join("\n");
-	}
-	const listed = files.slice(0, MOST_UNCOMMITTED_FILES_LISTED);
-	const notListed = files.length > listed.length ? [`and ${files.length - listed.length} more`] : [];
-	return [REFUSED_FINISH, ...listed, ...notListed, AFTER_THE_REFUSAL].join("\n");
+	return leavesItsWorkOnTheBranch(run, handoff) ? refusalOfTheFiles(run, asked) : undefined;
 }
 
-function refusalReason(refusal: string) {
-	if (refusal.startsWith(REFUSED_WORKFLOWS)) {
-		return "the commits change GitHub workflows";
+function refuse(run: Ending, refusal: Refusal, asked: Set<string>): ToolResult {
+	for (const path of refusal.asksAbout ?? []) {
+		asked.add(path);
 	}
-	return WHY_IN_THE_LOG[refusal.startsWith(REFUSED_FINISH) ? "files" : "prerequisites"];
+	run.record.log(`finish refused: ${WHY_IN_THE_LOG[refusal.why]}`);
+	return reply(refusal.says);
 }
 
 function accept(run: Ending, handoff: Handoff, shutdown?: () => void): ToolResult {
@@ -113,15 +159,18 @@ function askerForFinish(run: Ending, acceptTheHeldHandoff: () => void) {
 	};
 }
 
-function afterReview(run: Ending, handoff: Handoff, result: Decision, shutdown?: () => void) {
+function afterReview(run: Ending, handoff: Handoff, result: Decision, asked: Set<string>, shutdown?: () => void) {
 	if (result.kind !== "pass") {
 		return result.kind === "retry"
 			? reply(result.message)
 			: accept(run, { outcome: "blocked", summary: result.message }, shutdown);
 	}
-	const dirty = refusalOf(run, handoff);
-	if (dirty || !result.stillCurrent()) {
-		return reply(dirty ?? "HEAD changed during visual review. Recapture the new revision.");
+	const dirty = refusalOf(run, handoff, asked);
+	if (dirty) {
+		return refuse(run, dirty, asked);
+	}
+	if (!result.stillCurrent()) {
+		return reply("HEAD changed during visual review. Recapture the new revision.");
 	}
 	return {
 		handoff: { ...handoff, summary: `${handoff.summary}\n\n${result.message}` },
@@ -132,6 +181,7 @@ function afterReview(run: Ending, handoff: Handoff, result: Decision, shutdown?:
 export function wireEnding(pi: Pi, run: Ending) {
 	const reminder = readFileSync(new URL("../prompts/reflection.md", import.meta.url), "utf8").trim();
 	let reflection: "due" | "sent" | "seen" = "due";
+	const guidesAskedAbout = new Set<string>();
 	const visual =
 		run.role === "builder" && !run.attended ? visualReviewFor(run.record, run.checkouts[0], undefined, pi) : undefined;
 	let reviewing = false;
@@ -149,15 +199,14 @@ export function wireEnding(pi: Pi, run: Ending) {
 		return accept(run, handoff, shutdown);
 	};
 	const acceptTheHeldHandoff = () => {
-		if (held && !reviewing && !refusalOf(run, held.handoff) && held.stillCurrent?.() !== false) {
+		if (held && !reviewing && !refusalOf(run, held.handoff, guidesAskedAbout) && held.stillCurrent?.() !== false) {
 			accept(run, held.handoff, held.shutdown);
 		}
 	};
 	const beforeFinish = (handoff: Handoff) => {
-		const refusal = refusalOf(run, handoff);
+		const refusal = refusalOf(run, handoff, guidesAskedAbout);
 		if (refusal) {
-			run.record.log(`finish refused: ${refusalReason(refusal)}`);
-			return reply(refusal);
+			return refuse(run, refusal, guidesAskedAbout);
 		}
 		if (reflection === "due") {
 			reflection = "sent";
@@ -197,7 +246,7 @@ export function wireEnding(pi: Pi, run: Ending) {
 				if (cancel?.aborted) {
 					return reply("finish was cancelled.");
 				}
-				const reviewed = afterReview(run, handoff, result, session.shutdown);
+				const reviewed = afterReview(run, handoff, result, guidesAskedAbout, session.shutdown);
 				return "handoff" in reviewed ? finish(reviewed.handoff, session.shutdown, reviewed.stillCurrent) : reviewed;
 			} finally {
 				reviewing = false;

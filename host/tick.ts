@@ -1,17 +1,14 @@
-import { existsSync } from "node:fs";
+import { ROLE_THAT_CHANGES_THE_GUIDES } from "../extension/roles.ts";
 import { builderRequest } from "../github/owner-task.ts";
 import type { IssueRead } from "../github/read.ts";
 import { decide } from "../loop/decide.ts";
-import { builderRunWhoseTaskGoesOn, isAtTheGate } from "../loop/landing.ts";
+import { isTheWorkOfAMaintainer } from "../loop/merge-rule.ts";
 import type { PlanRepository } from "../loop/plan.ts";
 import { queueRounds, type WantsAStart, withinRepository } from "../loop/start.ts";
 import type { Action, MachineView } from "../loop/world.ts";
-import { endRun, sayStop } from "./act-end.ts";
-import { closeLanded, merge } from "./act-merge.ts";
-import { askAboutEngines, askAboutRole, askOwner, ownerAnswered } from "./act-owner.ts";
-import { publish } from "./act-publish.ts";
-import { cleanLocal, renew, stopLocal } from "./act-run.ts";
-import { claimAndStart } from "./act-start.ts";
+import { askAboutRole } from "./act-owner.ts";
+import { applyOne } from "./apply-action.ts";
+import { type ArtifactBase, artifactBaseOf } from "./base-artifacts.ts";
 import { messageOf } from "./error-facts.ts";
 import type { SendTrace } from "./langfuse.ts";
 import {
@@ -23,79 +20,30 @@ import {
 	readRunsFolder,
 	type SayNotARun,
 } from "./machine.ts";
+import { MOST_MS_FOR_THE_BASES_OF_A_TICK } from "./newest-base.ts";
 import { noteWhatIsNew } from "./notes.ts";
-import { operatorPauseFileIn } from "./operator-pause.ts";
+import { operatorPausedIn } from "./operator-pause.ts";
 import { readOperatorSlots } from "./operator-slots.ts";
-import { whyTheBranchWaits } from "./pull-request-facts.ts";
-import { branchMovedOf, push } from "./push.ts";
+import { branchMovedOf } from "./push.ts";
+import { roleOfALocalRun } from "./run-folder.ts";
 import type { Settings } from "./settings.ts";
-import { reportSpecStatus } from "./spec-status.ts";
 import { type ActionOf, engineOfTheIssue, type Host, type TickState } from "./tick-state.ts";
+import type { Ready } from "./watch-batches.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
 import { aLandingWaits, planInputOf, runningStartsIn } from "./watch-plan.ts";
 import { queueOfTick, type WatchQueue } from "./watch-queue.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
 import type { ActivityOfATick } from "./watch-wake.ts";
 
-function whyTheGateWaits({ host, read }: TickState): string | undefined {
-	const { view } = read;
-	const pull = view.landing?.pullRequest;
-	if (!pull || !isAtTheGate(view) || builderRunWhoseTaskGoesOn(view)) {
-		return undefined;
-	}
-	return whyTheBranchWaits(host, view.number, pull.number, pull.head);
-}
-
-const ask = (tick: TickState, action: ActionOf<"ask-owner">) =>
-	action.conflictingEngines ? askAboutEngines(tick, action.issue, action.conflictingEngines) : askOwner(tick, action);
-
-function apply(tick: TickState, action: Action): string {
-	switch (action.kind) {
-		case "claim-and-start":
-			return whyTheGateWaits(tick) ?? claimAndStart(tick, action);
-		case "publish":
-			return publish(tick, action);
-		case "push":
-			return push(tick, action);
-		case "renew":
-			return renew(tick, action);
-		case "end-run":
-			return endRun(tick, action);
-		case "stop-local":
-			return stopLocal(tick, action);
-		case "clean-local":
-			return cleanLocal(tick, action);
-		case "ask-owner":
-			return whyTheGateWaits(tick) ?? ask(tick, action);
-		case "merge":
-			return merge(tick, action);
-		case "close-landed":
-			return closeLanded(tick, action);
-		case "owner-answered":
-			return ownerAnswered(tick, action);
-		case "spec-status":
-			return reportSpecStatus(tick);
-		case "say-stop":
-			return sayStop(tick, action);
-	}
-}
-
-function applyOne(tick: TickState, action: Action): string {
-	try {
-		return apply(tick, action);
-	} catch (error) {
-		return `${action.kind} failed: ${messageOf(error)}`;
-	}
-}
-
 type Say = (state: TickState, action: Action, line: string) => void;
 type Start = {
 	readonly order: number;
 	readonly oldestUnseen: number;
 	readonly state: TickState;
-	readonly action: Extract<Action, { kind: "claim-and-start" }>;
+	readonly action: ActionOf<"claim-and-start">;
 };
 type Decided = {
+	readonly ready: Ready[];
 	readonly starts: Start[];
 	readonly queueStarts: Start[];
 	readonly waits: readonly { readonly issue: number; readonly reason: string }[];
@@ -110,7 +58,17 @@ export const tickStateOf = (host: Host, read: IssueRead, runsHere: readonly Loca
 	runsHere,
 });
 
-type Repository = Pick<TickState, "host" | "runsHere" | "nearby"> & { readonly order: number };
+type Repository = Pick<TickState, "host" | "runsHere" | "nearby"> & {
+	readonly order: number;
+	readonly landingOnly?: ReadonlySet<number>;
+};
+
+function collectForLanding(ready: Ready[], state: TickState, action: ActionOf<"merge">) {
+	const { host, read } = state;
+	if (!host.targetBranch && !host.taskOwnerId && read.view.place && !read.listIsShort) {
+		ready.push({ state, action });
+	}
+}
 
 function selectionState(tick: TickState, parent: boolean | IssueRead["issue"]["labels"]): TickState | string {
 	const { host, read } = tick;
@@ -132,7 +90,14 @@ function selectionState(tick: TickState, parent: boolean | IssueRead["issue"]["l
 	}
 }
 
-const operatorPausedIn = (runsRoot: string) => existsSync(operatorPauseFileIn(runsRoot));
+const startActionOf = (start: WantsAStart): ActionOf<"claim-and-start"> => ({
+	kind: "claim-and-start",
+	issue: start.issue,
+	attempt: start.attempt,
+	...(start.review ? { review: start.review } : {}),
+	...(start.fix ? { fix: start.fix } : {}),
+	...(start.afterOtherWork ? { afterOtherWork: start.afterOtherWork } : {}),
+});
 
 export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, settings: Settings, say: Say): Decided {
 	const { host, order, runsHere } = repository;
@@ -152,7 +117,10 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 	const children = new Set(
 		repository.nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number),
 	);
+	const newestBase = repository.nearby?.poll.newestBase;
+	const stateOf = (read: IssueRead): TickState => ({ ...tickStateOf(host, read, runsHere), newestBase });
 	const starts: Start[] = [];
+	const ready: Ready[] = [];
 	let appliedAnAction = false;
 	const actions = decide(
 		[...issues.values()].map((read) => read.view),
@@ -161,10 +129,10 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		now,
 		(start) => {
 			const read = issues.get(start.issue);
-			if (!read) {
+			if (!read || repository.landingOnly?.has(start.issue)) {
 				return false;
 			}
-			const tick = tickStateOf(host, read, runsHere);
+			const tick = stateOf(read);
 			const parent = !start.review && (read.specification?.labels ?? children.has(start.issue));
 			const state = start.review && !read.reviewScope ? tick : selectionState(tick, parent);
 			if (typeof state === "string") {
@@ -177,14 +145,7 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 				}
 				return false;
 			}
-			const action = {
-				kind: "claim-and-start" as const,
-				issue: start.issue,
-				attempt: start.attempt,
-				...(start.review ? { review: start.review } : {}),
-				...(start.fix ? { fix: start.fix } : {}),
-			};
-			const candidate = { order, oldestUnseen: start.oldestUnseen, state, action };
+			const candidate = { order, oldestUnseen: start.oldestUnseen, state, action: startActionOf(start) };
 			wanted.push({ start, candidate });
 			candidates.set(start.issue, { state, oldestUnseen: start.oldestUnseen });
 			return !operatorPaused;
@@ -197,6 +158,14 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 			continue;
 		}
 		const candidate = candidates.get(action.issue);
+		const state = stateOf(read);
+		if (action.kind === "merge") {
+			collectForLanding(ready, state, action);
+			continue;
+		}
+		if (repository.landingOnly?.has(action.issue)) {
+			continue;
+		}
 		if (action.kind === "claim-and-start") {
 			if (candidate) {
 				const { state, oldestUnseen } = candidate;
@@ -205,7 +174,6 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 			}
 			continue;
 		}
-		const state = tickStateOf(host, read, runsHere);
 		const line = applyOne(state, action);
 		appliedAnAction = true;
 		if (line) {
@@ -213,7 +181,7 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		}
 	}
 	const queueStarts = wanted.sort((a, b) => withinRepository(a.start, b.start)).map(({ candidate }) => candidate);
-	return { starts, queueStarts, waits, actions, machine, appliedAnAction };
+	return { starts, queueStarts, waits, actions, machine, appliedAnAction, ready };
 }
 
 type Print = (line: string) => void;
@@ -222,6 +190,8 @@ const sayWithTheIssue =
 	(print: Print): Say =>
 	(state, action, line) =>
 		print(`${state.host.repository}#${action.issue}: ${line}`);
+
+const isUpkeep = ({ state }: Start) => isTheWorkOfAMaintainer(state.read.view);
 
 export function startWhileThereIsRoom(
 	starts: readonly Start[],
@@ -233,16 +203,20 @@ export function startWhileThereIsRoom(
 	let applied = 0;
 	for (const start of queueRounds(starts, cursor?.lastOrder)) {
 		const { runsRoot, outage, now } = start.state.host;
-		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
+		const live = localRunsHere(runsRoot).filter((local) => local.processAlive);
 		const operatorSlots = readOperatorSlots(runsRoot);
 		const noStartOnThisMachine = outage.pausedAt(now()) || drainsIn(runsRoot) || operatorPausedIn(runsRoot);
 		if (
 			operatorSlots === null ||
-			live >= (operatorSlots ?? settings.machine.mostRunsAtOneTime) ||
+			live.length >= (operatorSlots ?? settings.machine.mostRunsAtOneTime) ||
 			noStartOnThisMachine ||
 			hasSpace?.() === false
 		) {
 			return applied;
+		}
+		const aMaintainerWorksHere = live.some(({ facts }) => roleOfALocalRun(facts) === ROLE_THAT_CHANGES_THE_GUIDES);
+		if (isUpkeep(start) && aMaintainerWorksHere) {
+			continue;
 		}
 		say(start.state, start.action, applyOne(start.state, start.action));
 		if (cursor) {
@@ -259,6 +233,8 @@ type OfARepository = {
 	readonly queueStarts: readonly Start[];
 	readonly waits: readonly { readonly issue: number; readonly reason: string }[];
 	readonly activity: ActivityOfATick;
+	readonly base?: ArtifactBase | undefined;
+	readonly ready?: readonly Ready[];
 };
 
 const ACTIVITY_OF_A_REPOSITORY_THAT_THE_TICK_DID_NOT_READ: ActivityOfATick = "active";
@@ -293,8 +269,8 @@ function tickOfARepository(
 		records: folder.runs,
 		...(send ? { trace: { send: send.bind(undefined, repositoryId) } } : {}),
 	};
-	const repository = { host: here, order, runsHere, nearby };
-	const { starts, queueStarts, waits, appliedAnAction, actions } = decideAndAct(
+	const repository = { host: here, order, runsHere, nearby, landingOnly: reads.landingOnly };
+	const { starts, queueStarts, waits, appliedAnAction, actions, ready } = decideAndAct(
 		repository,
 		issues,
 		settings,
@@ -310,7 +286,15 @@ function tickOfARepository(
 		}
 	}
 	const plan = planInputOf(host, order, reads, runsHere, settings.machine.places, actions);
-	return { starts, queueStarts, waits, plan, activity: active ? "active" : "idle" };
+	return {
+		starts,
+		queueStarts,
+		waits,
+		plan,
+		ready,
+		activity: active ? "active" : "idle",
+		base: artifactBaseOf(nearby.poll),
+	};
 }
 
 function heldForQueue(
@@ -348,7 +332,7 @@ export function watchTick(
 	hasSpace?: () => boolean,
 	inventory?: ReturnType<typeof readRunsFolder>,
 	publishQueue?: (queue: WatchQueue) => void,
-): ActivityOfATick {
+) {
 	const hostOfThisMachine = repositories
 		.map((repository) => hosts.get(repository))
 		.find((host) => typeof host === "object");
@@ -356,6 +340,7 @@ export function watchTick(
 	if (pauseIsOver) {
 		print(pauseIsOver);
 	}
+	const timeForBases = { leftMs: MOST_MS_FOR_THE_BASES_OF_A_TICK };
 	const ofEachRepository = repositories.map((repository, order): OfARepository => {
 		const host = hosts.get(repository);
 		if (typeof host !== "object") {
@@ -363,7 +348,14 @@ export function watchTick(
 			return NOT_READ;
 		}
 		try {
-			return tickOfARepository({ host, order }, memory, settings, { print, sayNotARun }, send, inventory);
+			return tickOfARepository(
+				{ host: { ...host, timeForBases }, order },
+				memory,
+				settings,
+				{ print, sayNotARun },
+				send,
+				inventory,
+			);
 		} catch (error) {
 			print(`${repository}: skipped in this tick: ${messageOf(error)}`);
 			return NOT_READ;
@@ -392,5 +384,16 @@ export function watchTick(
 		}),
 	);
 	const idle = started === 0 && ofEachRepository.every((each) => each.activity === "idle");
-	return idle ? "idle" : "active";
+	const bases = new Map<string, ArtifactBase>();
+	const batches = new Map<string, { base: ArtifactBase; ready: readonly Ready[] }>();
+	for (const [index, repository] of repositories.entries()) {
+		const { base, ready } = ofEachRepository[index] ?? NOT_READ;
+		if (base && ready?.length) {
+			batches.set(repository, { base, ready });
+		}
+		if (base && settings.baseArtifacts?.[repository.toLowerCase()]) {
+			bases.set(repository, base);
+		}
+	}
+	return { activity: idle ? "idle" : "active", read, bases, batches } as const;
 }

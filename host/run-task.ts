@@ -8,10 +8,12 @@ import {
 	inputComments,
 	reviewBlock,
 } from "./first-message.ts";
+import { landingFailure } from "./landing-diagnosis.ts";
 import { nearbyWorkBlock } from "./nearby-work.ts";
 import { prerequisitesBlock } from "./prerequisites.ts";
 import type { LocalRunFacts } from "./run-folder.ts";
 import { commandVariablesLine, type SandboxChoice, sandboxLine } from "./sandbox-choice.ts";
+import { stateOfTheBase } from "./state-of-the-base.ts";
 import type { TickState } from "./tick-state.ts";
 import type { WorkspaceWithRefs } from "./workspace.ts";
 
@@ -23,6 +25,12 @@ export type RunTask = {
 };
 
 type DetailsOfTheMessage = { readonly blockAfterTheTask?: readonly string[] };
+
+type EnvironmentOfTheRun = {
+	readonly sandbox: SandboxChoice;
+	readonly granted: SandboxChoice;
+	readonly guidesThatLimit: readonly string[];
+};
 
 export function blockAfterTheTask(
 	{ host, read }: TickState,
@@ -50,8 +58,9 @@ export function blockAfterTheTask(
 		return { details: { blockAfterTheTask: block }, repair: {} };
 	}
 	const previous = builderHandoffBlock(host, read, claimed.mark.attempt, workspace.head);
+	const failure = claimed.fix && landingFailure(host, read, workspace.head);
 	const failed = claimed.fix && failedChecksAtTheStart(host, workspace.head);
-	const blockers = claimed.fix && failed ? blockersBlock(host, claimed.fix, workspace, failed) : [];
+	const blockers = claimed.fix && failed ? blockersBlock(host, claimed.fix, workspace, failed, failure?.words) : [];
 	const repair = workspace.repair;
 	const merge = repair
 		? [
@@ -79,7 +88,7 @@ export function taskForRun(
 	claimed: RunTask,
 	workspace: WorkspaceWithRefs,
 	details: DetailsOfTheMessage,
-	sandbox: SandboxChoice,
+	{ sandbox, granted, guidesThatLimit }: EnvironmentOfTheRun,
 	code: string,
 ) {
 	const { host, read } = tick;
@@ -94,13 +103,15 @@ export function taskForRun(
 		run: mark.run,
 		role: mark.role,
 		machine: host.machine,
-		sandboxLine: sandboxLine(sandbox, code),
+		sandboxLine: sandboxLine(granted, code),
 		...variablesLineOf(sandbox),
 		folders: [code],
 		...workspace,
 		startedAt: now,
 		timeLimits: host.limits,
 		attemptHistory: attemptHistoryBlock(read.view, mark, host, claimed.fix),
+		stateOfTheBase: stateOfTheBase(host, workspace, code),
+		guidesThatLimitTheRun: guidesThatLimit,
 		prerequisites: prerequisitesBlock(read.view),
 		...(nearbyWork.length > 0 ? { nearbyWork } : {}),
 		issue: { ...issue, body },

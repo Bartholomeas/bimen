@@ -42,7 +42,8 @@ function showCapacity(terminal: Terminal, report: Awaited<ReturnType<typeof capa
 	write(terminal, `Worker target: ${report.workerTarget ?? "unknown"} (live control ${control}).`);
 	write(terminal, `Watch lock: ${report.watchLock} (not a heartbeat). Drain marker: ${report.drain}.`);
 	write(terminal, `Operator pause: ${report.operatorPause}.`);
-	write(terminal, `Live by PID: builders ${builders}, reviewers ${reviewers}.`);
+	const maintainers = "liveMaintainers" in report ? `, maintainers ${report.liveMaintainers}` : "";
+	write(terminal, `Live by PID: builders ${builders}, reviewers ${reviewers}${maintainers}.`);
 	write(terminal, `Unfinished without live engine: ${unfinishedWithoutLiveEngine ?? "unknown"}.`);
 	write(terminal, `Physical headroom: ${physicalHeadroom ?? "unknown"}. Eligibility: ${report.eligibility}.`);
 	for (const diagnostic of report.diagnostics) {

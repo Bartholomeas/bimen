@@ -21,6 +21,7 @@ import {
 	type RunFolder,
 	readLocalRun,
 	readLocalRunFile,
+	roleOfALocalRun,
 	runFolderOf,
 	runFolderScope,
 } from "./run-folder.ts";
@@ -201,8 +202,8 @@ function closedRecordFile(record: string, name: string, limit: number) {
 }
 
 function matchingHandoff(folder: RunFolder, facts: LocalRunFacts) {
-	const { repository, issue, attempt, started, review } = facts;
-	const role = review ? "reviewer" : "builder";
+	const { repository, issue, attempt, started } = facts;
+	const role = roleOfALocalRun(facts);
 	const handoff = readHandoff(readFileSync(join(folder.record, RESULT_FILE), "utf8"));
 	return (
 		[issue, attempt, started].every((n) => Number.isSafeInteger(n) && n > 0) &&

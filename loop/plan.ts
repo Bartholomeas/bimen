@@ -10,7 +10,7 @@ export type PlanEntry = IssueKey &
 	);
 
 export type PlanIssue = {
-	readonly action: Pick<WantsAStart, "issue" | "attempt" | "review" | "fix" | "oldestUnseen">;
+	readonly action: Pick<WantsAStart, "issue" | "attempt" | "review" | "fix" | "oldestUnseen" | "afterOtherWork">;
 	readonly oldestUnseen: number;
 	readonly blockers: ReadonlySet<number>;
 	readonly inFlight: "running" | "landing" | undefined;

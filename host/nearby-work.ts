@@ -1,11 +1,12 @@
 import { MOST_WORK_INDEX_BYTES } from "../extension/record.ts";
 import { branchName, faultOfTheLabels, parseRunId, readLabels, sameName } from "../github/names.ts";
 import { NOT_CHECKED, type Title } from "../github/nearby-titles.ts";
-import { ISSUE_LABELS_IN_THE_POLL, type ListedIssue, type Poll, type PollEvidence } from "../github/poll.ts";
+import type { ListedIssue, Poll, PollEvidence } from "../github/poll.ts";
+import { ISSUE_LABELS_IN_THE_POLL } from "../github/spec-graph.ts";
 import { pullRequestMatch } from "./pull-request-facts.ts";
 import type { LocalRunFacts } from "./run-folder.ts";
 import { type Host, repositoryName } from "./tick-state.ts";
-import type { LocksOfThisTick } from "./watch-reads.ts";
+import type { LocksOfThisTick } from "./watch-locks.ts";
 import { REMOTE, type WorkspaceWithRefs } from "./workspace.ts";
 
 export type NearbyWork = {

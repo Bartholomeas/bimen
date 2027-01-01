@@ -8,6 +8,7 @@ import { gitHubOfTheQuestion, PERSON, QUESTION_REPOSITORY } from "./question-wor
 const listed = (fields: Partial<ListedIssue> & { readonly number: number }): ListedIssue => ({
 	labels: [],
 	change: "c",
+	comments: 0,
 	updatedAt: "",
 	blockedBy: [],
 	...fields,

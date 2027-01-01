@@ -9,9 +9,10 @@ export type WantsAStart = {
 	readonly oldestUnseen: number;
 	readonly review?: ReviewOfAPullRequest;
 	readonly fix?: FixOfAPullRequest;
+	readonly afterOtherWork?: true;
 };
 type Waits = { readonly kind: "waits"; readonly issue: number; readonly reason: string };
-type NoStart = { readonly kind: "nothing" } | Waits | Extract<Action, { kind: "ask-owner" }>;
+type NoStart = { readonly kind: "nothing" } | Waits | Extract<Action, { kind: "ask-owner" | "update-branch" }>;
 export type StartDecision = NoStart | WantsAStart;
 
 export const NOTHING: StartDecision = { kind: "nothing" };
@@ -63,14 +64,16 @@ export function startOrAsk(issue: IssueView, machine: MachineView, limits: Limit
 	return { kind: "wants-a-start", issue: issue.number, attempt, oldestUnseen };
 }
 
-export function queuePriority(start: Pick<WantsAStart, "attempt" | "review" | "fix">) {
+type Queued = Pick<WantsAStart, "attempt" | "review" | "fix" | "afterOtherWork">;
+
+export function queuePriority(start: Queued) {
+	if (start.afterOtherWork) {
+		return 2;
+	}
 	return start.review || start.fix || start.attempt > 1 ? 0 : 1;
 }
 
-export function withinRepository(
-	a: Pick<WantsAStart, "attempt" | "review" | "fix" | "oldestUnseen" | "issue">,
-	b: typeof a,
-) {
+export function withinRepository(a: Queued & Pick<WantsAStart, "oldestUnseen" | "issue">, b: typeof a) {
 	return (
 		queuePriority(a) - queuePriority(b) ||
 		(queuePriority(a) === 0 ? a.oldestUnseen - b.oldestUnseen : 0) ||
@@ -82,11 +85,11 @@ export function queueRounds<
 	T extends {
 		readonly order: number;
 		readonly oldestUnseen: number;
-		readonly action: Pick<WantsAStart, "attempt" | "review" | "fix">;
+		readonly action: Queued;
 	},
 >(starts: readonly T[], lastOrder?: number): T[] {
 	const result: T[] = [];
-	for (const priority of [0, 1]) {
+	for (const priority of [0, 1, 2]) {
 		const groups = Map.groupBy(
 			starts.filter((start) => queuePriority(start.action) === priority),
 			(start) => start.order,
@@ -125,5 +128,6 @@ export function claimsWithinRoom(starts: readonly WantsAStart[], room: number): 
 			attempt: start.attempt,
 			...(start.review ? { review: start.review } : {}),
 			...(start.fix ? { fix: start.fix } : {}),
+			...(start.afterOtherWork ? { afterOtherWork: start.afterOtherWork } : {}),
 		}));
 }

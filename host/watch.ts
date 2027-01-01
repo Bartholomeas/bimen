@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { labelsOfAMachine } from "../github/names.ts";
+import { cleanup } from "./cleanup.ts";
 import { watchCleanupControl } from "./cleanup-control.ts";
 import { cleanupHandshake, cleanupScopeKey } from "./cleanup-protocol.ts";
 import { COMMAND_NAME } from "./command-name.ts";
@@ -10,7 +11,6 @@ import { e2eScope } from "./docker-cleanup-scope.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import { messageOf } from "./error-facts.ts";
-import { expireMergedRun, MERGE_RETENTION_MS } from "./expire-merged-run.ts";
 import { langfuseOf, type SendTrace } from "./langfuse.ts";
 import { limenPlacesOf } from "./limen-home.ts";
 import { liveWatchOf, takeWatchLock, type WatchLock } from "./lock-file.ts";
@@ -25,10 +25,14 @@ import {
 } from "./machine.ts";
 import { readOperatorSlots } from "./operator-slots.ts";
 import { outageMemoryOf } from "./outage.ts";
-import { assessWork, discardWork } from "./retirement.ts";
-import { type CleanupScope, cleanupIds, optedInRunIsOver, runAt } from "./retirement-record.ts";
+import type { CleanupScope } from "./retirement-record.ts";
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
+import { probeUnderDrain } from "./system-drain.ts";
 import { watchTick } from "./tick.ts";
+import { upkeepOf } from "./upkeep.ts";
+import { startPassInItsOwnProcess } from "./upkeep-process.ts";
+import { artifactRefresh } from "./watch-artifacts.ts";
+import { landingBatches } from "./watch-batches.ts";
 import { setWatchBuild } from "./watch-build.ts";
 import { publishDashboard } from "./watch-dashboard.ts";
 import {
@@ -40,6 +44,7 @@ import {
 } from "./watch-hosts.ts";
 import { labelsOfEachRepositoryOnce } from "./watch-labels.ts";
 import { watchLogOf } from "./watch-log.ts";
+import { pollCostsOf } from "./watch-poll-cost.ts";
 import { publishWatchQueue } from "./watch-queue.ts";
 import { forgetUnpolledHeads, type WatchMemory } from "./watch-reads.ts";
 import { type ActivityOfATick, MOST_TIMES_OF_THE_TICK_TIME, sleepThatAWakeEnds } from "./watch-wake.ts";
@@ -75,59 +80,19 @@ const ACTIVITY_OF_A_TICK_THAT_FAILED: ActivityOfATick = "active";
 type Watch = {
 	readonly config: MachineConfig;
 	readonly settings: Settings;
+	readonly probe: ReturnType<typeof probeUnderDrain>;
 	readonly endOfTick: () => void;
 	readonly send: SendTrace | undefined;
 	readonly indexes: ReturnType<typeof workIndexes>;
 	readonly lock: WatchLock;
+	readonly cleanup: ReturnType<typeof cleanup>;
+	readonly artifacts: ReturnType<typeof artifactRefresh>;
+	readonly batches: ReturnType<typeof landingBatches>;
 };
-
-const RETRY_CLEANUP_REASONS = ["remote", "repository-unavailable", "unverified", "issue-lock", "process"];
-const DISCARD_FALLBACK_REASONS = ["dirty", "remote", "handoff", "no-publication-proof"];
-
-function optedInCleanupRun(root: string, id: string) {
-	try {
-		const run = runAt(root, id);
-		return run.facts.cleanupWork ? run : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-export function nextCleanup(scope: CleanupScope, id: string, outside: WatchParts, active: () => boolean) {
-	const result = assessWork(scope, id, false, "automatic", active);
-	if (!active()) {
-		return 0;
-	}
-	if (result.state === "removed") {
-		return scope.now() + MERGE_RETENTION_MS;
-	}
-	if (result.state === "absent") {
-		return expireMergedRun(scope, id, outside.home, active, outside.print);
-	}
-	if (!DISCARD_FALLBACK_REASONS.includes(result.reason)) {
-		return RETRY_CLEANUP_REASONS.includes(result.reason) ? scope.now() + 60_000 : undefined;
-	}
-	const run = optedInCleanupRun(scope.root, id);
-	if (!run) {
-		return RETRY_CLEANUP_REASONS.includes(result.reason) ? scope.now() + 60_000 : undefined;
-	}
-	const discarded = discardWork(scope, id, run.facts.repository, active);
-	if (!active()) {
-		return 0;
-	}
-	if (discarded.state === "removed" || discarded.state === "absent") {
-		return undefined;
-	}
-	return RETRY_CLEANUP_REASONS.includes(discarded.reason) || discarded.reason === "too-recent"
-		? scope.now() + 60_000
-		: undefined;
-}
 
 function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: () => void, stop: AbortSignal) {
 	const { config, settings, lock } = watch;
 	const enabled = config.cleanup?.work === true;
-	const newer: string[] = [];
-	const queued = new Map<string, number>();
 	let discoverE2eAt = 0;
 	const maintainDockerCache = hourlyDockerCache();
 	let handshake: ReturnType<typeof cleanupHandshake>;
@@ -138,17 +103,6 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 		return { tick: () => {}, close: () => Promise.resolve(), cleanupWork: false };
 	}
 	const control = watchCleanupControl(handshake, lock.held, wake, outside.print);
-	if (enabled) {
-		try {
-			for (const id of cleanupIds(root)) {
-				if (optedInRunIsOver(root, id)) {
-					queued.set(id, 0);
-				}
-			}
-		} catch {
-			outside.print("Cleanup: startup inventory unavailable.");
-		}
-	}
 	const reapE2e = (scope: CleanupScope["e2e"], active: () => boolean) => {
 		const now = outside.now();
 		if (!scope?.pin.reapE2E || now < discoverE2eAt || !lock.held()) {
@@ -163,18 +117,6 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 			discoverE2eAt = 0;
 		}
 		return true;
-	};
-	const nextWorkspace = () => {
-		const recent = newer.shift();
-		if (recent !== undefined || !enabled) {
-			return recent;
-		}
-		const time = outside.now();
-		for (const [candidate, again] of queued) {
-			if (again <= time) {
-				return candidate;
-			}
-		}
 	};
 	const tick = (host: CleanupScope["host"], repositories: readonly string[]) => {
 		const now = outside.now;
@@ -195,17 +137,8 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 		if (stop.aborted || control.tick(scope, key) || !active()) {
 			return;
 		}
-		const id = nextWorkspace();
-		if (id === undefined) {
-			if (!reapE2e(e2e, active) && e2e) {
-				maintainDockerCache(e2e, active);
-			}
-			return;
-		}
-		const retry = nextCleanup(scope, id, outside, active);
-		queued.delete(id);
-		if (retry !== undefined) {
-			queued.set(id, retry);
+		if (!reapE2e(e2e, active) && e2e) {
+			maintainDockerCache(e2e, active);
 		}
 	};
 	return {
@@ -213,40 +146,75 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 		close: control.close,
 		cleanupWork: enabled,
 		cleanupDocker: config.cleanup?.docker,
-		...(enabled ? { workEnded: (id: string) => newer.push(id) } : {}),
 	};
 }
 
 const LONGEST_EXPECTED_TICK_MS = 10 * 60 * 1000;
 
+function forgetRepositoriesNotIn(memory: WatchMemory, repositories: readonly string[]) {
+	for (const repository of memory.keys()) {
+		if (!repositories.includes(repository)) {
+			memory.delete(repository);
+		}
+	}
+}
+
+const queuePublisher =
+	(runsRoot: string, lock: WatchLock, tickMs: number) => (queue: Parameters<typeof publishWatchQueue>[2]) =>
+		publishWatchQueue(runsRoot, lock, queue, tickMs * MOST_TIMES_OF_THE_TICK_TIME + LONGEST_EXPECTED_TICK_MS);
+
+const hostIn =
+	(hosts: Awaited<ReturnType<typeof hostsOfThisTick>>): CleanupScope["host"] =>
+	(repository) => {
+		const host = hosts.get(repository);
+		return typeof host === "object" ? host : undefined;
+	};
+
+function upkeepUntil(
+	stop: AbortSignal,
+	parts: WatchParts,
+	wake: () => void,
+	places: Parameters<typeof upkeepOf>[0]["places"],
+) {
+	const upkeep = upkeepOf({
+		print: parts.print,
+		wake,
+		startPass: parts.startPass ?? startPassInItsOwnProcess,
+		places,
+		startedAt: parts.now(),
+	});
+	stop.addEventListener("abort", upkeep.stop, { once: true });
+	return upkeep;
+}
+
 async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSignal) {
 	const { config, settings, endOfTick, send, indexes, lock } = watch;
 	const outage = outside.outage ?? outageMemoryOf(settings.limits.outageBackoffMs);
 	const sleep = sleepThatAWakeEnds(outside.sleep);
+	const polls = pollCostsOf(outside.now, outside.print);
 	const memory: WatchMemory = new Map();
+	memory.observePoll = polls.observe;
 	const runsRoot = limenPlacesOf(outside).runs;
-	const { tick: clean, close, ...cleanup } = cleanupForWatch(runsRoot, outside, watch, sleep.wake, stop);
-	const parts = { ...outside, outage, wake: sleep.wake, memory, indexes, ...cleanup };
+	const { tick: clean, close, ...control } = cleanupForWatch(runsRoot, outside, watch, sleep.wake, stop);
+	const parts = { ...outside, outage, wake: sleep.wake, memory, indexes, ...control, finish: watch.cleanup.finish };
 	const hasSpace = diskAdmission(runsRoot, parts.environment, parts.print, parts.readDisk);
 	const writers: HeldWriters = new Map();
 	const failing: FailingWriters = new Map();
+	const upkeep = upkeepUntil(stop, parts, sleep.wake, settings.machine.places);
 	const sayNotARun = sayEachNotARunOnce(parts.print);
 	const repositoriesNow = repositoriesOfEachTick(config, parts.print, parts, indexes.restrictTo);
 	const sayTheDrain = sayerOfTheDrain(runsRoot, settings.machine.machine, parts.print);
 	const sayUnservedRuns = sayerOfUnservedRuns(runsRoot, parts.print);
 	const { places, engines } = settings.machine;
 	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(labelsOfAMachine(places, engines), parts.print);
+	const publishQueue = queuePublisher(runsRoot, lock, settings.tickMs);
 	try {
 		while (!stop.aborted && lock.held()) {
 			indexes.beginTick(runsRoot);
 			let tick: ActivityOfATick = ACTIVITY_OF_A_TICK_THAT_FAILED;
 			try {
 				const repositories = repositoriesNow();
-				for (const repository of memory.keys()) {
-					if (!repositories.includes(repository)) {
-						memory.delete(repository);
-					}
-				}
+				forgetRepositoriesNotIn(memory, repositories);
 				const inventory = readRunsFolder(runsRoot);
 				const pending = runsToDrain(runsRoot, inventory.runs);
 				const hosts = await hostsOfThisTick(parts, settings, repositories, writers, pending);
@@ -255,7 +223,8 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 				sayTheDrain();
 				makeSureOfTheLabels(ready, hosts);
 				const admitted = hasSpace();
-				tick = watchTick(
+				const room = () => admitted && hasSpace();
+				const result = watchTick(
 					ready,
 					hosts,
 					memory,
@@ -263,27 +232,25 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 					parts.print,
 					sayNotARun,
 					send,
-					() => admitted && hasSpace(),
+					room,
 					inventory,
-					(queue) =>
-						publishWatchQueue(
-							runsRoot,
-							lock,
-							queue,
-							settings.tickMs * MOST_TIMES_OF_THE_TICK_TIME + LONGEST_EXPECTED_TICK_MS,
-						),
+					publishQueue,
 				);
+				tick = result.activity;
+				watch.probe?.(result.read, repositories);
+				watch.batches.afterTick(result.batches, room);
+				upkeep.afterTheTick(ready, hosts, room);
+				watch.cleanup.expire(inventory.runs, parts.now());
+				watch.artifacts.afterTick(result.bases, hosts, room);
 				sayTheDrain();
-				clean((repository) => {
-					const host = hosts.get(repository);
-					return typeof host === "object" ? host : undefined;
-				}, repositories);
+				clean(hostIn(hosts), repositories);
 			} catch (error) {
 				indexes.restrictTo([]);
 				forgetUnpolledHeads(memory);
 				parts.print(`The tick failed: ${messageOf(error)}`);
 			}
 			indexes.endTick();
+			polls.reportThroughTick(memory);
 			publishDashboard(runsRoot, lock, memory);
 			endOfTick();
 			if (!stop.aborted) {
@@ -293,6 +260,7 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 	} finally {
 		await close();
 	}
+	polls.reportThroughTick();
 }
 
 export async function watchCommand(argv: readonly string[], outside: WatchParts, stop: AbortSignal): Promise<number> {
@@ -326,19 +294,38 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 	setWatchBuild(runsRoot, lock, undefined);
 	const traces = langfuseOf(parts.environment, parts.print);
 	const indexes = workIndexes(parts.print);
+	const disposal = cleanup(runsRoot, settings.machine.machine, parts.print, stop);
+	const closing = new AbortController();
+	const signal = AbortSignal.any([stop, closing.signal]);
+	const artifacts = artifactRefresh(parts.print, signal);
+	const batches = landingBatches(settings, here, parts.print, signal, parts.verifyLanding);
 	try {
 		const commit = parts.fullBuild?.startsWith(parts.build) ? parts.fullBuild : undefined;
 		parts.print(startLineOf(config, settings, readOperatorSlots(runsRoot)));
-		endTheDrainAtTheStart(
-			runsRoot,
-			settings.machine.machine,
-			parts.print,
-			parts.platform === "darwin" ? here : undefined,
-		);
+		const probe = parts.platform === "linux" ? probeUnderDrain(runsRoot, lock) : undefined;
+		if (!probe) {
+			endTheDrainAtTheStart(
+				runsRoot,
+				settings.machine.machine,
+				parts.print,
+				parts.platform === "darwin" ? here : undefined,
+			);
+		}
 		setWatchBuild(runsRoot, lock, commit, settings.machine.mostRunsAtOneTime);
 		await tickUntilStopped(
 			here,
-			{ config, settings, endOfTick: log.endOfTick, send: traces?.send, indexes, lock },
+			{
+				config,
+				settings,
+				probe,
+				endOfTick: log.endOfTick,
+				send: traces?.send,
+				indexes,
+				lock,
+				cleanup: disposal,
+				artifacts,
+				batches,
+			},
 			stop,
 		);
 		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
@@ -347,6 +334,10 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 		);
 		return 0;
 	} finally {
+		closing.abort();
+		await batches.settled();
+		await artifacts.settled();
+		await disposal.settled();
 		indexes.close();
 		setWatchBuild(runsRoot, lock, undefined);
 		lock.release();

@@ -34,10 +34,12 @@ export type SandboxSettings = {
 	readonly commandVariables: CommandVariables;
 	readonly managedE2e?: ManagedE2eEnvironment;
 	readonly shared?: string;
+	readonly artifactCommit?: string;
 	readonly references?: readonly Reference[];
 	readonly knowledge?: readonly Reference[];
 	readonly builderRepository?: string;
 	readonly scoutRepository?: string;
+	readonly scoutIssue?: number;
 };
 
 const LISTS_OF_THE_SETTINGS = ["readOnly", "writable", "hidden", "machServices", "localSockets"] as const;
@@ -47,10 +49,12 @@ const FIELDS_OF_THE_SETTINGS = [
 	"commandVariables",
 	"managedE2e",
 	"shared",
+	"artifactCommit",
 	"references",
 	"knowledge",
 	"builderRepository",
 	"scoutRepository",
+	"scoutIssue",
 ] as const;
 
 export const VARIABLES_THAT_THE_COMMAND_ENVIRONMENT_SETS = [
@@ -209,6 +213,26 @@ function managedE2eAt(value: unknown): ManagedE2eEnvironment {
 	return fields as ManagedE2eEnvironment;
 }
 
+function artifactSettings(commit: unknown, name: SandboxName) {
+	if (commit === undefined) {
+		return {};
+	}
+	if (name === NO_SANDBOX || typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit)) {
+		throw wrong("artifactCommit", "needs a sandbox and a full base commit");
+	}
+	return { artifactCommit: commit };
+}
+
+function repositoryAt(value: unknown, field: string, name: SandboxName): string | undefined {
+	if (value === undefined) {
+		return undefined;
+	}
+	if (name === NO_SANDBOX || !isTextThatIsNotEmpty(value)) {
+		throw wrong(field, "needs a sandbox and a repository name");
+	}
+	return value;
+}
+
 function settingsOf(content: unknown, platform: string): SandboxSettings {
 	const fields = fieldsOfTheSettings(content);
 	const name = nameOfTheSandboxAt(fields.name, platform);
@@ -220,16 +244,16 @@ function settingsOf(content: unknown, platform: string): SandboxSettings {
 	if ("managedE2e" in fields && name !== "sandbox-exec") {
 		throw wrong("managedE2e", "needs a sandbox with the host PID namespace");
 	}
-	const builder = fields.builderRepository;
-	if (builder !== undefined && (name === NO_SANDBOX || !isTextThatIsNotEmpty(builder))) {
-		throw wrong("builderRepository", "needs a sandbox and a repository name");
-	}
-	const scout = fields.scoutRepository;
-	if (scout !== undefined && (name === NO_SANDBOX || !isTextThatIsNotEmpty(scout))) {
-		throw wrong("scoutRepository", "needs a sandbox and a repository name");
+	const builder = repositoryAt(fields.builderRepository, "builderRepository", name);
+	const scout = repositoryAt(fields.scoutRepository, "scoutRepository", name);
+	const issue = fields.scoutIssue;
+	if (issue !== undefined && (!scout || typeof issue !== "number" || !Number.isSafeInteger(issue) || issue < 1)) {
+		throw wrong("scoutIssue", "needs a scout repository and a positive issue number");
 	}
 	return {
 		name,
+		...artifactSettings(fields.artifactCommit, name),
+		...(issue ? { scoutIssue: issue } : {}),
 		...(builder ? { builderRepository: builder } : {}),
 		...(scout ? { scoutRepository: scout } : {}),
 		...("references" in fields ? { references: referenceList(fields.references) } : {}),

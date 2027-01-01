@@ -275,7 +275,7 @@ export function records(run: Run, id: string, mode: RecordMode) {
 	if (!handoff || handoff.role !== role) {
 		refuse("handoff");
 	}
-	const outcome = handoff.role === "builder" ? handoff.outcome : handoff.verdict;
+	const outcome = handoff.role === "reviewer" ? handoff.verdict : handoff.outcome;
 	const { endedAt, commentId, closureStamp } = publicationEvidence(run, id, mode, over);
 	if (facts.started > endedAt || endedAt > over) {
 		refuse("invalid-closure");

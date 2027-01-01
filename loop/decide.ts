@@ -1,5 +1,6 @@
 import { countedRunsOfTheNewestRequest, died, repeatedFailureQuestion, waitsAfterADeath } from "./budget.ts";
 import { landingActions, withTheGraceOfANewHead } from "./landing.ts";
+import { isTheWorkOfAMaintainer } from "./merge-rule.ts";
 import { startOrReview } from "./review.ts";
 import { anAnswerWaits, claimsWithinRoom, servesThePlace, type WantsAStart, whyNoStartHere } from "./start.ts";
 import { forIssueThatMayHaveNoRun, forLocalRun, forRunWithNoLocalRunHere, sayTheStopOnce } from "./stop.ts";
@@ -41,6 +42,9 @@ function specificationDecision(
 	};
 }
 
+const inItsTurn = (issue: IssueView, start: WantsAStart): WantsAStart =>
+	isTheWorkOfAMaintainer(issue) ? { ...start, afterOtherWork: true } : start;
+
 export function decide(
 	issues: readonly IssueView[],
 	machine: MachineView,
@@ -70,7 +74,8 @@ export function decide(
 			actions.push(...local.flatMap((run) => forLocalRun(issue, run, { limits, now, machine: machine.machine })));
 			continue;
 		}
-		if (currentRunOf(issue)) {
+		const nothingStartsOrLands = currentRunOf(issue) !== undefined || issue.missesACountedComment;
+		if (nothingStartsOrLands) {
 			actions.push(...forRunWithNoLocalRunHere(issue, limits, now));
 			continue;
 		}
@@ -101,11 +106,12 @@ function considerStart(
 		? specificationDecision(issue, machine, limits, now)
 		: startOrReview(issue, machine, limits, now);
 	if (decision?.kind === "wants-a-start") {
+		const start = inItsTurn(issue, decision);
 		const question = repeatedFailureQuestion(issue, decision.review ? "reviewer" : issue.role);
 		if (question) {
 			actions.push({ kind: "ask-owner", issue: issue.number, ...question });
-		} else if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(decision))) {
-			wantStarts.push(decision);
+		} else if (!waitsAfterADeath(issue, limits, now) && (!canStart || canStart(start))) {
+			wantStarts.push(start);
 		}
 	} else if (decision?.kind === "waits") {
 		observeWait?.(issue.number, decision.reason);

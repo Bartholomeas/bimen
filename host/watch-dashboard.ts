@@ -2,10 +2,12 @@ import { createHash, hash as fingerprint, randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasLabel, NEEDS_OWNER_LABEL } from "../github/names.ts";
-import { ISSUE_LABELS_IN_THE_POLL, type Poll } from "../github/poll.ts";
+import type { Poll } from "../github/poll.ts";
+import { ISSUE_LABELS_IN_THE_POLL } from "../github/spec-graph.ts";
 import type { WatchLock } from "./lock-file.ts";
 import type { Host } from "./tick-state.ts";
-import type { LocksOfThisTick, WatchMemory } from "./watch-reads.ts";
+import type { LocksOfThisTick } from "./watch-locks.ts";
+import type { WatchMemory } from "./watch-reads.ts";
 
 export type DashboardMark = {
 	readonly observedAt: number;

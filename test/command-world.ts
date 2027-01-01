@@ -14,7 +14,7 @@ import { decideAndAct, startWhileThereIsRoom } from "../host/tick.ts";
 import type { Host } from "../host/tick-state.ts";
 import { EXIT_WHEN_NO_BUILDER_APP_IS_STORED } from "../host/watch.ts";
 import { hostOf, type WatchParts } from "../host/watch-hosts.ts";
-import { locksOfThisTick, locksOnTheReads } from "../host/watch-reads.ts";
+import { locksOfThisTick, locksOnTheReads } from "../host/watch-locks.ts";
 import { writerFor } from "../host/writer.ts";
 import { memoryStore, testKey } from "./apps-fakes.ts";
 import { BUILDER_OF_THE_WORLDS, TOKEN_OF_THE_BUILDER_OF_THE_WORLDS } from "./fake-gh.ts";

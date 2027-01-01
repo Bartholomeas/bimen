@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { type MergeEvidence, mergedRunPull } from "../github/pull-requests.ts";
+import { type MergeEvidence, mergedRunPull } from "../github/merged-run-pull.ts";
 import { dependencyReference } from "./dependency-reference.ts";
 import {
 	type ArtifactTarget,

@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { botLoginOf } from "../apps/token.ts";
 import { fieldsOf, labelNamesOf, numberIn, readObject, readPages, textIn } from "../github/api-json.ts";
-import { inputKindOf } from "../github/comments.ts";
+import { collaboratorsLookedUpOnce, inputKindOf } from "../github/comments.ts";
 import { NEEDS_OWNER_LABEL, ROLE_PREFIX, readLabels, sameName } from "../github/names.ts";
 import { ownerComments } from "../github/owner-task.ts";
 import { PERMISSIONS, type Permission } from "../github/triggers.ts";
@@ -48,8 +48,12 @@ function permissions(gh: Exec, repository: string) {
 }
 
 type PermissionOf = (login: string) => Permission;
+type People = {
+	readonly permissionOf: PermissionOf;
+	readonly isACollaborator: ReturnType<typeof collaboratorsLookedUpOnce>;
+};
 
-function commentOf(value: unknown, issue: string, permissionOf: PermissionOf, scope: Scope) {
+function commentOf(value: unknown, issue: string, { permissionOf, isACollaborator }: People, scope: Scope) {
 	const fields = fieldsOf(value, "comment");
 	const user = fieldsOf(fields.user, "author");
 	const login = textIn(user, "login", "author");
@@ -79,13 +83,13 @@ function commentOf(value: unknown, issue: string, permissionOf: PermissionOf, sc
 		isBot: user.type === "Bot",
 		at: valid ? at : Number.NaN,
 	};
-	return { ...comment, input: inputKindOf(comment, permissionOf) !== undefined };
+	return { ...comment, input: inputKindOf(comment, permissionOf, isACollaborator) !== undefined };
 }
 
-function heldComments(gh: Exec, repository: string, number: number, scope: Scope, permissionOf: PermissionOf) {
+function heldComments(gh: Exec, repository: string, number: number, scope: Scope, people: People) {
 	const issue = `repos/${repository}/issues/${number}`;
 	const comments = readPages(gh, `${issue}/comments?per_page=100`, "comments").map((comment) =>
-		commentOf(comment, issue, permissionOf, scope),
+		commentOf(comment, issue, people, scope),
 	);
 	const pin = scope.owners?.[repository.toLowerCase()];
 	if (!pin || !comments.some(({ input }) => input)) {
@@ -142,7 +146,10 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 	) {
 		throw new Error("Repository identity changed");
 	}
-	const permissionOf = permissions(gh, repository);
+	const people = {
+		permissionOf: permissions(gh, repository),
+		isACollaborator: collaboratorsLookedUpOnce(gh, repository),
+	};
 	const open = openIssues(gh, path, scope.api);
 	const issues: HeldIssue[] = [];
 	for (const { id, number, labels, row } of open) {
@@ -158,7 +165,7 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 			labels,
 			commentCount: numberIn(row, "comments", "issue"),
 			updatedAt: textIn(row, "updated_at", "issue"),
-			comments: heldComments(gh, repository, number, scope, permissionOf),
+			comments: heldComments(gh, repository, number, scope, people),
 		});
 	}
 	const refs = readOrUnknown(() => limenRefs(gh, path));

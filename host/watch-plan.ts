@@ -113,9 +113,9 @@ function outsideOf(
 function endedWithWorkToMerge({ folder }: LocalRunHere) {
 	try {
 		const handoff = readHandoff(readFileSync(join(folder.record, RESULT_FILE), "utf8"));
-		return handoff.role === "builder"
-			? whatTheOutcomeDoes(handoff.role, handoff.outcome).publishesAPullRequest === true
-			: handoff.verdict === "approve";
+		return handoff.role === "reviewer"
+			? handoff.verdict === "approve"
+			: whatTheOutcomeDoes(handoff.role, handoff.outcome).publishesAPullRequest === true;
 	} catch {
 		return false;
 	}

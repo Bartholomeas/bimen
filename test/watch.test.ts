@@ -61,7 +61,7 @@ test(
 		const runs = ["alpha-1-builder-1", "beta-2-builder-1", "alpha-3-builder-1"];
 		for (const run of runs) {
 			const folder = world.folderOf(run, run.startsWith("beta") ? BETA : ALPHA);
-			assert.ok(existsSync(folder.work), lines.join("\n"));
+			assert.equal(existsSync(folder.work), false, lines.join("\n"));
 			assert.ok(existsSync(join(folder.record, "result.json")));
 		}
 		runs.slice(1).forEach((run, index) => {
@@ -99,7 +99,8 @@ test(
 			[`${ALPHA}: ${costOfAPoll}`, `${BETA}: ${costOfAPoll}`],
 			"the cost of a poll is said once for each repository, and again only when it changes",
 		);
-		assert.equal(others.length, 8 + ofTheLocalCopies.length, others.join("\n"));
+		const hourly = others.filter((line) => line.startsWith("Poll costs for "));
+		assert.equal(others.length, 8 + ofTheLocalCopies.length + hourly.length, others.join("\n"));
 		assert.match(others[0] ?? "", /^bimen watch on studio: octo\/alpha, rook\/beta; places mac; at most 1 runs/);
 		assert.equal(
 			others.at(-1),

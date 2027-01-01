@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { branchName, readLabels, sameName } from "../github/names.ts";
-import { ISSUE_LABELS_IN_THE_POLL, type PollEvidence } from "../github/poll.ts";
+import type { PollEvidence } from "../github/poll.ts";
 import { APPROVED, CHANGES_REQUESTED, type Review } from "../github/reviews.ts";
+import { ISSUE_LABELS_IN_THE_POLL } from "../github/spec-graph.ts";
 import { publication } from "./nearby-work.ts";
 import {
 	isPictureCommit,

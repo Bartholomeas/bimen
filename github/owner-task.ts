@@ -255,6 +255,7 @@ export function ownerTask(source: Source, number: number, pin: number, parent?: 
 		open: item.state === "OPEN",
 		issue: { number, labels, title, body: text(item, "body"), at: time(item, "createdAt") },
 		comments: commentsOf(rows, source.markAuthor, pin),
+		commentsInTheList: rows.size,
 	};
 }
 

@@ -1,8 +1,8 @@
-import { basename } from "node:path";
 import { moveLock } from "../github/claim.ts";
 import { endThatIsWritten, theLockMovedSinceThisTickReadIt } from "./end-of-a-run.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LocalRunHere } from "./machine.ts";
+import { offerTheNewestBase } from "./newest-base.ts";
 import { sawUpToWithTheNotes } from "./notes.ts";
 import { endedAndItsParentDidNotCollectIt, endWhatTheRunLeft, processAlive, stopProcessTree } from "./process.ts";
 import { pushAndRemember } from "./push.ts";
@@ -76,15 +76,19 @@ export function endTheProcessesAndPushTheCommits(tick: TickState, local: LocalRu
 	return said([engine, left, commitsThatArePushed(tick, local)]);
 }
 
-function finishLocal(local: LocalRunHere, now: number): string {
+function finishLocal(local: LocalRunHere, now: number, tick?: TickState) {
 	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
 	markOver(local.folder.record, now);
-	return left;
+	const written = tick && endThatIsWritten(tick, local.facts.run);
+	if (tick && local.hasResult && written && !left && tick.read.lock?.data.run !== local.facts.run) {
+		tick.host.finish?.(local, written.mark, now);
+	}
+	return { left, written };
 }
 
 function fenceTheRunThatLostItsLock(tick: TickState, local: LocalRunHere): string {
 	const engine = engineThatIsEnded(local);
-	const left = finishLocal(local, tick.host.now());
+	const { left } = finishLocal(local, tick.host.now());
 	const over = `the local run is over with no push and no write to GitHub, and its folder stays in ${local.folder.root}`;
 	return said([engine, left, over]);
 }
@@ -95,7 +99,7 @@ export function endTheLocalRunWithNoPush(
 	mostWaitMs = MOST_WAIT_FOR_AN_ENGINE_TO_END_AFTER_SIGTERM_MS,
 ): string {
 	const engine = engineThatIsAskedToEndAndThenEnded(local.facts.pid, mostWaitMs);
-	const left = finishLocal(local, now);
+	const { left } = finishLocal(local, now);
 	const over = `the local run is over with no push, and its folder stays in ${local.folder.root}`;
 	return said([engine, over, left]);
 }
@@ -116,14 +120,11 @@ export function cleanLocal(tick: TickState, action: ActionOf<"clean-local">): st
 	if (!local) {
 		return `clean-local ${action.run}: no local run here`;
 	}
-	const left = finishLocal(local, tick.host.now());
-	if (local.facts.cleanupWork) {
-		tick.host.workEnded?.(basename(local.folder.root));
-	}
-	const over = `cleaned ${action.run}: the local run is over, and its folder stays in ${local.folder.root}`;
+	const { left, written } = finishLocal(local, tick.host.now(), tick);
+	const over = `cleaned ${action.run}: the local run is over, record in ${local.folder.record}`;
 	const recover =
-		local.hasResult && !endThatIsWritten(tick, action.run)
-			? "no matching lock here or end mark on the issue; preserve the handoff and checkout for the owner"
+		local.hasResult && !written
+			? "no matching lock here or end mark on the issue; preserve the handoff and checkout for the owner before retention expires"
 			: "";
 	return over + said([recover, left]);
 }
@@ -138,7 +139,7 @@ export function renew(tick: TickState, action: ActionOf<"renew">): string {
 	if (lock?.data.run !== action.run) {
 		return `renew ${action.run}: the lock of #${read.view.number} does not hold it, so nothing is written`;
 	}
-	const sawUpTo = sawUpToWithTheNotes(read, local, lock.data.sawUpTo);
+	const sawUpTo = read.listIsShort ? lock.data.sawUpTo : sawUpToWithTheNotes(read, local, lock.data.sawUpTo);
 	const data = { ...lock.data, sawUpTo, expiresAt: host.now() + host.limits.leaseMs };
 	const moved = moveLock(host.locks, lock.issue, lock.sha, data);
 	if (moved.lock === "refused") {
@@ -146,5 +147,6 @@ export function renew(tick: TickState, action: ActionOf<"renew">): string {
 		return `renew ${action.run}: ${moveIsRefused}${fenceTheRunThatLostItsLock(tick, local)}`;
 	}
 	const pushed = host.pushOnEvents ? undefined : pushAndRemember(host, local);
-	return `renewed ${action.run}${pushed ? ` and pushed ${pushed.slice(0, 7)}` : ""}`;
+	const base = offerTheNewestBase(host, tick.newestBase, local);
+	return `renewed ${action.run}${pushed ? ` and pushed ${pushed.slice(0, 7)}` : ""}${said([base])}`;
 }
