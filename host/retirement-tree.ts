@@ -13,6 +13,7 @@ import {
 	unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { RUN_HOME_FOLDER, RUN_TEMP_FOLDER } from "../extension/work-folder.ts";
 import { pinnedPrivateEntry, pinnedPrivateFolder, privateFolder } from "./private-inventory.ts";
 import { type RunFolder, WORK_FOLDER } from "./run-folder.ts";
 
@@ -53,7 +54,7 @@ function pin<T>(path: string, info: BigIntStats, inspect: (parent: string, fd: n
 }
 
 type Entry = {
-	readonly kind: "directory" | "file" | "symlink";
+	readonly kind: "directory" | "file" | "symlink" | "socket";
 	readonly size: bigint;
 	readonly info: BigIntStats;
 };
@@ -77,7 +78,7 @@ export type RetirementTree = {
 	) => "changed" | "removed" | "interrupted";
 };
 
-function entryKind(info: BigIntStats): Entry["kind"] {
+function entryKind(info: BigIntStats, socketAllowed: boolean): Entry["kind"] {
 	if (info.isDirectory()) {
 		return "directory";
 	}
@@ -87,12 +88,22 @@ function entryKind(info: BigIntStats): Entry["kind"] {
 	if (info.isSymbolicLink()) {
 		return "symlink";
 	}
+	if (info.isSocket() && socketAllowed) {
+		return "socket";
+	}
 	throw Error(UNSAFE);
 }
 
 type ValidateEntry = (path: string, relative: string, info: BigIntStats, mount: string) => boolean;
+type SocketAllowed = (relative: string) => boolean;
 
-function walk(root: string, device: bigint, mount: string, validateEntry?: ValidateEntry): Inventory {
+function walk(
+	root: string,
+	device: bigint,
+	mount: string,
+	validateEntry?: ValidateEntry,
+	socketAllowed?: SocketAllowed,
+): Inventory {
 	const entries = new Map<string, Entry>();
 	const hardlinks = new Set<string>();
 	let remaining = MOST_ENTRIES;
@@ -105,7 +116,7 @@ function walk(root: string, device: bigint, mount: string, validateEntry?: Valid
 		if (validateEntry && !validateEntry(path, relative, current, mount)) {
 			throw Error(UNKNOWN_ARTIFACT);
 		}
-		const kind = entryKind(current);
+		const kind = entryKind(current, socketAllowed?.(relative) === true);
 		entries.set(relative, { kind, size: current.size, info: current });
 		if (kind === "directory") {
 			directory(path, current, relative, depth);
@@ -220,11 +231,17 @@ function removeTree(root: string, tree: Inventory, mount: string, attached: () =
 	remove(root, "", attached);
 }
 
+const disposableSocket = (relative: string) =>
+	relative === RUN_HOME_FOLDER ||
+	relative.startsWith(`${RUN_HOME_FOLDER}/`) ||
+	relative === RUN_TEMP_FOLDER ||
+	relative.startsWith(`${RUN_TEMP_FOLDER}/`);
+
 export function retirementTree(folder: RunFolder): RetirementTree {
 	if (folder.work !== join(folder.root, WORK_FOLDER)) {
 		throw Error(UNSAFE);
 	}
-	return retirementSubtree(folder.root, WORK_FOLDER);
+	return retirementSubtree(folder.root, WORK_FOLDER, undefined, undefined, disposableSocket);
 }
 
 export function retirementSubtree(
@@ -232,6 +249,7 @@ export function retirementSubtree(
 	name: string,
 	expected?: (info: BigIntStats) => boolean,
 	validateEntry?: ValidateEntry,
+	socketAllowed?: SocketAllowed,
 ): RetirementTree {
 	let root: BigIntStats;
 	let tree: Inventory;
@@ -241,7 +259,7 @@ export function retirementSubtree(
 		}
 		root = privateFolder(directory);
 		tree = pin(directory, root, (parent, fd) =>
-			walk(join(parent, name), root.dev, retirementMountOf(fd), validateEntry),
+			walk(join(parent, name), root.dev, retirementMountOf(fd), validateEntry, socketAllowed),
 		);
 		if ((expected && !expected(tree.base)) || identity(privateFolder(directory)) !== identity(root)) {
 			throw Error(UNSAFE);
@@ -265,7 +283,8 @@ export function retirementSubtree(
 					directory,
 					root,
 					(parent, fd) =>
-						walk(join(parent, name), root.dev, retirementMountOf(fd), validateEntry).stamp === stamp && attached(),
+						walk(join(parent, name), root.dev, retirementMountOf(fd), validateEntry, socketAllowed).stamp === stamp &&
+						attached(),
 				);
 			} catch {
 				return false;
@@ -284,7 +303,7 @@ export function retirementSubtree(
 					if (!prepare() || !held()) {
 						return "changed";
 					}
-					const latest = walk(path, root.dev, mount, validateEntry);
+					const latest = walk(path, root.dev, mount, validateEntry, socketAllowed);
 					if (latest.stamp !== stamp || !ready({ fd, path: directory }) || !held() || !attached()) {
 						return "changed";
 					}
@@ -296,7 +315,7 @@ export function retirementSubtree(
 					if (!held()) {
 						return "interrupted";
 					}
-					const detached = walk(quarantine, root.dev, mount, validateEntry);
+					const detached = walk(quarantine, root.dev, mount, validateEntry, socketAllowed);
 					if (detached.stamp !== stamp) {
 						return "interrupted";
 					}

@@ -17,7 +17,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { cleanupCommand } from "../bin/cleanup.ts";
 import { terminalOf } from "../cli/terminal.ts";
-import { LOCAL_RUN_FILE, PUBLICATION_RECEIPT } from "../extension/record.ts";
+import { LOCAL_RUN_FILE, OVER_FILE, PUBLICATION_RECEIPT, SESSION_FOLDER } from "../extension/record.ts";
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { CLEANUP_CLOSURE } from "../host/cleanup-closure.ts";
 import { cleanupHandshake, cleanupScopeKey, cleanupSocketPath } from "../host/cleanup-protocol.ts";
@@ -27,10 +27,17 @@ import { expireMergedRun, MERGE_RETENTION_MS } from "../host/expire-merged-run.t
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
 import { assessWork } from "../host/retirement.ts";
-import type { CleanupReport, CleanupRun } from "../host/retirement-record.ts";
-import { localRunText, readLocalRun, runFolderOf } from "../host/run-folder.ts";
+import {
+	type CleanupReport,
+	type CleanupRun,
+	type CleanupScope,
+	readyForArchive,
+	runAt,
+	STATUS,
+} from "../host/retirement-record.ts";
+import { type LocalRunFacts, localRunText, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 import { settingsOf } from "../host/settings.ts";
-import { watchCommand } from "../host/watch.ts";
+import { nextCleanup, watchCommand } from "../host/watch.ts";
 import { hostOf, type WatchParts } from "../host/watch-hosts.ts";
 import { writerFor } from "../host/writer.ts";
 import { commandWorld } from "./command-world.ts";
@@ -121,6 +128,129 @@ async function fixture(legacy = false, socket = false) {
 		},
 	};
 }
+
+async function automaticScope(
+	root: string,
+	config: string,
+	watch: WatchParts & { readonly now: () => number },
+	repository: string,
+): Promise<CleanupScope> {
+	const parsed = readMachineConfig({ path: config }, watch);
+	if (typeof parsed === "string") {
+		assert.fail(parsed);
+	}
+	const writer = await writerFor(watch, [repository]);
+	if (typeof writer === "string") {
+		assert.fail(writer);
+	}
+	const settings = settingsOf(parsed, { machine: undefined, places: undefined }, watch);
+	const host = hostOf({ ...watch, memory: new Map() }, repository, settings, writer);
+	return {
+		root,
+		platform: watch.platform,
+		key: "test",
+		now: watch.now,
+		held: () => true,
+		host: () => host,
+		manualRepositories: [repository],
+	};
+}
+
+test("watch automatic cleanup discards opted-in dirty work after two hours and preserves safety", async () => {
+	const { root, folder, config, id, watch, advance } = await fixture();
+	const facts = readLocalRun(folder.record);
+	assert.ok(facts);
+	assert.equal(facts.cleanupWork, true);
+	const scope = await automaticScope(root, config, watch, facts.repository);
+	const local = join(folder.record, LOCAL_RUN_FILE);
+	const session = join(folder.record, SESSION_FOLDER, "operator-test.jsonl");
+	const transcript = '{"type":"session"}\n{"type":"message","message":"Keep this"}\n';
+	mkdirSync(join(folder.record, SESSION_FOLDER), { recursive: true });
+	writeFileSync(session, transcript);
+	writeFileSync(join(folder.code, "unpublished.txt"), "Unpublished local changes\n");
+	const writeFacts = (next: LocalRunFacts) => writeFileSync(local, localRunText(next));
+
+	const retry = nextCleanup(scope, id, watch, () => true);
+	assert.ok(typeof retry === "number" && retry > watch.now());
+	assert.ok(existsSync(folder.work));
+
+	const withoutCleanup: Record<string, unknown> = { ...facts };
+	delete withoutCleanup.cleanupWork;
+	writeFacts(withoutCleanup as unknown as LocalRunFacts);
+	advance(3 * 60 * 60_000);
+	assert.equal(
+		nextCleanup(scope, id, watch, () => true),
+		undefined,
+	);
+	assert.ok(existsSync(folder.work));
+
+	writeFacts({ ...facts, cleanupWork: true, pushing: "unpublished" });
+	assert.equal(
+		nextCleanup(scope, id, watch, () => true),
+		undefined,
+	);
+	assert.ok(existsSync(folder.work));
+
+	writeFacts({ ...facts, cleanupWork: true, pid: process.pid });
+	const processRetry = nextCleanup(scope, id, watch, () => true);
+	assert.ok(typeof processRetry === "number" && processRetry > watch.now());
+	assert.ok(existsSync(folder.work));
+
+	const restored = localRunText({ ...facts, cleanupWork: true });
+	writeFacts({ ...facts, cleanupWork: true });
+	const over = readFileSync(join(folder.record, OVER_FILE));
+	let removed: number | undefined;
+	for (let attempt = 0; attempt < 5 && existsSync(folder.work); attempt++) {
+		removed = nextCleanup(scope, id, watch, () => true);
+	}
+	assert.equal(removed, undefined);
+	assert.equal(existsSync(folder.work), false);
+	assert.deepEqual(readFileSync(join(folder.record, OVER_FILE)), over);
+	assert.equal(readFileSync(session, "utf8"), transcript);
+	assert.equal(readFileSync(local, "utf8"), restored);
+	const status = JSON.parse(readFileSync(join(folder.record, STATUS), "utf8")) as {
+		state?: string;
+		reason?: string;
+		archiveAfterMerge?: boolean;
+	};
+	assert.equal(status.state, "removed");
+	assert.equal(status.reason, "discarded");
+	assert.equal(status.archiveAfterMerge, false);
+	assert.equal(readyForArchive(runAt(root, id)), false);
+});
+
+test("watch automatic cleanup discards opted-in work without publication proof after two hours", async () => {
+	const { root, folder, config, id, watch, advance } = await fixture();
+	const facts = readLocalRun(folder.record);
+	assert.ok(facts);
+	assert.equal(facts.cleanupWork, true);
+	const scope = await automaticScope(root, config, watch, facts.repository);
+	const session = join(folder.record, SESSION_FOLDER, "operator-test.jsonl");
+	const transcript = '{"type":"session"}\n';
+	mkdirSync(join(folder.record, SESSION_FOLDER), { recursive: true });
+	writeFileSync(session, transcript);
+	writeFileSync(join(folder.code, "unpublished.txt"), "Unpublished local changes\n");
+	rmSync(join(folder.record, CLEANUP_CLOSURE));
+	rmSync(join(folder.record, PUBLICATION_RECEIPT));
+	advance(3 * 60 * 60_000);
+	let removed: number | undefined;
+	for (let attempt = 0; attempt < 5 && existsSync(folder.work); attempt++) {
+		removed = nextCleanup(scope, id, watch, () => true);
+	}
+	assert.equal(removed, undefined);
+	assert.equal(existsSync(folder.work), false);
+	assert.ok(existsSync(folder.record));
+	assert.equal(readFileSync(session, "utf8"), transcript);
+	const status = JSON.parse(readFileSync(join(folder.record, STATUS), "utf8")) as {
+		state?: string;
+		reason?: string;
+		archiveAfterMerge?: boolean;
+	};
+	assert.equal(status.state, "removed");
+	assert.equal(status.reason, "discarded");
+	assert.equal(status.archiveAfterMerge, false);
+	assert.equal(readyForArchive(runAt(root, id)), false);
+});
 
 function candidate(row: CleanupRun | undefined): string {
 	assert.equal(row?.state, "eligible", JSON.stringify(row));

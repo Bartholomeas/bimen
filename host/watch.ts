@@ -25,8 +25,8 @@ import {
 } from "./machine.ts";
 import { readOperatorSlots } from "./operator-slots.ts";
 import { outageMemoryOf } from "./outage.ts";
-import { assessWork } from "./retirement.ts";
-import { type CleanupScope, cleanupIds, optedInRunIsOver } from "./retirement-record.ts";
+import { assessWork, discardWork } from "./retirement.ts";
+import { type CleanupScope, cleanupIds, optedInRunIsOver, runAt } from "./retirement-record.ts";
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
 import { watchTick } from "./tick.ts";
 import { setWatchBuild } from "./watch-build.ts";
@@ -81,7 +81,19 @@ type Watch = {
 	readonly lock: WatchLock;
 };
 
-function nextCleanup(scope: CleanupScope, id: string, outside: WatchParts, active: () => boolean) {
+const RETRY_CLEANUP_REASONS = ["remote", "repository-unavailable", "unverified", "issue-lock", "process"];
+const DISCARD_FALLBACK_REASONS = ["dirty", "remote", "handoff", "no-publication-proof"];
+
+function optedInCleanupRun(root: string, id: string) {
+	try {
+		const run = runAt(root, id);
+		return run.facts.cleanupWork ? run : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export function nextCleanup(scope: CleanupScope, id: string, outside: WatchParts, active: () => boolean) {
 	const result = assessWork(scope, id, false, "automatic", active);
 	if (!active()) {
 		return 0;
@@ -92,9 +104,23 @@ function nextCleanup(scope: CleanupScope, id: string, outside: WatchParts, activ
 	if (result.state === "absent") {
 		return expireMergedRun(scope, id, outside.home, active, outside.print);
 	}
-	if (["remote", "repository-unavailable", "unverified", "issue-lock", "process"].includes(result.reason)) {
-		return scope.now() + 60_000;
+	if (!DISCARD_FALLBACK_REASONS.includes(result.reason)) {
+		return RETRY_CLEANUP_REASONS.includes(result.reason) ? scope.now() + 60_000 : undefined;
 	}
+	const run = optedInCleanupRun(scope.root, id);
+	if (!run) {
+		return RETRY_CLEANUP_REASONS.includes(result.reason) ? scope.now() + 60_000 : undefined;
+	}
+	const discarded = discardWork(scope, id, run.facts.repository, active);
+	if (!active()) {
+		return 0;
+	}
+	if (discarded.state === "removed" || discarded.state === "absent") {
+		return undefined;
+	}
+	return RETRY_CLEANUP_REASONS.includes(discarded.reason) || discarded.reason === "too-recent"
+		? scope.now() + 60_000
+		: undefined;
 }
 
 function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: () => void, stop: AbortSignal) {

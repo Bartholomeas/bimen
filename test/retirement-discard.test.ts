@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -10,7 +12,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { LOCAL_RUN_FILE, OVER_FILE, SESSION_FOLDER } from "../extension/record.ts";
 import { discardWork } from "../host/retirement.ts";
@@ -22,8 +24,22 @@ import { tempFolderOfATest } from "./temp-folder.ts";
 const REPOSITORY = "octo/alpha";
 const MIN_AGE = 2 * 60 * 60_000;
 
-function fixture(age = MIN_AGE, pid?: number) {
-	const root = realpathSync(tempFolderOfATest("work-discard-"));
+function makeSocket(path: string) {
+	mkdirSync(dirname(path), { recursive: true });
+	execFileSync(process.execPath, [
+		"-e",
+		"require('node:net').createServer().listen(process.argv[1], () => process.exit(0))",
+		path,
+	]);
+}
+
+function fixture(age = MIN_AGE, pid?: number, shortRoot = false) {
+	let root = realpathSync(tempFolderOfATest("work-discard-"));
+	if (shortRoot) {
+		const parent = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
+		renameSync(root, join(parent, "runs"));
+		root = join(parent, "runs");
+	}
 	const now = Date.now();
 	const id = putRun(root, {
 		repository: REPOSITORY,
@@ -74,6 +90,69 @@ test("explicit discard removes only work and cannot authorize archive of an opte
 	}
 	assert.equal(readFileSync(session, "utf8"), transcript);
 	assert.equal(readyForArchive(runAt(scope.root, id)), false);
+});
+
+test("discard accepts Unix sockets only inside disposable workspace home and tmp", () => {
+	const accepted = fixture(MIN_AGE, undefined, true);
+	const tmpSocket = join(accepted.folder.work, "tmp", "run", "sock");
+	const homeSocket = join(accepted.folder.work, "home", "sock");
+	makeSocket(tmpSocket);
+	makeSocket(homeSocket);
+	assert.ok(lstatSync(tmpSocket).isSocket());
+	assert.ok(lstatSync(homeSocket).isSocket());
+	const removed = discardWork(accepted.scope, accepted.id, REPOSITORY);
+	assert.equal(removed.state, "removed", removed.reason);
+	assert.equal(removed.reason, "discarded");
+	assert.equal(existsSync(accepted.folder.work), false);
+
+	const inCode = fixture(MIN_AGE, undefined, true);
+	const codeSocket = join(inCode.folder.code, "sock");
+	makeSocket(codeSocket);
+	const codeRefusal = discardWork(inCode.scope, inCode.id, REPOSITORY);
+	assert.equal(codeRefusal.reason, "unsafe-tree");
+	assert.ok(lstatSync(codeSocket).isSocket());
+	assert.equal(existsSync(inCode.workspace), true);
+
+	const atRoot = fixture(MIN_AGE, undefined, true);
+	const rootSocket = join(atRoot.folder.work, "sock");
+	makeSocket(rootSocket);
+	const rootRefusal = discardWork(atRoot.scope, atRoot.id, REPOSITORY);
+	assert.equal(rootRefusal.reason, "unsafe-tree");
+	assert.ok(lstatSync(rootSocket).isSocket());
+	assert.equal(existsSync(atRoot.workspace), true);
+});
+
+test("discard accepts standalone nested Git only under the checkout temp folder", () => {
+	const accepted = fixture();
+	mkdirSync(join(accepted.folder.code, ".tmp", "controls", "reviewed", ".git"), { recursive: true });
+	writeFileSync(join(accepted.folder.code, ".tmp", "controls", "reviewed", ".git", "config"), "[core]\n");
+	mkdirSync(join(accepted.folder.code, ".tmp", "controls", "base", ".git"), { recursive: true });
+	const removed = discardWork(accepted.scope, accepted.id, REPOSITORY);
+	assert.equal(removed.state, "removed", removed.reason);
+	assert.equal(removed.reason, "discarded");
+	assert.equal(existsSync(accepted.folder.work), false);
+
+	const refused = (prepare: (code: string) => void) => {
+		const item = fixture();
+		prepare(item.folder.code);
+		assert.equal(discardWork(item.scope, item.id, REPOSITORY).reason, "git-unsafe");
+		assert.equal(readFileSync(item.workspace, "utf8"), "Unpublished local changes\n");
+	};
+	refused((code) => {
+		mkdirSync(join(code, ".tmp", "linked"), { recursive: true });
+		writeFileSync(join(code, ".tmp", "linked", ".git"), "gitdir: elsewhere\n");
+	});
+	refused((code) => {
+		mkdirSync(join(code, ".tmp", "repo", ".git"), { recursive: true });
+		writeFileSync(join(code, ".tmp", "repo", ".git", "commondir"), "../..\n");
+	});
+	refused((code) => {
+		mkdirSync(join(code, ".tmp", "repo", ".git"), { recursive: true });
+		writeFileSync(join(code, ".tmp", "repo", ".git", "gitdir"), "linked\n");
+	});
+	refused((code) => {
+		mkdirSync(join(code, ".tmp", "repo", ".git", "worktrees", "linked"), { recursive: true });
+	});
 });
 
 test("discard refuses an open, recent, pending, live, or unconfigured run", () => {

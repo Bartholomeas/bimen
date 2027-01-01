@@ -269,24 +269,42 @@ function discardRecordTree(run: Run) {
 	return tree.stamp;
 }
 
+function allowedGitDirectory(lower: string, kind: string, gitDir: string, insideTemporary: boolean) {
+	return kind === "directory" && (lower === gitDir || insideTemporary);
+}
+
+function linkedGitMetadata(lower: string, name: string, gitDir: string, temporaryCheckout: string) {
+	if (name !== "worktrees" && name !== "commondir" && name !== "gitdir") {
+		return false;
+	}
+	const parent = dirname(lower);
+	return parent === gitDir || (lower.startsWith(`${temporaryCheckout}/`) && basename(parent) === ".git");
+}
+
 function checkDiscardTree(folder: Run["folder"], tree: RetirementTree) {
-	const checkout = relative(folder.work, folder.code);
+	const checkout = relative(folder.work, folder.code).toLowerCase();
 	const gitDir = join(checkout, ".git");
+	const temporaryCheckout = join(checkout, ".tmp");
 	for (const [path, entry] of tree.entries) {
-		const name = basename(path).toLowerCase();
+		const lower = path.toLowerCase();
+		const name = basename(lower);
 		if (name.startsWith(".retiring-")) {
 			refuse("quarantined");
 		}
 		if (disposable(path, RUN_HOME_FOLDER) || disposable(path, RUN_TEMP_FOLDER)) {
 			continue;
 		}
-		if (path.toLowerCase() === checkout && entry.kind === "symlink") {
+		if (lower === checkout && entry.kind === "symlink") {
 			refuse("unsafe-tree");
 		}
-		if (
-			(name === ".git" && (path !== gitDir || entry.kind !== "directory")) ||
-			((name === "worktrees" || name === "commondir" || name === "gitdir") && dirname(path).toLowerCase() === gitDir)
-		) {
+		const insideTemporary = lower.startsWith(`${temporaryCheckout}/`);
+		if (name === ".git") {
+			if (!allowedGitDirectory(lower, entry.kind, gitDir, insideTemporary)) {
+				refuse("git-unsafe");
+			}
+			continue;
+		}
+		if (linkedGitMetadata(lower, name, gitDir, temporaryCheckout)) {
 			refuse("git-unsafe");
 		}
 	}
