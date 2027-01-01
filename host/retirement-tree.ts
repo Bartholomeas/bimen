@@ -17,7 +17,7 @@ import { pinnedPrivateEntry, pinnedPrivateFolder, privateFolder } from "./privat
 import { type RunFolder, WORK_FOLDER } from "./run-folder.ts";
 
 const EXACT = { bigint: true } as const;
-const MOST_ENTRIES = 250_000;
+const MOST_ENTRIES = 1_000_000;
 const MOST_DEPTH = 48;
 const OPEN_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const LIMIT = "inventory-limit";

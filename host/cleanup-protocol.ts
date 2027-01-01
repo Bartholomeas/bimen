@@ -54,8 +54,16 @@ function orderedFields(_key: string, value: unknown) {
 		: value;
 }
 
+const UNSCOPED_CONFIG_FIELDS: Readonly<Record<string, true>> = {
+	commandVariables: true,
+	cleanup: true,
+	file: true,
+	repositories: true,
+};
+
 export function cleanupScopeKey(config: MachineConfig, settings: Settings, platform: string) {
-	const { commandVariables, cleanup, repositories, ...scope } = config;
+	const { commandVariables, cleanup, repositories } = config;
+	const scope = Object.fromEntries(Object.entries(config).filter(([key]) => UNSCOPED_CONFIG_FIELDS[key] !== true));
 	return hash(
 		"sha256",
 		JSON.stringify(

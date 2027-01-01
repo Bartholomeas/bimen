@@ -2,8 +2,8 @@ import { dirname, join } from "node:path";
 
 export const FIXED_PROMPT_FILE = "AGENTS.override.md";
 const CHECKOUT_FOLDER = "code";
-const RUN_HOME_FOLDER = "home";
-const RUN_TEMP_FOLDER = "tmp";
+export const RUN_HOME_FOLDER = "home";
+export const RUN_TEMP_FOLDER = "tmp";
 
 type WorkFolder = {
 	readonly work: string;

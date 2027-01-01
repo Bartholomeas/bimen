@@ -2,7 +2,7 @@ import { hash, randomUUID } from "node:crypto";
 import { lstatSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { inPrivateRecord, OVER_FILE, SESSION_FOLDER } from "../extension/record.ts";
-import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
+import { FIXED_PROMPT_FILE, RUN_HOME_FOLDER, RUN_TEMP_FOLDER } from "../extension/work-folder.ts";
 import { fieldsOf } from "../github/api-json.ts";
 import { CLEANUP_SCAFFOLD } from "./cleanup-closure.ts";
 import { detachVerified, knownReason, quarantined, requireCurrent, retirementLease } from "./retirement-guard.ts";
@@ -50,8 +50,14 @@ function checkScaffold(
 		}
 		files = fieldsOf(entry.files, CLEANUP_SCAFFOLD);
 	}
+	const disposable = (path: string, name: string) => path === name || path.startsWith(`${name}/`);
 	for (const [path, entry] of tree.entries) {
-		if (path === "code" || path.startsWith("code/")) {
+		if (
+			path === "code" ||
+			path.startsWith("code/") ||
+			disposable(path, RUN_HOME_FOLDER) ||
+			disposable(path, RUN_TEMP_FOLDER)
+		) {
 			continue;
 		}
 		if (entry.kind === "directory" && scaffold !== undefined) {

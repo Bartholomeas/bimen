@@ -492,6 +492,36 @@ test("live watch cannot detach eligible work after the client disconnects during
 	}
 });
 
+test("cleanup scope ignores the config file path", async () => {
+	const { config, watch } = await fixture();
+	const parsed = readMachineConfig({ path: config }, watch);
+	if (typeof parsed === "string") {
+		assert.fail(parsed);
+	}
+	const settings = settingsOf(parsed, { machine: undefined, places: undefined }, watch);
+	const moved = { ...parsed, file: `${config}.moved` };
+	assert.equal(cleanupScopeKey(moved, settings, watch.platform), cleanupScopeKey(parsed, settings, watch.platform));
+});
+
+test("cleanup accepts disposable workspace home and tmp data", async () => {
+	const { folder, preview, command } = await fixture();
+	mkdirSync(join(folder.work, "home", "cache"), { recursive: true });
+	mkdirSync(join(folder.work, "tmp", "build"), { recursive: true });
+	writeFileSync(join(folder.work, "home", "cache", "entry"), "cache");
+	writeFileSync(join(folder.work, "tmp", "build", "output"), "temp");
+	const confirm = candidate(await retryProcessRefusal(preview, (row) => row?.reason === "process"));
+	const report = await retryProcessRefusal(
+		() => command("apply", "--candidate", confirm),
+		(result) => result.runs[0]?.reason === "process" && existsSync(folder.work),
+	);
+	assert.deepEqual(
+		report.runs.map(({ state }) => state),
+		["removed"],
+	);
+	assert.ok(!existsSync(folder.work));
+	assert.ok(existsSync(folder.record));
+});
+
 test("legacy requires both the original receipt and clean work without a scaffold exemption", async () => {
 	const { folder, command } = await fixture(true);
 	rmSync(join(folder.record, CLEANUP_CLOSURE));
