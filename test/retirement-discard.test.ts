@@ -141,6 +141,19 @@ test("discard refuses lock, quarantines, symlinks, and nested or linked Git", ()
 	}
 });
 
+test("discard accepts git data inside disposable workspace home and tmp", () => {
+	const { scope, id, folder } = fixture();
+	mkdirSync(join(folder.work, "tmp", "base", ".git"), { recursive: true });
+	writeFileSync(join(folder.work, "tmp", "base", ".git", "config"), "[core]\n");
+	mkdirSync(join(folder.work, "home", ".cache", "clone", ".git"), { recursive: true });
+
+	const result = discardWork(scope, id, REPOSITORY);
+
+	assert.equal(result.state, "removed", result.reason);
+	assert.equal(result.reason, "discarded");
+	assert.equal(existsSync(folder.work), false);
+});
+
 test("discard requires a nonempty raw session that survives final validation", () => {
 	const missing = fixture();
 	writeFileSync(missing.session, "");

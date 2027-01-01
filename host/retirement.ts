@@ -37,6 +37,8 @@ import { workProcessPresence } from "./work-process.ts";
 export { artifactPreview, artifactRefusal, assessArtifact, removeManualArtifact } from "./retirement-artifact.ts";
 export { knownReason, quarantined } from "./retirement-guard.ts";
 
+const disposable = (path: string, name: string) => path === name || path.startsWith(`${name}/`);
+
 function checkScaffold(
 	run: Run,
 	tree: { entries: ReadonlyMap<string, { kind: string }> },
@@ -50,7 +52,6 @@ function checkScaffold(
 		}
 		files = fieldsOf(entry.files, CLEANUP_SCAFFOLD);
 	}
-	const disposable = (path: string, name: string) => path === name || path.startsWith(`${name}/`);
 	for (const [path, entry] of tree.entries) {
 		if (
 			path === "code" ||
@@ -275,6 +276,9 @@ function checkDiscardTree(folder: Run["folder"], tree: RetirementTree) {
 		const name = basename(path).toLowerCase();
 		if (name.startsWith(".retiring-")) {
 			refuse("quarantined");
+		}
+		if (disposable(path, RUN_HOME_FOLDER) || disposable(path, RUN_TEMP_FOLDER)) {
+			continue;
 		}
 		if (path.toLowerCase() === checkout && entry.kind === "symlink") {
 			refuse("unsafe-tree");
