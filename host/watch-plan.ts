@@ -97,7 +97,6 @@ function outsideOf(
 	if (graph.total > 0 && children.length !== graph.total - graph.closed) {
 		return "unknown";
 	}
-	// Watch refuses a standalone child of an assigned or stopped parent, closed parents included.
 	if (!packaged && !graph.total && graph.parent && row.parentLabels) {
 		if (hasLabel(row.parentLabels, STOP_LABEL)) {
 			return "stopped";
@@ -209,7 +208,6 @@ function buildPlanIssue(
 	const specification = packageOf.get(number);
 	const progress = specification === undefined ? undefined : reads.specifications.get(specification);
 	const { blockers, unreadable } = blockersOf(row, parent, packageOf, children, read);
-	// A draft that is merged or ready for review takes no more tickets.
 	const merged = progress?.gate === "merged";
 	const awaitsItsMerge = merged && progress.draft?.merged === false && progress.draft.tickets.includes(number);
 	const late = merged && !awaitsItsMerge ? "blocked" : undefined;
@@ -217,7 +215,6 @@ function buildPlanIssue(
 		outsideOf(context, row, parent, specification !== undefined, children) ?? (unreadable ? "unknown" : late);
 	const landing =
 		awaitsItsMerge || progress?.integrated.has(number) === true || gateInFlight(read, outside, reads, children.length);
-	// A run with work to merge that Watch has yet to publish awaits its gate; any other end may start again.
 	const unpublished =
 		local?.hasResult === true &&
 		view !== undefined &&

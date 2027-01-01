@@ -145,7 +145,6 @@ function polledPullRequestOf(
 
 export type ListedIssue = {
 	readonly hasParent?: true;
-	/** The parent's labels, also for a parent that is closed and so not among the polled issues. */
 	readonly parentLabels?: readonly string[];
 	readonly number: number;
 	readonly labels: readonly string[];

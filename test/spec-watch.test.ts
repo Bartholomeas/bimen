@@ -109,7 +109,6 @@ test(
 				pull.draft = false;
 				ticket(21);
 			} else if (readyTicks === 3) {
-				// Ready for review: integrated tickets still await the merge, a late one is held.
 				assert.deepEqual(planned(), ["21 outside", "7 landing", "8 landing", "9 landing"]);
 				github.issues.delete(21);
 				assert.equal(first.state, "open");

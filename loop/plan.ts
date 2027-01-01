@@ -13,7 +13,6 @@ export type PlanIssue = {
 	readonly action: Pick<WantsAStart, "issue" | "attempt" | "review" | "fix" | "oldestUnseen">;
 	readonly oldestUnseen: number;
 	readonly blockers: ReadonlySet<number>;
-	/** A live run or gate wait: "landing" is finished work that still waits for its merge. */
 	readonly inFlight: "running" | "landing" | undefined;
 	readonly outside: OutsideReason | undefined;
 };
