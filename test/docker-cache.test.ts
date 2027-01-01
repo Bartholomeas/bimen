@@ -181,9 +181,10 @@ test("preview can measure without activating cache; apply sends no cache command
 	assert.deepEqual(dockerCacheStatus(fx.scope), []);
 	const result = performCleanup(
 		fx.cleanupScope,
-		cleanupRequest("apply", false, [`missing:${NOW}.${"a".repeat(64)}`], []),
+		cleanupRequest("apply", false, [], [`missing:${NOW}.${"a".repeat(64)}`]),
 	);
-	assert.equal(result.runs[0]?.id, "missing");
+	assert.deepEqual(result.runs, []);
+	assert.equal(result.docker?.projects[0]?.id, "missing");
 	assert.equal(result.docker?.cache, undefined);
 	assert.deepEqual(fx.commands(), ["--cache-protocol", "--cache-only --dry-run"]);
 });

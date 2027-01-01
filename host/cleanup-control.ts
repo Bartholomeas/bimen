@@ -17,21 +17,8 @@ import { previewDockerCache } from "./docker-cache.ts";
 import { assessE2e } from "./e2e-cleanup.ts";
 import { e2eProjects } from "./e2e-snapshot.ts";
 import type { E2eProject } from "./e2e-state.ts";
-import {
-	artifactPreview,
-	artifactRefusal,
-	assessArtifact,
-	assessWork,
-	discardWork,
-	removeManualArtifact,
-} from "./retirement.ts";
-import {
-	type CleanupReport,
-	type CleanupRun,
-	type CleanupScope,
-	cleanupIds,
-	cleanupReport,
-} from "./retirement-record.ts";
+import { artifactPreview, artifactRefusal, assessArtifact, removeManualArtifact } from "./retirement-artifact.ts";
+import { type CleanupReport, type CleanupRun, type CleanupScope, cleanupReport } from "./retirement-record.ts";
 
 type Job = {
 	readonly request: CleanupRequest;
@@ -60,29 +47,12 @@ function resultReport(
 	if (artifactMode(mode)) {
 		return { ...cleanupReport(scope.root, results), kind: "artifacts", dependencyVerification: 1 };
 	}
-	return cleanupReport(
-		scope.root,
-		results,
-		scope.e2e && mode !== "discard-work" ? { context: scope.e2e.pin.context, projects } : undefined,
-	);
+	return cleanupReport(scope.root, results, scope.e2e ? { context: scope.e2e.pin.context, projects } : undefined);
 }
 
 function stopApply(scope: CleanupScope, { request, results, projects }: Pending, reason: string): CleanupReport {
 	for (const { id } of request.candidates.slice(results.length)) {
-		if (artifactMode(request.mode)) {
-			results.push(artifactRefusal(id, reason));
-			continue;
-		}
-		results.push({
-			id,
-			repository: null,
-			issue: null,
-			role: null,
-			attempt: null,
-			workBytes: null,
-			state: "blocked",
-			reason,
-		});
+		results.push(artifactRefusal(id, reason));
 	}
 	for (const { id } of request.e2eCandidates?.slice(projects.length) ?? []) {
 		projects.push(projectRefusal(id, reason));
@@ -99,18 +69,12 @@ function assertConfigured(scope: CleanupScope, request: CleanupRequest) {
 function applyCandidate(
 	scope: CleanupScope,
 	mode: CleanupRequest["mode"],
-	legacy: boolean,
 	candidate: CleanupRequest["candidates"][number],
 	active?: () => boolean,
 ) {
-	if ("repository" in candidate) {
-		return mode === "discard-work"
-			? discardWork(scope, candidate.id, candidate.repository, active)
-			: removeManualArtifact(scope, candidate.id, candidate.repository, active);
-	}
-	return artifactMode(mode)
-		? assessArtifact(scope, candidate.id, candidate.proof, active, manualMode(mode))
-		: assessWork(scope, candidate.id, legacy, candidate, active);
+	return "repository" in candidate
+		? removeManualArtifact(scope, candidate.id, candidate.repository, active)
+		: assessArtifact(scope, candidate.id, candidate.proof, active, manualMode(mode));
 }
 
 export function performCleanup(scope: CleanupScope, request: CleanupRequest, active?: () => boolean): CleanupReport {
@@ -118,9 +82,7 @@ export function performCleanup(scope: CleanupScope, request: CleanupRequest, act
 	if (artifactMode(request.mode)) {
 		const manual = manualMode(request.mode);
 		if (cleanupApplies(request.mode)) {
-			const rows = request.candidates.map((candidate) =>
-				applyCandidate(scope, request.mode, request.legacy, candidate, active),
-			);
+			const rows = request.candidates.map((candidate) => applyCandidate(scope, request.mode, candidate, active));
 			return resultReport(scope, rows, [], request.mode);
 		}
 		const rows: CleanupRun[] = [];
@@ -131,18 +93,14 @@ export function performCleanup(scope: CleanupScope, request: CleanupRequest, act
 		} while (!complete);
 		return resultReport(scope, rows, [], request.mode);
 	}
-	const apply = cleanupApplies(request.mode);
-	const runs = apply
-		? request.candidates.map((candidate) => applyCandidate(scope, request.mode, request.legacy, candidate, active))
-		: cleanupIds(scope.root).map((id) => assessWork(scope, id, request.legacy, "preview", active));
 	const e2e = scope.e2e;
 	if (!e2e) {
-		return resultReport(scope, runs, [], request.mode);
+		return resultReport(scope, [], [], request.mode);
 	}
-	if (apply) {
+	if (cleanupApplies(request.mode)) {
 		return resultReport(
 			scope,
-			runs,
+			[],
 			(request.e2eCandidates ?? []).map((candidate) => assessE2e(e2e, candidate.id, candidate, active)),
 			request.mode,
 		);
@@ -151,7 +109,7 @@ export function performCleanup(scope: CleanupScope, request: CleanupRequest, act
 		active?.() === false
 			? { projects: [], inventoryError: "request-expired-or-lock-lost" }
 			: e2eProjects(e2e, request.legacy);
-	return cleanupReport(scope.root, runs, {
+	return cleanupReport(scope.root, [], {
 		context: e2e.pin.context,
 		...inventory,
 		cache: previewDockerCache(e2e, active),
@@ -171,7 +129,7 @@ function stepApply(scope: CleanupScope, { request, results, projects }: Pending,
 	const e2e = request.e2eCandidates ?? [];
 	const next = e2e[projects.length];
 	if (candidate) {
-		results.push(applyCandidate(scope, request.mode, request.legacy, candidate, active));
+		results.push(applyCandidate(scope, request.mode, candidate, active));
 	} else if (next && scope.e2e) {
 		projects.push(assessE2e(scope.e2e, next.id, next, active));
 	}
@@ -275,7 +233,7 @@ function reportOf(answer: CleanupReply, request: CleanupRequest) {
 		return undefined;
 	}
 	if (
-		(mode === "manual-remove" || mode === "discard-work") &&
+		mode === "manual-remove" &&
 		(report.runs.length !== candidates.length ||
 			report.runs.some((row, index) => {
 				const target = candidates[index];

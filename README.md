@@ -24,7 +24,7 @@ I use [Home Lab](https://github.com/overment/homelab), Limen's companion project
 
 My two laptops and two desktop Macs don't share a checkout. The issue, branch and PR are enough to follow the work from another device. I check open PRs and use [`bimen doctor --inbox`](docs/reference.md#see-what-needs-a-decision) to find `needs-owner` questions. Reading the inbox changes nothing on GitHub. Posting a comment on a held issue can start another run.
 
-**Save evidence outside `work/` before finishing.** If you opt in to [automatic workspace cleanup](docs/reference.md#workspace-cleanup), eligible workspaces can be removed after publication, before merge. This includes ignored screenshots and build output. Cleanup preserves run records.
+**Save evidence outside `work/` before finishing.** The watch [removes the workspace](docs/reference.md#what-can-actually-expire) after a matching publication, before merge. This includes ignored screenshots and build output. One day after the run ends, its record can go too.
 
 ## What does a fresh agent know?
 

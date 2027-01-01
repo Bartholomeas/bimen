@@ -21,7 +21,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { retirementSubtree, retirementTree } from "../host/retirement-tree.ts";
+import { retirementSubtree } from "../host/retirement-tree.ts";
 import { runFolderOf } from "../host/run-folder.ts";
 import { workProcessPresence } from "../host/work-process.ts";
 
@@ -49,7 +49,7 @@ test("retires symlinks and all checkout names of a hardlink without touching ext
 	linkSync(outside, join(folder.work, "nested", "second"));
 	symlinkSync(external, join(folder.work, "external"));
 	symlinkSync("missing-target", join(folder.work, "dangling"));
-	const tree = retirementTree(folder);
+	const tree = retirementSubtree(folder.root, "work");
 	assert.equal(tree.entries.get("dangling")?.kind, "symlink");
 	assert.equal(tree.entries.get("first")?.size, 7n);
 	assert.equal(tree.remove(held, held), "removed");
@@ -67,7 +67,7 @@ test("a changed symlink, including after preview, is not detached", (t) => {
 	const link = join(folder.work, "flip");
 	writeFileSync(target, "keep me");
 	symlinkSync("first-target", link);
-	const tree = retirementTree(folder);
+	const tree = retirementSubtree(folder.root, "work");
 	unlinkSync(link);
 	symlinkSync(target, link);
 	assert.equal(tree.unchanged(), false);
@@ -83,7 +83,7 @@ test("does not detach if final authorization refuses or replaces the pinned work
 	const { root, folder } = fixture(t);
 	const original = join(root, "original-work");
 	writeFileSync(join(folder.work, "keep"), "work data");
-	const tree = retirementTree(folder);
+	const tree = retirementSubtree(folder.root, "work");
 	assert.equal(
 		tree.remove(held, () => false),
 		"changed",
@@ -106,7 +106,7 @@ test("a descendant changed while refreshing remote evidence is not detached", (t
 	mkdirSync(nested);
 	const file = join(nested, "file");
 	writeFileSync(file, "old");
-	const tree = retirementTree(folder);
+	const tree = retirementSubtree(folder.root, "work");
 	assert.equal(
 		tree.remove(held, () => {
 			writeFileSync(file, "replacement");
@@ -121,7 +121,7 @@ test("a descendant changed while refreshing remote evidence is not detached", (t
 test("loss of ownership after rename preserves quarantine and another inventory never resumes it", (t) => {
 	const { folder } = fixture(t);
 	writeFileSync(join(folder.work, "keep"), "quarantine data");
-	const tree = retirementTree(folder);
+	const tree = retirementSubtree(folder.root, "work");
 	assert.equal(
 		tree.remove(() => existsSync(folder.work), held),
 		"interrupted",
@@ -130,19 +130,19 @@ test("loss of ownership after rename preserves quarantine and another inventory 
 	const quarantine = readdirSync(folder.root).find((name) => name.startsWith(".retiring-"));
 	assert.ok(quarantine);
 	assert.equal(readFileSync(join(folder.root, quarantine, "keep"), "utf8"), "quarantine data");
-	assert.throws(() => retirementTree(folder), { message: "unsafe-tree" });
+	assert.throws(() => retirementSubtree(folder.root, "work"), { message: "unsafe-tree" });
 });
 
 test("reports bounded inventory and unsafe entries without detaching anything", (t) => {
 	const { folder } = fixture(t);
 	const deep = join(folder.work, ...Array.from({ length: 49 }, () => "depth"));
 	mkdirSync(deep, { recursive: true });
-	assert.throws(() => retirementTree(folder), { message: "inventory-limit" });
+	assert.throws(() => retirementSubtree(folder.root, "work"), { message: "inventory-limit" });
 	assert.ok(existsSync(deep));
 	rmSync(join(folder.work, "depth"), { recursive: true });
 	const fifo = join(folder.work, "fifo");
 	assert.equal(spawnSync("/usr/bin/mkfifo", [fifo]).status, 0);
-	assert.throws(() => retirementTree(folder), { message: "unsafe-tree" });
+	assert.throws(() => retirementSubtree(folder.root, "work"), { message: "unsafe-tree" });
 	assert.equal(lstatSync(fifo).isFIFO(), true);
 });
 
@@ -163,7 +163,7 @@ test("inventories 10,000 entries without opening or reading ordinary files", (t)
 	});
 	syncBuiltinESMExports();
 	try {
-		const tree = retirementTree(folder);
+		const tree = retirementSubtree(folder.root, "work");
 		assert.equal(tree.entries.size, 10_000);
 		assert.equal(tree.entries.get("stats-only-9999")?.size, 8n);
 		assert.ok(tree.bytes > 0n);

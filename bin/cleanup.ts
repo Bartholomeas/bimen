@@ -115,11 +115,7 @@ async function previewOrApply(
 	}
 	try {
 		const hosts =
-			request.mode !== "discard-work" &&
-			!manualMode(request.mode) &&
-			(!cleanupApplies(request.mode) || request.candidates.length)
-				? await cleanupHosts(parts, config, settings)
-				: new Map();
+			artifactMode(request.mode) && !manualMode(request.mode) ? await cleanupHosts(parts, config, settings) : new Map();
 		const scope: CleanupScope = {
 			root,
 			platform: parts.platform,
@@ -132,8 +128,7 @@ async function previewOrApply(
 				return typeof host === "object" ? host : undefined;
 			},
 		};
-		const e2e =
-			artifactMode(request.mode) || request.mode === "discard-work" ? undefined : e2eScope(scope, config, parts);
+		const e2e = artifactMode(request.mode) ? undefined : e2eScope(scope, config, parts);
 		return performCleanup(e2e ? { ...scope, e2e } : scope, request);
 	} finally {
 		lock.release();

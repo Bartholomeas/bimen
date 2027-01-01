@@ -44,7 +44,7 @@ export type MachineConfig = SandboxConfig & {
 	readonly limits: ConfiguredLimits;
 	readonly engine: EngineDefaults;
 	readonly engines?: EngineProfiles;
-	readonly cleanup?: { readonly work?: boolean; readonly docker?: DockerPin };
+	readonly cleanup?: { readonly docker?: DockerPin };
 };
 type ConfigPath = { readonly path: string };
 
@@ -127,14 +127,8 @@ function cleanupDockerAt(value: unknown, repositories: readonly string[]): Docke
 }
 
 function cleanupAt(value: unknown, repositories: readonly string[]): NonNullable<MachineConfig["cleanup"]> {
-	const fields = objectAt(value, "cleanup", ["work", "docker"]);
-	if ("work" in fields && typeof fields.work !== "boolean") {
-		throw wrong("cleanup.work", "must be a boolean");
-	}
-	return {
-		...(typeof fields.work === "boolean" ? { work: fields.work } : {}),
-		...("docker" in fields ? { docker: cleanupDockerAt(fields.docker, repositories) } : {}),
-	};
+	const fields = objectAt(value, "cleanup", ["docker"]);
+	return "docker" in fields ? { docker: cleanupDockerAt(fields.docker, repositories) } : {};
 }
 
 const RESERVED_TARGET = /^(?:run|refs|heads|tags|remotes|origin|HEAD)(?:\/|$)/i;

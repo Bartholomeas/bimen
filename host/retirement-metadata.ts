@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
-import { type BigIntStats, lstatSync, opendirSync, readSync, realpathSync } from "node:fs";
+import { type BigIntStats, lstatSync, opendirSync, readSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import { FULL_COMMIT } from "./build.ts";
 import type { Answer, Call, Exec } from "./exec.ts";
 import { pinnedPrivateEntry } from "./private-inventory.ts";
 
@@ -14,25 +12,13 @@ const MOST_DEPTH = 48;
 
 export const MOST_CONFIG_BYTES = 64 * 1024;
 
-const MOST_REFLOG_BYTES = 8 * 1024 * 1024;
-
 const MOST_OUTPUT_BYTES = 8 * 1024 * 1024;
-
-export const MOST_REFS = 4096;
-
-export const MOST_OBJECTS = 8192;
-
-export const MOST_ANCESTOR_CHECKS = 256;
-
-export const MOST_COMPARES = 16;
 
 const MOST_TOTAL_MS = 15_000;
 
 const MOST_CALL_MS = 5_000;
 
-const NULL_OID = "0".repeat(40);
-
-export const ENV = {
+const ENV = {
 	PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
 	LC_ALL: "C",
 	GIT_CONFIG_GLOBAL: "/dev/null",
@@ -82,8 +68,6 @@ const GIT_DIRECTORIES: Record<string, true> = {
 	refs: true,
 };
 
-export const TYPES: Record<string, true> = { commit: true, tag: true, tree: true, blob: true };
-
 const CONFIG_VALUES: Record<string, readonly string[]> = {
 	"core.repositoryformatversion": ["0"],
 	"core.bare": ["false"],
@@ -98,14 +82,7 @@ const CONFIG_VALUES: Record<string, readonly string[]> = {
 	"remote.origin.fetch": ["+refs/heads/*:refs/remotes/origin/*"],
 };
 
-export type Reason =
-	| "git-unsafe"
-	| "dirty"
-	| "remote"
-	| "unrecoverable"
-	| "inventory-limit"
-	| "changed"
-	| "artifact-tracked";
+export type Reason = "git-unsafe" | "inventory-limit" | "changed" | "artifact-tracked";
 
 export class CheckoutRefusal extends Error {}
 
@@ -145,7 +122,7 @@ export function hasControl(text: string, includingSpace = false) {
 	return false;
 }
 
-export function refName(name: string) {
+function refName(name: string) {
 	return (
 		name.startsWith("refs/") &&
 		!hasControl(name, true) &&
@@ -154,7 +131,7 @@ export function refName(name: string) {
 	);
 }
 
-export const forbiddenRef = (name: string) => /^refs\/(?:replace|stash)(?:\/|$)/.test(name);
+const forbiddenRef = (name: string) => /^refs\/(?:replace|stash)(?:\/|$)/.test(name);
 
 function unsafeMetadata(info: BigIntStats, device: bigint, name: string, depth: number) {
 	return (
@@ -169,45 +146,8 @@ function unsafeMetadata(info: BigIntStats, device: bigint, name: string, depth: 
 	);
 }
 
-function addReflog(commits: Set<string>, log: Buffer) {
-	for (const line of lines(log.toString("latin1"), "git-unsafe")) {
-		const old = line.slice(0, 40);
-		const next = line.slice(41, 81);
-		if (
-			line[40] !== " " ||
-			line[81] !== " " ||
-			![old, next].every((oid) => oid === NULL_OID || FULL_COMMIT.test(oid))
-		) {
-			refuse("git-unsafe");
-		}
-		for (const oid of [old, next]) {
-			if (oid !== NULL_OID) {
-				addObject(commits, oid);
-			}
-		}
-	}
-}
-
-export function metadataOf(git: string, device: bigint, remainingMs: () => number, commits?: Set<string>) {
-	let logBytes = MOST_REFLOG_BYTES;
+export function metadataOf(git: string, device: bigint, remainingMs: () => number) {
 	const stamps: [string, string][] = [];
-	function collect(path: string, name: string, info: BigIntStats) {
-		if (!commits) {
-			return;
-		}
-		if (name.startsWith("logs/")) {
-			const log = boundedRead(path, info, logBytes);
-			logBytes -= log.length;
-			addReflog(commits, log);
-		} else if (name === "ORIG_HEAD") {
-			const original = boundedRead(path, info, 41).toString("latin1");
-			if (original.length !== 41 || original[40] !== "\n" || !FULL_COMMIT.test(original.slice(0, 40))) {
-				refuse("git-unsafe");
-			}
-			addObject(commits, original.slice(0, 40));
-		}
-	}
-
 	function walk(path: string, name: string, depth: number) {
 		if (stamps.length === MOST_ENTRIES || depth > MOST_DEPTH) {
 			refuse("inventory-limit");
@@ -230,8 +170,6 @@ export function metadataOf(git: string, device: bigint, remainingMs: () => numbe
 			} finally {
 				dir.closeSync();
 			}
-		} else {
-			collect(path, name, info);
 		}
 		if (observed !== stamp(lstatSync(path, EXACT))) {
 			refuse("changed");
@@ -256,13 +194,6 @@ export function lines(text: string, reason: Reason, sep = "\n") {
 	return text.slice(0, -sep.length).split(sep);
 }
 
-export function addObject(objects: Set<string>, oid: string) {
-	objects.add(oid);
-	if (objects.size > MOST_OBJECTS) {
-		refuse("inventory-limit");
-	}
-}
-
 export function budget() {
 	const expires = performance.now() + MOST_TOTAL_MS;
 	return () => {
@@ -271,7 +202,7 @@ export function budget() {
 	};
 }
 
-export function run(exec: Exec, call: Call, remainingMs: () => number, reason: Reason, allowOne = false) {
+export function run(exec: Exec, call: Call, remainingMs: () => number, reason: Reason) {
 	const timeoutMs = Math.min(remainingMs(), MOST_CALL_MS);
 	let answer: Answer;
 	try {
@@ -287,7 +218,7 @@ export function run(exec: Exec, call: Call, remainingMs: () => number, reason: R
 	if (Buffer.byteLength(answer.stdout) + Buffer.byteLength(answer.stderr) > MOST_OUTPUT_BYTES) {
 		return refuse("inventory-limit");
 	}
-	if (answer.stderr || (answer.status !== 0 && !(allowOne && answer.status === 1))) {
+	if (answer.stderr || answer.status !== 0) {
 		return refuse(reason);
 	}
 	return answer;
@@ -322,16 +253,4 @@ export function safeConfig(fields: string) {
 export function inside(parent: string, path: string) {
 	const fromParent = relative(parent, path);
 	return fromParent !== ".." && !fromParent.startsWith(`..${sep}`) && !isAbsolute(fromParent);
-}
-
-export function localRemote(cloneUrl: string, cwd: string) {
-	try {
-		const path = cloneUrl.startsWith("file:") ? fileURLToPath(cloneUrl) : cloneUrl;
-		if (isAbsolute(path) && !inside(cwd, realpathSync.native(path))) {
-			return;
-		}
-	} catch {
-		refuse("remote");
-	}
-	refuse("remote");
 }

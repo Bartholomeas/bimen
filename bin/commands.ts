@@ -11,10 +11,11 @@ import { watchPauseCommand } from "../cli/watch-pause.ts";
 import { watchSlotsCommand } from "../cli/watch-slots.ts";
 import { commitOfTheCopy } from "../host/build.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
+import { tuiPath } from "../host/run-analytics.ts";
 import { watchCommand } from "../host/watch.ts";
 import { cleanupCommand } from "./cleanup.ts";
 import { type LimenParts, machineFactsOf, updateFactsOf } from "./parts.ts";
-import { installTui, tuiPath } from "./tui.ts";
+import { installTui } from "./tui.ts";
 
 export type Command = {
 	readonly name: string;
@@ -125,14 +126,14 @@ export const COMMANDS: readonly Command[] = [
 		name: "cleanup",
 		subcommand: "preview",
 		arguments: "--json [--legacy]",
-		summary: "Check workspace cleanup eligibility without removing anything.",
+		summary: "Check E2E projects and the Docker cache without removing anything.",
 		run: (args, parts) => cleanupCommand("preview", args, parts),
 	},
 	{
 		name: "cleanup",
 		subcommand: "apply",
-		arguments: "--json [--candidate <id>:<proof>] [--e2e-candidate <project>:<proof>] [--legacy]",
-		summary: "Remove only explicitly confirmed, freshly revalidated workspaces or E2E projects.",
+		arguments: "--json --e2e-candidate <project>:<proof> [--legacy]",
+		summary: "Remove only explicitly confirmed, freshly revalidated E2E projects.",
 		run: (args, parts) => cleanupCommand("apply", args, parts),
 	},
 	{
@@ -148,13 +149,6 @@ export const COMMANDS: readonly Command[] = [
 		arguments: "--json --candidate <id>:<proof>",
 		summary: "Permanently remove selected manual directories, including any unverified custom files.",
 		run: (args, parts) => cleanupCommand("manual-apply", args, parts),
-	},
-	{
-		name: "cleanup",
-		subcommand: "discard-work",
-		arguments: "--json --candidate <run-id>:<owner/repository>",
-		summary: "Permanently discard one old run's workspace without requiring publication. Keep the record and session.",
-		run: (args, parts) => cleanupCommand("discard-work", args, parts),
 	},
 	{
 		name: "cleanup",

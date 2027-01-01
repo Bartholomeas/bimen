@@ -182,7 +182,6 @@ export function runPublication(
 	opened?: number,
 	beforeWrite?: (step: DocumentStep) => void,
 	recoveredCommentId?: number,
-	onIssueComment?: (issue: number, id: number) => void,
 ): string | undefined {
 	let pointer = { number: opened, commentId: recoveredCommentId };
 	for (const step of steps) {
@@ -195,11 +194,6 @@ export function runPublication(
 		}
 		if (step.kind === "comment-on-pull-request") {
 			pointer = postedHandoff(answer.stdout, repository, opened) ?? pointer;
-		} else if (action.kind === "comment" && action.actor === "builder" && onIssueComment) {
-			const posted = postedHandoff(answer.stdout, repository, action.issue);
-			if (posted !== undefined) {
-				onIssueComment(action.issue, posted.commentId);
-			}
 		}
 	}
 	return undefined;

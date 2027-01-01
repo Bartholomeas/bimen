@@ -6,11 +6,10 @@ import { write } from "../cli/terminal.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { messageOf } from "../host/error-facts.ts";
 import { succeeded } from "../host/exec.ts";
+import { tuiPath } from "../host/run-analytics.ts";
 import type { LimenParts } from "./parts.ts";
 
 const repository = "https://github.com/Bartholomeas/maestro-primo.git";
-
-export const tuiPath = (home: string) => join(home, ".local", "libexec", "bimen", "tui");
 
 export function installTui(args: readonly string[], { watch, machine, terminal }: LimenParts): number {
 	parseArgs({ args: [...args] });

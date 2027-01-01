@@ -19,7 +19,6 @@ import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
 import { artifactBaseOf, withBaseArtifacts } from "./base-artifacts.ts";
-import { writeCleanupScaffold } from "./cleanup-closure.ts";
 import { seedFor } from "./dependency-seed.ts";
 import { type EngineChoice, packagesOfTheEngine, secretsOfTheMachine, startEngine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
@@ -53,14 +52,6 @@ import { prepareWorkspace, type WorkspaceWithRefs } from "./workspace.ts";
 
 type Started = { readonly pid: number } | { readonly fault: string };
 type Claimed = RunTask & { readonly branch: string; readonly engine: EngineChoice };
-
-function cleanupAtStart(host: Host, record: string, prompt: string) {
-	if (!host.cleanupWork) {
-		return {};
-	}
-	writeCleanupScaffold(record, prompt);
-	return { cleanupWork: true, cleanupPlatform: process.platform } as const;
-}
 
 function verifyReviewHead(step: TickState["read"]["view"]["schedule"], head: string) {
 	if (typeof step === "object" && step.head !== head) {
@@ -165,7 +156,6 @@ function startInFolder(
 		return fixedPrompt;
 	}
 	writeFixedPrompt(folder, fixedPrompt.text);
-	const cleanup = cleanupAtStart(host, folder.record, fixedPrompt.text);
 	const review = claimed.review && { pullRequest: claimed.review.pullRequest, commit: workspace.head };
 	const { details, repair } = blockAfterTheTask(tick, claimed, workspace);
 	const sandbox = sandboxWithTheKnowledge(host, fixedPrompt.knowledge);
@@ -219,7 +209,6 @@ function startInFolder(
 		...(engine.profile === undefined ? {} : { engineProfile: engine.profile }),
 		...(host.fullBuild?.startsWith(host.build) ? { releaseCommit: host.fullBuild } : {}),
 		sandbox: sandbox.name,
-		...cleanup,
 		...repair,
 		...(isKnowledgeMaintenance(read.issue.labels) ? { knowledgeMaintenance: true } : {}),
 		...(review ? { review } : {}),

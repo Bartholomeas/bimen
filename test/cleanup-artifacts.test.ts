@@ -272,7 +272,6 @@ function artifactCommands(root: string, scope: CleanupScope) {
 		JSON.stringify({
 			repositories: [REPO],
 			engine: { provider: "fake", model: "fake-model", thinking: "medium" },
-			cleanup: { work: false },
 		}),
 	);
 	let serviceCalls = 0;

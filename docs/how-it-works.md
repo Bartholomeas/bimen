@@ -9,7 +9,7 @@ Suppose two machines both see `run:linux` on issue 42 in a [trusted private repo
 5. **Review.** When required, a separate run judges the assigned commit. Limen matches a published builder report to its attempt and identifies whether the reported commit matches the checkout. Two attempts can end on the same commit. A matching report tells the reviewer what to verify, not whether the checks passed.
 6. **Land.** A repository rule sets who can merge. I start with manual merge. A new head needs new evidence. Some changes, including changes to the rules or protected project instructions, always need a person. A merge closes the linked issue; it doesn't deploy the result.
 
-A reviewer gets a fresh checkout. Put the evidence it needs in the handoff or an approved durable location before finishing. If you opt in to [workspace cleanup](reference.md#workspace-cleanup), eligible `work/` directories can be removed before merge. Cleanup preserves `record/`.
+A reviewer gets a fresh checkout. Put the evidence it needs in the handoff or an approved durable location before finishing. The watch [removes `work/`](reference.md#what-can-actually-expire) after a matching publication, before merge. `record/` can expire one day after the run ends.
 
 ## Queue order
 

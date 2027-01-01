@@ -26,6 +26,7 @@ import {
 import { readOperatorSlots } from "./operator-slots.ts";
 import { outageMemoryOf } from "./outage.ts";
 import type { CleanupScope } from "./retirement-record.ts";
+import { saveAnalytics } from "./run-analytics.ts";
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
 import { probeUnderDrain } from "./system-drain.ts";
 import { watchTick } from "./tick.ts";
@@ -92,7 +93,6 @@ type Watch = {
 
 function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: () => void, stop: AbortSignal) {
 	const { config, settings, lock } = watch;
-	const enabled = config.cleanup?.work === true;
 	let discoverE2eAt = 0;
 	const maintainDockerCache = hourlyDockerCache();
 	let handshake: ReturnType<typeof cleanupHandshake>;
@@ -100,7 +100,7 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 		handshake = cleanupHandshake(root, cleanupScopeKey(config, settings, outside.platform), lock.pid);
 	} catch {
 		outside.print("Cleanup control: unverifiable-watch-lock");
-		return { tick: () => {}, close: () => Promise.resolve(), cleanupWork: false };
+		return { tick: () => {}, close: () => Promise.resolve() };
 	}
 	const control = watchCleanupControl(handshake, lock.held, wake, outside.print);
 	const reapE2e = (scope: CleanupScope["e2e"], active: () => boolean) => {
@@ -144,7 +144,6 @@ function cleanupForWatch(root: string, outside: WatchParts, watch: Watch, wake: 
 	return {
 		tick,
 		close: control.close,
-		cleanupWork: enabled,
 		cleanupDocker: config.cleanup?.docker,
 	};
 }
@@ -294,7 +293,7 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 	setWatchBuild(runsRoot, lock, undefined);
 	const traces = langfuseOf(parts.environment, parts.print);
 	const indexes = workIndexes(parts.print);
-	const disposal = cleanup(runsRoot, settings.machine.machine, parts.print, stop);
+	const disposal = cleanup(runsRoot, settings.machine.machine, parts.print, stop, saveAnalytics(parts.home));
 	const closing = new AbortController();
 	const signal = AbortSignal.any([stop, closing.signal]);
 	const artifacts = artifactRefresh(parts.print, signal);

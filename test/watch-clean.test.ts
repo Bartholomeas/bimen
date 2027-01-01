@@ -1,410 +1,286 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { createConnection } from "node:net";
-import { join } from "node:path";
-import { test } from "node:test";
-import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-import { OVER_FILE, RESULT_FILE } from "../extension/record.ts";
-import { requestWatchCleanup, watchCleanupControl } from "../host/cleanup-control.ts";
+import { execFileSync } from "node:child_process";
 import {
-	cleanupHandshake,
-	cleanupSocketPath,
-	MAX_REQUEST_BYTES,
-	parseCleanupRequest,
-} from "../host/cleanup-protocol.ts";
-import { takeWatchLock } from "../host/lock-file.ts";
-import { cleanupStatus } from "../host/retirement-record.ts";
-import { runFolderOf } from "../host/run-folder.ts";
-import { watchCommand } from "../host/watch.ts";
+	chmodSync,
+	existsSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { test } from "node:test";
+import { withoutLocalGitVariables } from "../extension/git-environment.ts";
+import { LOCAL_RUN_FILE, OVER_FILE } from "../extension/record.ts";
+import { cleanup, KEEP_ENDED_MS } from "../host/cleanup.ts";
+import { readRunsFolder } from "../host/machine.ts";
+import { saveAnalytics, tuiPath } from "../host/run-analytics.ts";
+import { isOver, localRunText, readLocalRun, runFolderOf } from "../host/run-folder.ts";
+import { runMarksOf } from "./fake-gh.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { reviewWorld } from "./review-world.ts";
-import { putRun } from "./runs-world.ts";
-import { until } from "./session.ts";
+import { DAY_MS, putRun } from "./runs-world.ts";
+import { TEST_THAT_STARTS_PROCESSES, until, WAIT_FOR_A_CHILD_PROCESS_MS } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
-import { ALPHA, FAKE_MODEL, TIMES_LONGER_THAN_A_TEST, watchWorld } from "./watch-world.ts";
+import { ALPHA, FAKE_MODEL, TIMES_LONGER_THAN_A_TEST, watchProcessTableInSandbox, watchWorld } from "./watch-world.ts";
 
-const runNode = promisify(execFile);
-const config = {
-	repositories: [ALPHA],
-	places: ["mac"],
-	engine: FAKE_MODEL,
-	limits: TIMES_LONGER_THAN_A_TEST,
-	machine: "studio",
-	cleanup: { work: true },
-};
 const api = await fakeGitHubOfThisFile();
-const BUDGET = { timeout: 25_000 };
+const NOW = Date.parse("2026-12-04T12:00:00Z");
+const settings = { repositories: [ALPHA], places: ["mac"], engine: FAKE_MODEL, limits: TIMES_LONGER_THAN_A_TEST };
 
-test("operator request preserves candidate kinds and caps their combined count", () => {
-	const handshake = { version: 1 as const, root: "/fixture", scope: "scope", pid: 7, generation: "fixture" };
-	const proof = `12345.${"a".repeat(64)}`;
-	const request = (work: number, projects: number) =>
-		parseCleanupRequest(
-			JSON.stringify({
-				handshake,
-				mode: "apply",
-				legacy: false,
-				candidates: Array.from({ length: work }, (_, i) => `run-${i}:${proof}`),
-				e2eCandidates: Array.from({ length: projects }, (_, i) => `project-${i}:${proof}`),
-			}),
-			handshake,
-		);
-	assert.deepEqual(request(1, 1), {
-		mode: "apply",
-		legacy: false,
-		candidates: [{ id: "run-0", proof }],
-		e2eCandidates: [{ id: "project-0", proof }],
-	});
-	assert.equal(request(32, 32).e2eCandidates?.length, 32);
-	assert.throws(() => request(32, 33), /cleanup-candidate-count/);
-});
-
-function watchOn(
-	world: ReturnType<typeof watchWorld>,
-	root = realpathSync(mkdirSync(world.runsRoot, { recursive: true }) ?? world.runsRoot),
-) {
-	return watchCommand(
-		[],
-		{
-			...world.parts,
-			platform: process.platform,
-			environment: { ...world.parts.environment, LIMEN_RUNS_DIR: root },
-			sleep: (ms, stop) => {
-				const deferred = cleanupStatus(root).runs.some((row) => row.reason === "process");
-				return world.parts.sleep(deferred ? Math.max(ms, 60_000) : ms, stop);
-			},
-			cloneUrl: (name) => {
-				const repo = world.repositories.find((repo) => repo.name === name);
-				assert.ok(repo);
-				return pathToFileURL(repo.bare).href;
-			},
-		},
-		world.controller.signal,
-	);
-}
-
-test("real CLI preview uses the live watch and keeps active, unpublished, and foreign entries", BUDGET, async () => {
-	const world = watchWorld([ALPHA], { realPauseMs: 20 });
-	world.writeConfig(config);
-	const root = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
-	const started = Date.now() - 60_000;
-	const active = putRun(root, { repository: ALPHA, issue: 1, started, pid: process.pid });
-	const ended = putRun(root, { repository: ALPHA, issue: 2, started, over: started + 1_000 });
-	mkdirSync(join(root, "foreign", "record"), { recursive: true });
-	const watch = watchOn(world, root);
-	try {
-		await until(() => existsSync(join(root, ".cleanup", "control.sock")), `watch socket: ${root}`);
-		const { stdout } = await runNode(process.execPath, ["bin/main.ts", "cleanup", "preview", "--json", "--legacy"], {
-			cwd: join(import.meta.dirname, ".."),
-			timeout: 10_000,
-			env: { ...process.env, HOME: world.parts.home, LIMEN_CONFIG: world.configFile, LIMEN_RUNS_DIR: root },
+function fixture() {
+	watchProcessTableInSandbox();
+	const root = tempFolderOfATest("limen-cleanup-");
+	const lines: string[] = [];
+	const cleaner = cleanup(root, "studio", (line) => lines.push(line));
+	const ended = (issue: number, age = KEEP_ENDED_MS, pid?: number) => {
+		const name = putRun(root, {
+			repository: ALPHA,
+			issue,
+			started: NOW - age - DAY_MS,
+			over: NOW - age,
+			...(pid ? { pid } : {}),
 		});
-		const report = JSON.parse(stdout);
-		assert.equal(report.version, 1);
-		assert.deepEqual(
-			report.runs.map(({ id, state, proof }: { id: string; state: string; proof?: string }) => [id, state, proof]),
-			[
-				[active, "active", undefined],
-				[ended, "blocked", undefined],
-				["foreign", "unverified", undefined],
-			],
-		);
-		for (const id of [active, ended]) {
-			assert.ok(existsSync(runFolderOf(root, id).code));
-		}
-		assert.ok(existsSync(join(runFolderOf(root, ended).record, OVER_FILE)));
-	} finally {
-		world.controller.abort();
-		assert.equal(await watch, 0, world.lines.join("\n"));
-	}
-});
-
-function operatorSocket() {
-	const root = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
-	const lock = takeWatchLock(root);
-	if (typeof lock === "string") {
-		assert.fail(lock);
-	}
-	const handshake = cleanupHandshake(root, "first", lock.pid);
-	let wakes = 0;
-	const control = watchCleanupControl(
-		handshake,
-		lock.held,
-		() => {
-			wakes += 1;
-		},
-		assert.fail,
-	);
-	const scope = {
-		root,
-		platform: process.platform,
-		key: "first",
-		now: Date.now,
-		held: lock.held,
-		host: () => undefined,
+		return runFolderOf(root, name);
 	};
-	const { path } = cleanupSocketPath(root);
-	const proof = `${Date.now() + 60_000}.${"0".repeat(64)}`;
-	const request = {
-		mode: "apply" as const,
-		legacy: false,
-		candidates: [7, 8].map((issue) => ({
-			id: putRun(root, { repository: ALPHA, issue, started: Date.now() - 1_000 }),
-			proof,
-		})),
+	const sweep = async (now = NOW) => {
+		cleaner.expire(readRunsFolder(root).runs, now);
+		await cleaner.settled();
 	};
-	return {
-		root,
-		lock,
-		control,
-		scope,
-		path,
-		handshake,
-		request,
-		ready: () => until(() => existsSync(path), "socket"),
-		woken: (count: number) => until(() => wakes >= count, "operator queued"),
-		async close() {
-			await control.close();
-			lock.release();
-		},
-	};
+	return { root, ended, sweep, lines };
 }
 
-test("manual socket removal needs a configured repository but no preview or live host", BUDGET, async () => {
-	const fixture = operatorSocket();
-	const { root, control, scope, handshake } = fixture;
-	const id = putRun(root, { repository: ALPHA, issue: 9, started: Date.now() - 2_000, over: Date.now() - 1_000 });
-	const directory = join(runFolderOf(root, id).code, "node_modules");
-	mkdirSync(directory);
-	writeFileSync(join(directory, "fixture.txt"), "keep unless selected");
-	const candidate = `manual-node-modules+${id}`;
-	let hostLookups = 0;
-	const local = {
-		...scope,
-		manualRepositories: [ALPHA],
-		host: () => {
-			hostLookups++;
-			return undefined;
-		},
-	};
-	try {
-		await fixture.ready();
-		const request = {
-			mode: "manual-remove" as const,
-			legacy: false,
-			candidates: [{ id: candidate, repository: ALPHA }],
-		};
-		const denied = requestWatchCleanup(handshake, request);
-		await fixture.woken(1);
-		assert.equal(control.tick({ ...local, manualRepositories: [] }, "first"), true);
-		assert.equal((await denied).runs[0]?.reason, "repository-unavailable");
-		assert.equal(readFileSync(join(directory, "fixture.txt"), "utf8"), "keep unless selected");
-
-		const applied = requestWatchCleanup(handshake, request);
-		await fixture.woken(2);
-		assert.equal(control.tick(local, "first"), true);
-		const removed = (await applied).runs[0];
-		assert.equal(removed?.state, "removed", removed?.reason);
-		assert.equal(existsSync(directory), false);
-		assert.equal(hostLookups, 0);
-	} finally {
-		await fixture.close();
+test("one day from the end, not the start; never expire an open, live or unresolved push", async () => {
+	const { root, ended, sweep } = fixture();
+	const live = ended(1, 15 * DAY_MS, process.pid);
+	const pending = runFolderOf(root, putRun(root, { repository: ALPHA, issue: 2, started: NOW - 30 * DAY_MS }));
+	const young = ended(3, KEEP_ENDED_MS - 1);
+	const expired = ended(4);
+	const pushing = ended(5);
+	const facts = readLocalRun(pushing.record);
+	assert.ok(facts);
+	writeFileSync(join(pushing.record, LOCAL_RUN_FILE), localRunText({ ...facts, pushing: "a".repeat(40) }));
+	await sweep();
+	for (const folder of [live, pending, young, pushing]) {
+		assert.ok(existsSync(folder.work));
 	}
+	assert.equal(existsSync(expired.root), false);
+	await sweep(NOW + 1);
+	assert.ok(existsSync(young.work));
+	await sweep(NOW + 60 * 60 * 1000);
+	assert.equal(existsSync(young.root), false);
 });
 
-test("manual preview yields between runs and refuses a changed watch scope", BUDGET, async () => {
-	const fixture = operatorSocket();
-	const { control, scope, handshake } = fixture;
-	try {
-		await fixture.ready();
-		const result = requestWatchCleanup(handshake, { mode: "manual-preview", legacy: false, candidates: [] });
-		await fixture.woken(1);
-		assert.equal(control.tick(scope, "first"), true);
-		await fixture.woken(2);
-		assert.equal(control.tick(scope, "second"), true);
-		await assert.rejects(result, /incompatible-watch-scope-or-generation/);
-	} finally {
-		await fixture.close();
+test("expiry saves the analytics of a run first, and a failing tool does not block it", async () => {
+	const { root, ended, lines } = fixture();
+	const home = tempFolderOfATest("limen-analytics-");
+	const saved = ended(1);
+	const unsaved = ended(2);
+	const facts = readLocalRun(saved.record);
+	assert.ok(facts);
+	const report = JSON.stringify({
+		version: 2,
+		complete: true,
+		runs: [{ repo: ALPHA, issue: 1, attempt: 1, run: facts.run, usage: "partial" }],
+	});
+	mkdirSync(dirname(tuiPath(home)), { recursive: true });
+	writeFileSync(tuiPath(home), `#!/bin/sh\n[ -d "$2/record" ] && echo '${report}'\n`);
+	chmodSync(tuiPath(home), 0o700);
+	const cleaner = cleanup(root, "studio", (line) => lines.push(line), undefined, saveAnalytics(home));
+	cleaner.expire(readRunsFolder(root).runs, NOW);
+	await cleaner.settled();
+	assert.ok(!existsSync(saved.root) && !existsSync(unsaved.root), lines.join("\n"));
+	assert.deepEqual(readdirSync(join(root, ".analytics")), [`${basename(saved.root)}.json`]);
+	assert.deepEqual(
+		JSON.parse(readFileSync(join(root, ".analytics", `${basename(saved.root)}.json`), "utf8")),
+		JSON.parse(report),
+	);
+	assert.deepEqual(lines, ["Analytics of alpha-2-builder-1 could not be saved."]);
+});
+
+test("the default watch clears hundreds of expired attempts with a live neighbour and leaves shared data alone", async () => {
+	const world = watchWorld([ALPHA]);
+	world.writeConfig(settings);
+	const now = Date.now();
+	const old = { repository: ALPHA, started: now - 10 * DAY_MS, over: now - 8 * DAY_MS };
+	for (let issue = 1; issue <= 200; issue++) {
+		const name = putRun(world.runsRoot, { ...old, issue }, issue % 2 ? "scoped" : "legacy");
+		if (issue % 3 === 0) {
+			rmSync(runFolderOf(world.runsRoot, name).work, { recursive: true });
+		}
 	}
+	const live = putRun(world.runsRoot, { ...old, issue: 201, pid: process.pid });
+	mkdirSync(join(world.runsRoot, ".shared", "cache"), { recursive: true });
+	Object.assign(world.parts, {
+		sleep: async () => {
+			await until(
+				() => readdirSync(world.runsRoot).every((name) => name.startsWith(".") || name === live),
+				"expiry with another live engine",
+				WAIT_FOR_A_CHILD_PROCESS_MS,
+			);
+			world.controller.abort();
+		},
+	});
+	assert.equal(await world.watch(), 0);
+	assert.deepEqual(
+		readdirSync(world.runsRoot).filter((n) => !n.startsWith(".") || n.startsWith(".removing-")),
+		[live],
+		world.lines.join("\n"),
+	);
+	assert.ok(existsSync(join(world.runsRoot, ".shared", "cache")));
+});
+
+test("a malformed, mismatched or linked record never authorizes expiry", async () => {
+	const { root, ended, sweep } = fixture();
+	const held = ended(7);
+	writeFileSync(join(held.record, ".retirement"), "");
+	const wrong = ended(1);
+	renameSync(wrong.root, join(root, "other-1-builder-1"));
+	const broken = ended(2);
+	writeFileSync(join(broken.record, OVER_FILE), "2026-01-01");
+	const linked = ended(3);
+	const outside = tempFolderOfATest("limen-outside-");
+	renameSync(linked.record, join(outside, "record"));
+	symlinkSync(join(outside, "record"), linked.record);
+	const sharedMarker = ended(4);
+	linkSync(join(sharedMarker.record, OVER_FILE), join(outside, "over"));
+	const alias = join(outside, "alias");
+	symlinkSync(root, alias);
+	const old = ended(5);
+	const viaLink = cleanup(alias, "studio", assert.fail);
+	viaLink.expire(readRunsFolder(alias).runs, NOW);
+	await viaLink.settled();
+	assert.ok(existsSync(old.root));
+	const inventory = readRunsFolder(root);
+	const changed = ended(6);
+	const queued = cleanup(root, "studio", () => undefined);
+	queued.expire(inventory.runs, NOW);
+	renameSync(old.root, join(outside, "original"));
+	renameSync(changed.root, old.root);
+	await queued.settled();
+	await sweep();
+	assert.equal(readdirSync(root).length, 6);
+	assert.ok(existsSync(held.work));
+	assert.ok(existsSync(join(outside, "original", "work")));
 });
 
 test(
-	"operator apply takes one candidate per tick and preserves the first result when scope changes",
-	BUDGET,
+	"a published continuation and an owner question do not need a pull request to clear clean work",
+	TEST_THAT_STARTS_PROCESSES,
 	async () => {
-		const fixture = operatorSocket();
-		const { control, path, scope, handshake, request } = fixture;
-		try {
-			await fixture.ready();
-			await assert.rejects(
-				requestWatchCleanup({ ...handshake, generation: "old" }, request),
-				/incompatible-watch-scope/,
-			);
-			await assert.rejects(
-				requestWatchCleanup(handshake, {
-					...request,
-					candidates: Array.from({ length: 65 }, (_, i) => ({
-						id: `run-${i}`,
-						proof: request.candidates[0]?.proof ?? "",
-					})),
-				}),
-				/cleanup-candidate-count/,
-			);
-			const result = requestWatchCleanup(handshake, request);
-			await fixture.woken(1);
-			assert.equal(control.operatorPending(), true);
-			await assert.rejects(requestWatchCleanup(handshake, request), /cleanup-request-in-progress/);
-			assert.equal(control.tick(scope, "first"), true);
-			await fixture.woken(2);
-			assert.equal(control.tick(scope, "second"), true);
-			assert.deepEqual(
-				(await result).runs.map(({ state, reason }) => [state, reason]),
-				[
-					["active", "not-over"],
-					["blocked", "incompatible-watch-scope-or-generation"],
-				],
-			);
-		} finally {
-			await fixture.close();
+		const world = watchWorld([ALPHA], { realPauseMs: 10 });
+		world.writeConfig(settings);
+		const github = world.githubOf(ALPHA);
+		github.addIssue({ number: 7, labels: ["run:mac"], body: "Fake engine: continue" });
+		github.addIssue({ number: 8, labels: ["run:mac"], body: "Fake engine: ask-the-owner" });
+		const folders = ["alpha-7-builder-1", "alpha-7-builder-2", "alpha-8-builder-1"].map((name) => world.folderOf(name));
+		world.afterEachTick.push(() => {
+			if (folders.every((folder) => isOver(folder.record))) {
+				world.controller.abort();
+			}
+		});
+		assert.equal(await world.watch(), 0);
+		assert.deepEqual(
+			runMarksOf(github, 7).map((mark) => mark.outcome),
+			["continue", "ready"],
+		);
+		assert.equal(runMarksOf(github, 8)[0]?.outcome, "blocked");
+		for (const folder of folders) {
+			assert.equal(existsSync(folder.work), false, world.lines.join("\n"));
+			assert.ok(isOver(folder.record));
 		}
-		assert.equal(existsSync(path), false);
 	},
 );
 
-test("oversized and disconnected socket requests cannot keep operator priority", BUDGET, async () => {
-	const fixture = operatorSocket();
-	const { control, scope, path, handshake, request } = fixture;
-	try {
-		await fixture.ready();
-		await new Promise<void>((resolve, reject) => {
-			const socket = createConnection(path, () => socket.write(" ".repeat(MAX_REQUEST_BYTES + 1)));
-			socket.on("error", reject);
-			socket.on("close", () => resolve());
-		});
-		assert.equal(control.operatorPending(), false);
-		const socket = createConnection(path, () => {
-			const candidates = request.candidates.map(({ id, proof }) => `${id}:${proof}`);
-			socket.write(`${JSON.stringify({ ...request, handshake, candidates })}\n`);
-		});
-		try {
-			await fixture.woken(1);
-			assert.equal(control.operatorPending(), true);
-		} finally {
-			socket.destroy();
+test("a failed publication keeps even a clean pushed checkout", TEST_THAT_STARTS_PROCESSES, async () => {
+	const world = watchWorld([ALPHA], { realPauseMs: 10 });
+	world.writeConfig(settings);
+	const github = world.githubOf(ALPHA);
+	github.addIssue({ number: 7, labels: ["run:mac"] });
+	github.failWhen = (argv) => (argv[0] === "pr" && argv[1] === "create" ? "permission denied" : undefined);
+	const folder = world.folderOf("alpha-7-builder-1");
+	world.afterEachTick.push(() => {
+		if (isOver(folder.record)) {
+			world.controller.abort();
 		}
-		await until(() => !control.operatorPending(), "client disconnect");
-		assert.equal(control.tick(scope, "first"), true);
-		assert.equal(control.tick(scope, "first"), false);
-	} finally {
-		await fixture.close();
-	}
+	});
+	assert.equal(await world.watch(), 0);
+	assert.ok(runMarksOf(github, 7)[0]?.publicationFailed, world.lines.join("\n"));
+	assert.ok(readLocalRun(folder.record)?.branchOnRemote);
+	assert.ok(existsSync(folder.code));
 });
 
-async function medianIdleTick(root: string, work: boolean) {
-	const world = watchWorld([ALPHA]);
-	world.writeConfig({ ...config, cleanup: { work } });
-	const durations: number[] = [];
-	let started = performance.now();
-	await watchCommand(
-		[],
-		{
-			...world.parts,
-			environment: { ...world.parts.environment, LIMEN_RUNS_DIR: root },
-			sleep: async () => {
-				durations.push(performance.now() - started);
-				if (durations.length === 6) {
+for (const leftover of ["ignored", "dirty", "untracked", "stash", "unpushed", "other branch"]) {
+	test(
+		`the normal watch checks the actual checkout after publication: ${leftover}`,
+		TEST_THAT_STARTS_PROCESSES,
+		async () => {
+			const world = watchWorld([ALPHA], { realPauseMs: 10 });
+			world.writeConfig(settings);
+			const github = world.githubOf(ALPHA);
+			github.addIssue({ number: 7, labels: ["run:mac"] });
+			const folder = world.folderOf("alpha-7-builder-1");
+			const git = (...args: string[]) =>
+				execFileSync("git", args, { cwd: folder.code, env: withoutLocalGitVariables() });
+			const outside = tempFolderOfATest("limen-neighbour-");
+			writeFileSync(join(outside, "keep"), "not scratch");
+			let changed = false;
+			world.afterEachTick.push(() => {
+				if (isOver(folder.record)) {
 					world.controller.abort();
+					return;
 				}
-				started = performance.now();
-			},
+				if (changed || !runMarksOf(github, 7).length) {
+					return;
+				}
+				changed = true;
+				if (leftover === "ignored") {
+					const deps = join(folder.code, "node_modules");
+					mkdirSync(deps);
+					writeFileSync(join(folder.code, ".git", "info", "exclude"), "node_modules/\n");
+					symlinkSync(outside, join(deps, "link"));
+					linkSync(join(outside, "keep"), join(deps, "hard"));
+				} else if (leftover === "other branch") {
+					git("branch", "private");
+				} else if (leftover === "untracked") {
+					writeFileSync(join(folder.code, "local"), "keep");
+				} else {
+					writeFileSync(join(folder.code, "hello.txt"), "never pushed");
+					if (leftover === "stash") {
+						git("stash", "push", "--quiet");
+					}
+					if (leftover === "unpushed") {
+						git("commit", "--quiet", "-am", "local only");
+					}
+				}
+			});
+			assert.equal(await world.watch(), 0);
+			assert.equal(changed, true);
+			assert.equal(existsSync(folder.work), leftover !== "ignored", world.lines.join("\n"));
+			assert.equal(readFileSync(join(outside, "keep"), "utf8"), "not scratch");
+			assert.ok(isOver(folder.record));
 		},
-		world.controller.signal,
 	);
-	const median = durations.slice(1).sort((a, b) => a - b)[2];
-	assert.ok(median !== undefined);
-	return median;
 }
 
-test("60 closed records keep idle tick overhead below 100ms and CLI status below one second", BUDGET, async () => {
-	const root = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
-	const now = Date.now();
-	for (let issue = 1; issue <= 60; issue += 1) {
-		putRun(root, { repository: ALPHA, issue, started: now - 60_000, over: now - 30_000 });
-	}
-	const before = await medianIdleTick(root, false);
-	const after = await medianIdleTick(root, true);
-	assert.ok(after - before < 100, `median idle tick: ${before}ms → ${after}ms`);
-	const started = performance.now();
-	const { stdout } = await runNode(process.execPath, ["bin/main.ts", "cleanup", "status", "--json"], {
-		cwd: join(import.meta.dirname, ".."),
-		env: { PATH: "/nonexistent", HOME: root, LIMEN_RUNS_DIR: root },
-	});
-	const elapsed = performance.now() - started;
-	assert.equal(JSON.parse(stdout).runs.length, 60);
-	assert.ok(elapsed < 1_000, `status: ${elapsed}ms`);
-});
-
-test("watch retires a newly published builder while another run stays live", BUDGET, async () => {
-	const world = watchWorld([ALPHA], { realPauseMs: 20 });
-	world.writeConfig(config);
-	const github = world.githubOf(ALPHA);
-	for (const number of [7, 8]) {
-		github.addIssue({ number, labels: ["run:mac"], body: "Fake engine: wait-for-the-test" });
-	}
-	const finished = world.folderOf("alpha-7-builder-1");
-	const live = world.folderOf("alpha-8-builder-1");
-	const watch = watchOn(world);
-	try {
-		await until(
-			() => [finished, live].every(({ record }) => existsSync(join(record, "local.json"))),
-			"both builders started",
-			10_000,
-		);
-		const session = join(finished.record, "session", "saved.jsonl");
-		mkdirSync(join(finished.record, "session"), { recursive: true });
-		writeFileSync(session, "saved session\n");
-		writeFileSync(join(finished.record, "go-on"), "");
-		await until(
-			() => existsSync(join(finished.record, OVER_FILE)) && !existsSync(finished.work),
-			"automatic builder cleanup",
-			10_000,
-		);
-		assert.equal(readFileSync(session, "utf8"), "saved session\n");
-		assert.ok(readFileSync(join(finished.record, RESULT_FILE), "utf8").includes('"ready"'));
-		assert.equal(existsSync(join(live.record, OVER_FILE)), false);
-		assert.ok(existsSync(live.code));
-	} finally {
-		world.controller.abort();
-		assert.equal(await watch, 0, world.lines.join("\n"));
-	}
-});
-
-test("a published reviewer is retired without a new pull request", BUDGET, async () => {
-	const review = reviewWorld(api, "Fake reviewer: approve");
-	const { world, github, bare } = review;
+test("a published reviewer loses its workspace and keeps its record", TEST_THAT_STARTS_PROCESSES, async () => {
+	const { world, github, bare, reviewsByTheReviewer } = reviewWorld(api, "Fake reviewer: approve");
 	github.mergeIntoBase = ({ base, head }) => {
 		execFileSync("git", ["update-ref", `refs/heads/${base}`, `refs/heads/${head}`], { cwd: bare });
 	};
-	world.writeConfig(config);
+	world.writeConfig(settings);
 	const folder = world.folderOf("alpha-7-reviewer-2");
-	const watch = watchOn(world);
-	const root = realpathSync(world.runsRoot);
-	try {
-		try {
-			await until(
-				() => existsSync(join(folder.record, OVER_FILE)) && !existsSync(folder.work),
-				"automatic reviewer cleanup",
-				20_000,
-			);
-		} catch (error) {
-			throw Error(JSON.stringify(cleanupStatus(root).runs), { cause: error });
+	world.afterEachTick.push(() => {
+		if (isOver(folder.record)) {
+			world.controller.abort();
 		}
-		assert.equal(github.pullRequests.length, 1);
-		assert.equal(review.reviewsByTheReviewer().length, 1);
-	} finally {
-		world.controller.abort();
-		assert.equal(await watch, 0, world.lines.join("\n"));
-	}
+	});
+	assert.equal(await world.watch(), 0);
+	assert.equal(existsSync(folder.work), false, world.lines.join("\n"));
+	assert.ok(isOver(folder.record));
+	assert.equal(reviewsByTheReviewer().length, 1);
 });

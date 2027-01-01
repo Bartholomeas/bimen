@@ -21,7 +21,7 @@ import {
 	roleOfALocalRun,
 } from "./run-folder.ts";
 
-export const KEEP_ENDED_MS = 7 * 24 * 60 * 60 * 1000;
+export const KEEP_ENDED_MS = 24 * 60 * 60 * 1000;
 const SCAN_EVERY_MS = 60 * 60 * 1000;
 const run = promisify(execFile);
 type Attempt = Pick<RunInTheFolder, "folder" | "facts">;
@@ -189,14 +189,20 @@ async function removePublished(root: string, local: Attempt, mark: RunMark, mach
 	return true;
 }
 
-export function cleanup(root: string, machine: string, print: Print, stop?: AbortSignal) {
+export function cleanup(
+	root: string,
+	machine: string,
+	print: Print,
+	stop?: AbortSignal,
+	save?: (local: Attempt) => Promise<void>,
+) {
 	let pending = Promise.resolve();
 	let nextScan = 0;
 	function enqueue(local: Attempt, action: () => Promise<boolean>) {
 		pending = pending.then(async () => {
 			try {
 				if (!(await action())) {
-					print(`Kept ${local.facts.run}: check local changes and publication before the seven-day expiry.`);
+					print(`Kept ${local.facts.run}: check local changes and publication before the one-day expiry.`);
 				}
 			} catch {
 				print(`Cleanup incomplete for ${local.facts.run}; inspect ${local.folder.root} and its parent.`);
@@ -238,6 +244,7 @@ export function cleanup(root: string, machine: string, print: Print, stop?: Abor
 					if (check?.id !== state.id || check.end !== state.end) {
 						return false;
 					}
+					await save?.(local).catch(() => print(`Analytics of ${local.facts.run} could not be saved.`));
 					await discard(local.folder.root, state.device, target);
 					return true;
 				});

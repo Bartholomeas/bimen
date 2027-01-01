@@ -2,6 +2,7 @@ import { hash } from "node:crypto";
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { FULL_COMMIT } from "./build.ts";
+import type { Answer } from "./exec.ts";
 import { privateFolder } from "./private-inventory.ts";
 import {
 	boundedRead,
@@ -20,38 +21,10 @@ import {
 	safeConfig,
 	stamp,
 } from "./retirement-metadata.ts";
-import { localRefs, type Query, recoverCommits, recoveryObjects } from "./retirement-recovery.ts";
-import { advertisedRefs, confirmsAncestry } from "./retirement-remote-refs.ts";
 import type { RunFolder } from "./run-folder.ts";
 import type { Host } from "./tick-state.ts";
 
-function cleanHead(query: Query, head: string) {
-	if (query(["rev-parse", "--verify", "HEAD"]).stdout !== `${head}\n`) {
-		refuse("dirty");
-	}
-	for (const entry of lines(query(["ls-files", "--stage", "-v", "-z"]).stdout, "git-unsafe", "\0")) {
-		if (!/^H (?:100644|100755|120000) [0-9a-f]{40} 0\t.+/s.test(entry)) {
-			refuse("git-unsafe");
-		}
-	}
-	const monitored = lines(query(["ls-files", "-f", "-z"]).stdout, "git-unsafe", "\0");
-	if (monitored.some((entry) => !entry.startsWith("H "))) {
-		refuse("git-unsafe");
-	}
-	const { stdout } = query([
-		"status",
-		"--porcelain=v1",
-		"-z",
-		"--no-renames",
-		"--untracked-files=all",
-		"--ignored=matching",
-		"--ignore-submodules=none",
-	]);
-	if (stdout) {
-		refuse("dirty");
-	}
-}
-
+type Query = (argv: string[]) => Answer;
 type Pin = readonly [path: string, info: BigIntStats];
 
 function usingPins(pins: readonly Pin[], inspect: (guard: () => void) => string) {
@@ -100,8 +73,6 @@ function sameMetadata(git: string, device: bigint, remainingMs: () => number, ex
 type CheckoutInspection = {
 	readonly query: Query;
 	readonly metadata: string;
-	readonly cwd: string;
-	readonly remainingMs: () => number;
 };
 
 function inspectCheckout(
@@ -113,10 +84,9 @@ function inspectCheckout(
 	[config, configInfo]: Pin,
 	guard: () => void,
 	inspect: (checkout: CheckoutInspection) => string,
-	reflog?: Set<string>,
 ) {
 	const remainingMs = budget();
-	const metadata = metadataOf(git, device, remainingMs, reflog);
+	const metadata = metadataOf(git, device, remainingMs);
 	const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
 		boundedRead(config, configInfo, MOST_CONFIG_BYTES),
 	);
@@ -133,7 +103,7 @@ function inspectCheckout(
 			"git-unsafe",
 		).stdout,
 	);
-	const query: Query = (argv, reason = "git-unsafe", stdin, allowOne) => {
+	const query: Query = (argv) => {
 		guard();
 		const answer = run(
 			host.git,
@@ -141,16 +111,14 @@ function inspectCheckout(
 				argv: [`--git-dir=${git}`, `--work-tree=${folder.code}`, ...GIT_FLAGS, ...argv],
 				cwd,
 				environment: LOCAL_ENV,
-				...(stdin === undefined ? {} : { stdin }),
 			},
 			remainingMs,
-			reason,
-			allowOne,
+			"git-unsafe",
 		);
 		guard();
 		return answer;
 	};
-	const proof = inspect({ query, metadata, cwd, remainingMs });
+	const proof = inspect({ query, metadata });
 	guard();
 	sameMetadata(git, device, remainingMs, metadata);
 	return proof;
@@ -158,12 +126,7 @@ function inspectCheckout(
 
 type LocalCheckout = Pick<Host, "git" | "runsRoot">;
 
-function withCheckout(
-	folder: RunFolder,
-	host: LocalCheckout,
-	inspect: (checkout: CheckoutInspection) => string,
-	reflog?: Set<string>,
-) {
+function withCheckout(folder: RunFolder, host: LocalCheckout, inspect: (checkout: CheckoutInspection) => string) {
 	try {
 		const cwd = realpathSync.native(host.runsRoot);
 		if (
@@ -192,51 +155,13 @@ function withCheckout(
 			[config, configInfo],
 			[index, indexInfo],
 		] as const;
-		return usingPins(pins, (guard) =>
-			inspectCheckout(folder, host, cwd, git, checkout.dev, pins[3], guard, inspect, reflog),
-		);
+		return usingPins(pins, (guard) => inspectCheckout(folder, host, cwd, git, checkout.dev, pins[3], guard, inspect));
 	} catch (error) {
 		if (error instanceof CheckoutRefusal) {
 			throw error;
 		}
 		return refuse("git-unsafe");
 	}
-}
-
-export function checkoutProof(folder: RunFolder, host: Host, head: string): string {
-	if (!FULL_COMMIT.test(head)) {
-		return refuse("git-unsafe");
-	}
-	const reflog = new Set<string>();
-	return withCheckout(
-		folder,
-		host,
-		({ query, metadata, cwd, remainingMs }) => {
-			cleanHead(query, head);
-			const local = localRefs(query);
-			const remote = advertisedRefs(host, cwd, remainingMs);
-			const objects = recoveryObjects(query, head, reflog, local, remote);
-			const recovered = recoverCommits(
-				query,
-				objects,
-				remote.github ? (base, tip) => confirmsAncestry(host, cwd, base, tip, remainingMs) : undefined,
-			);
-			return hash(
-				"sha256",
-				JSON.stringify([
-					head,
-					metadata,
-					host.repository,
-					host.cloneUrl,
-					local,
-					[...remote.refs].sort(),
-					[...remote.peeled].sort(),
-					recovered,
-				]),
-			);
-		},
-		reflog,
-	);
 }
 
 const pathKey = (path: string) => path.normalize("NFC").toUpperCase().normalize("NFC");

@@ -42,7 +42,6 @@ export type WatchParts = WriterParts & {
 
 type Watching = WatchParts & {
 	readonly memory: WatchMemory;
-	readonly cleanupWork?: boolean;
 	readonly cleanupDocker?: DockerPin | undefined;
 	readonly cleanupReadOnly?: boolean;
 	readonly finish?: Host["finish"];
@@ -77,7 +76,6 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 		build: parts.build,
 		fullBuild: parts.fullBuild,
 		runsRoot: places.runs,
-		...(parts.cleanupWork ? { cleanupWork: true } : {}),
 		...(managedE2e ? { managedE2e } : {}),
 		finish: parts.finish,
 		dependencyHome: limenFoldersOf(parts).data,

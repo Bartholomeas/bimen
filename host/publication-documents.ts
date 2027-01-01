@@ -90,15 +90,13 @@ type Writes =
 			readonly wroteListedCommit: boolean;
 			readonly pullRequest?: number;
 			readonly created?: number;
-			readonly complete: boolean;
-			readonly endCommentId?: number;
 	  };
 export type Documents = Writes & { readonly asks: boolean; readonly mark: EndOfARun["mark"] };
 
 const NO_HANDOFF_AND_NO_PROBLEM = "the run left no handoff";
 
 function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfThePlan): Writes {
-	const { tick, end, local, lock } = publication;
+	const { tick, end, local } = publication;
 	const { host, read } = tick;
 	try {
 		const plan = planPublication(host.templates, handoff, {
@@ -132,27 +130,15 @@ function documentsOf(publication: Publication, handoff: Handoff, facts: FactsOfT
 				confirmRecordedTarget(host, local.facts);
 			}
 		};
-		let endCommentId: number | undefined;
-		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId, (issue, id) => {
-			if (issue === lock.issue) {
-				endCommentId = id;
-			}
-		});
+		const problem = runPublication(host.gh, host.repository, steps, number, check, commentId);
 		if (problem) {
 			return { problem };
 		}
 		const wroteCommit = steps.some((step) => step.kind === "comment-on-pull-request");
 		return {
 			wroteListedCommit: wroteCommit && !facts.conflict && facts.listedHead === end.code.head,
-			complete:
-				!facts.conflict &&
-				!opened?.recovered &&
-				!local.facts.prCreateAttempted &&
-				(!opensAPullRequest(handoff) || number !== undefined) &&
-				steps.length === plan.length - Number(create !== undefined),
 			...(opened && number && wroteCommit ? { created: number } : {}),
 			...(number ? { pullRequest: number } : {}),
-			...(endCommentId === undefined ? {} : { endCommentId }),
 		};
 	} catch (error) {
 		return { problem: `the publication stopped: ${messageOf(error)}` };

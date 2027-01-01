@@ -2,7 +2,6 @@ import { basename } from "node:path";
 import { DASHBOARD_PUBLISHED, inPrivateRecord, saveOnce } from "../extension/record.ts";
 import { opensAPullRequest } from "../github/publication.ts";
 import { ensureSpecDraft, readSpecDraft } from "../github/spec-draft.ts";
-import { recordCleanupClosure } from "./cleanup-closure.ts";
 import {
 	endOfThePublication,
 	endThatIsWritten,
@@ -241,8 +240,5 @@ function recordCompletedPublication(
 	if (local.source && (documents.wroteListedCommit || listedCreation)) {
 		const facts = listedCreation ? { ...local.facts, prCreateAttempted: true as const } : local.facts;
 		recordPublication(tick, { ...local, facts }, end, source, completedAt);
-	}
-	if (documents.complete) {
-		recordCleanupClosure(publication, source, completedAt, documents.endCommentId);
 	}
 }

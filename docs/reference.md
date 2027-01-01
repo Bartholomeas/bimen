@@ -326,21 +326,26 @@ The JSON separates estimated `work` bytes from `record` bytes. `partial` means t
 
 **This diagnostic never returns cleanup candidates.** `publication: "confirmed"` means the host recorded a successful builder publication for this attempt and commit. A failed evidence read, older run, ambiguous publication or replay that skips the commit-specific comment can leave `"unproven"` even when the PR exists. Neither value says whether GitHub still holds the work or the checkout has local changes. `overAgeMs` and `markerAtLeast48h` describe the local `over` marker. They do not control cleanup.
 
+### What can actually expire?
+
+**Before upgrading, rescue unpublished work and logs you need from old runs.** The first watch scan can expire existing folders immediately.
+
+- After a run publishes its exact result, the watch checks GitHub and the local checkout. A matching result and clean checkout let it remove `work/` in the background, including ignored build outputs, screenshots, temporary files and the run's home. Save important files outside `work/` first. A merge is not required.
+- One day after `record/over`, the watch can remove the whole attempt, including logs, stopped or failed work and unpublished edits. It checks on the first tick and hourly. Missing or invalid end markers, unresolved pushes and live engines stay. This is a recovery window, not a backup.
+- If the Maestro Primo tool is installed, the watch first saves a usage summary in `<runsFolder>/.analytics/<id>.json`. A failed summary is logged and does not stop the removal.
+- `.shared`, `.repositories` and `.analytics` are left alone. Check cleanup failures and `.removing-*` folders manually. The [disk reserve](#disk-reserve-for-new-work) applies independently.
+
 ### Workspace cleanup
 
-`cleanup: { "work": true }` opts new runs into automatic cleanup after publication. It is off by default and changes take effect after watch restart. Watch checks for recoverable Git history, local changes or unknown data, live processes, issue holds and pending publication before removing `work/`. The [disk reserve](#disk-reserve-for-new-work) operates independently.
-
-After a verified PR merge, Watch keeps the remaining run directory for at least 72 hours. It removes the directory, including raw sessions, only after confirming the published commit belongs to the merged PR and saving a complete Maestro Primo summary in `<runsFolder>/.analytics/<id>.json`. A closed issue alone is not enough. Missing or incompatible Maestro Primo, incomplete usage or conflicting summaries leave the record in place. Analytics still shows the last 30 days. Back up raw sessions separately if you need replay.
+The watch removes workspaces and old runs by itself, as described in [What can actually expire?](#what-can-actually-expire) No setting is required. The commands below cover what it does not remove by itself: E2E projects, Docker cache and large folders inside a run you still keep.
 
 ```sh
 bimen cleanup status --json
 bimen cleanup preview --json
-bimen cleanup apply --json --candidate '<id>:<proof>'
+bimen cleanup apply --json --e2e-candidate '<project>:<proof>'
 ```
 
-Status does not contact GitHub or Docker or walk `work/`. Preview does not delete data. Add `--legacy` to preview and apply to include older publication receipts. Apply rechecks only named candidates; proofs expire after 15 minutes and are tied to the preview's root, configuration and watch generation. Do not retry an unknown result without checking status. An interrupted cleanup preserves the quarantined remainder for inspection. Workspace estimates do not measure free space reclaimed.
-
-`bimen cleanup discard-work --json --candidate '<run-id>:<owner/repository>'` permanently deletes one completed workspace at least two hours after it ended. Unlike `apply`, this operator command does not verify publication or preserve unpublished changes. Use it only when you no longer need the local code. It refuses live processes, pending publication, unsafe paths and interrupted cleanup. It preserves `record/`, including the raw session, and does not authorize later record archival. If the result is unknown, inspect the run and its quarantine before submitting another request.
+Status does not contact GitHub or Docker or walk `work/`. Preview lists E2E projects and Docker cache and does not delete data. Add `--legacy` to show older E2E projects. Apply rechecks only named candidates; proofs expire after 15 minutes and are tied to the preview's root, configuration and watch generation. Do not retry an unknown result without checking status.
 
 `bimen cleanup artifact-preview --json` checks Rust incremental caches in the checkout's `target/{debug,release}/incremental` and `src-tauri/target/{debug,release}/incremental`. A candidate must contain recognized compiler data, be outside tracked and staged paths, have no process using the run, and have a verified merged PR for the issue branch. The merge does not prove that the local checkout can be recovered.
 
@@ -348,7 +353,7 @@ The same preview checks `node_modules` and run-local pnpm stores and metadata ca
 
 The manifest and lock must match the checkout and its Git HEAD. Each target must match its reference at the same relative path, including file contents, modes and internal links. Machine-specific paths or different cache contents can prevent a match. Bimen never runs package installers. The reference is trusted operator input, not a backup made from the candidate.
 
-`bimen cleanup artifact-apply --json --candidate '<id>:<proof>'` rechecks and removes only the named artifact directories. It does not accept workspace or Docker candidates or `--legacy`. The checkout's other files, Git history, and `record/` stay in place. If the result is unknown, inspect the artifact before taking further action; don't retry the request.
+`bimen cleanup artifact-apply --json --candidate '<id>:<proof>'` rechecks and removes only the named artifact directories. It does not accept Docker candidates or `--legacy`. The checkout's other files, Git history, and `record/` stay in place. If the result is unknown, inspect the artifact before taking further action; don't retry the request.
 
 Add `--expanded` to artifact preview for a read-only breakdown of Cargo targets, run-local pnpm stores and caches, and the checkout's `node_modules`. Expanded inventory never issues proofs. A matching lockfile does not prove that installed files are unmodified. The sizes are estimates, not reclaimed space; Cargo target sizes already include their incremental caches.
 
@@ -366,7 +371,7 @@ On a live Watch, manual preview checks runs in batches. `--last-run ID` moves a 
 
 `--expanded --inventory-only` returns only `kind: "artifact-inventory"` without acquiring the watch lock or contacting watch. It uses the configured builder App for merge evidence and reports that evidence as unavailable for repositories it cannot read.
 
-Set `cleanup.docker` with `context`, a canonical Unix `socketPath`, and `daemonId` only after confirming they identify the intended local daemon. This allows preview and explicit `--e2e-candidate '<project>:<proof>'` alongside workspace candidates. Unregistered projects and external or anonymous volumes are not eligible.
+Set `cleanup.docker` with `context`, a canonical Unix `socketPath`, and `daemonId` only after confirming they identify the intended local daemon. This allows preview and explicit `--e2e-candidate '<project>:<proof>'`. Unregistered projects and external or anonymous volumes are not eligible.
 
 `cleanup.docker.e2eRepository` names the one repository whose E2E projects this cleanup may handle, such as `"octo/alpha"`. It must also be in `repositories`. Only runs of that repository can authorize a removal. The Docker names come from the part after `/`, in lower case and with each `.` replaced by `-`. For `octo/alpha` they are:
 
@@ -382,7 +387,7 @@ Without `e2eRepository`, no E2E project is listed or removed.
 
 For read-only default builder accounting in `bimen cleanup preview --json`, set `cleanup.docker.maintenanceScript` to the canonical absolute path of a compatible, versioned `e2e-image-maintenance.sh` installation with its helper files alongside it. Keep the installation outside the runs folder and any sandbox-writable path; the script, helpers and enclosing folders must not be group- or world-writable. With `sandbox: "none"`, the installation must be root-owned and Limen must run as an unprivileged user. Leave `defaultCacheMaxBytes` unset to measure without activating default cache maintenance.
 
-Setting both fields lets watch check the pinned default builder at most once an hour, after operator, workspace and E2E cleanup. `defaultCacheMaxBytes` is a positive safe integer in bytes; pruning is allowed only above it, without deleting cache in use. This can affect unused cache from other projects on the same builder. Enable it only after explicitly approving that scope and confirming no older cleaner runs on the daemon. `bimen cleanup apply` does not select or prune cache. The `docker.cache` status rows show saved results for the configured daemon and context, including the dedicated builder of `e2eRepository` when its runner has recorded one in the shared E2E state. These sizes count logical cache bytes, not reclaimed disk space.
+Setting both fields lets watch check the pinned default builder at most once an hour, after operator and E2E cleanup. `defaultCacheMaxBytes` is a positive safe integer in bytes; pruning is allowed only above it, without deleting cache in use. This can affect unused cache from other projects on the same builder. Enable it only after explicitly approving that scope and confirming no older cleaner runs on the daemon. `bimen cleanup apply` does not select or prune cache. The `docker.cache` status rows show saved results for the configured daemon and context, including the dedicated builder of `e2eRepository` when its runner has recorded one in the shared E2E state. These sizes count logical cache bytes, not reclaimed disk space.
 
 ## Configuration of a machine
 
@@ -574,7 +579,7 @@ Use one line per exact assigned target. Describe only the approved visual differ
 
 One wrong line rejects the whole list, and so does a commit after `Visual exceptions`, which earlier versions required. The builder then stops at the first visual difference, and `needs-owner` names the problem. Post the whole corrected list as a new comment.
 
-Otherwise, after the initial rejection and three rejected corrections on distinct commits, `needs-owner` points to `record/visual-report.html` under the named run. Open it on the worker. Keep the adjacent images private. The record survives workspace cleanup. The report is there from the first rejection, so you can also answer a builder that stopped earlier with its own question. Reply on the issue using an account authorized to answer:
+Otherwise, after the initial rejection and three rejected corrections on distinct commits, `needs-owner` points to `record/visual-report.html` under the named run. Open it on the worker. Keep the adjacent images private. The record stays for one day after the run ends, then it can [expire](#what-can-actually-expire). The report is there from the first rejection, so you can also answer a builder that stopped earlier with its own question. Reply on the issue using an account authorized to answer:
 
 - `Accept visual <full commit>` as the entire reply, or with only the line that names the duty agent after it, accepts only that appearance for the same targets and exceptions. It also holds when the base branch has moved since. The next builder needs the original machine's record. A different commit requires fresh evidence.
 - `Iterate visual` with optional feedback starts another builder run with a fresh correction budget. Other replies do not grant approval.
@@ -1006,12 +1011,12 @@ The comment next to the label gives the reason. It mentions the person who asked
 - **No token in a run.** The sandbox holds no token that can write to GitHub. Code on the host pushes the branch, opens the pull request and writes each comment.
 - **Two Apps.** The builder App writes: it pushes, opens pull requests, comments, sets labels and merges. The reviewer App submits reviews. Neither App has `workflows`, `administration`, `secrets` or `actions`. A test fails if a manifest asks for one of these.
 - **The rule is out of reach of a proposed change.** Code reads the rule and project text from the selected base and leaves changes to those files for manual merge. Protect the base branch independently.
-- **GitHub holds the state.** The Git reference `refs/limen/lock/<issue>` records a claim. An issue comment records the end of a run. A dead run starts again from the issue and the branch. Local `record/over` records the end of the run, not successful publication or [workspace cleanup](#workspace-cleanup) eligibility.
+- **GitHub holds the state.** The Git reference `refs/limen/lock/<issue>` records a claim. An issue comment records the end of a run. A dead run starts again from the issue and the branch. Local `record/over` records the end of the run, not successful publication. It also starts the one-day [expiry](#what-can-actually-expire).
 
 ## Troubleshooting
 
-- **The record exists but `work/` is gone.** Check whether [workspace cleanup](#workspace-cleanup) was enabled or someone removed the workspace. Check the issue, branch and PR for the result. A local path in a handoff is not a lasting copy of an artifact.
-- **A workspace stayed after publication.** By default the watch keeps it. If automatic cleanup is enabled, check the cleanup preview, watch log and checkout for reasons it may be ineligible. Do not clear locks or remove an unfamiliar folder to make the inventory pass.
+- **The record exists but `work/` is gone.** The watch [removes `work/`](#what-can-actually-expire) after a matching publication. Check the issue, branch and PR for the result. A local path in a handoff is not a lasting copy of an artifact.
+- **A workspace stayed after publication.** The watch keeps it when the checkout has local changes or the result on GitHub does not match. Check the watch log and the checkout. The whole run [expires](#what-can-actually-expire) one day after it ends. Do not clear locks or remove an unfamiliar folder to make the inventory pass.
 - **You changed `config.json`, and the watch ignores it.** [Check what the watch accepted](#check-what-a-watch-accepted). One edit can add a repository while leaving a new limit waiting for a restart.
 - **A push is refused for a missing permission.** The watch keeps each App token until it has less than 15 minutes left. A token lives one hour, so one token can serve for about 45 minutes. A permission that you add to an App on GitHub is not in a token that the watch already holds. Restart the watch to get a new token. Also note that the Apps have no `workflows` permission by design, so a push that changes a file in `.github/workflows/` is refused.
 - **The watch says that this machine starts no run.** Two local runs in a row failed before their first tool call. This machine pauses new starts for 5 minutes, then 15, then 30 if failures continue. It resumes automatically. Restarting the watch clears the pause, not the request count. Check the `run-died` comment for the engine error. `bimen doctor --engine` checks the default engine and each named profile. If the request reached its limit, answer on the issue once the problem is fixed.

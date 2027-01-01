@@ -24,7 +24,7 @@ Use a private project where you trust the participants. Install the Apps only on
 | Engine finished, no PR | Compare the local commits, remote branch, issue handoff and open PRs. Preserve any local-only work outside the runs folder before attempting recovery. Don't force-push, erase a lock or blindly retry creation. |
 | Conflict after a fix | Compare the branch tip, PR head and check SHAs. Wait if they disagree. |
 | No reviewer | Confirm the reviewer App installation and the current head. Skipped, neutral or absent checks are not proof that tests ran. |
-| Disk filling up | [Preview retention](reference.md#preview-workspace-retention). [Workspace cleanup](reference.md#workspace-cleanup) requires strict checks and is off by default. It preserves run records. The [disk guard](reference.md#disk-reserve-for-new-work) pauses claims but does not reserve storage. |
+| Disk filling up | [Preview retention](reference.md#preview-workspace-retention). The watch [removes published workspaces and runs that ended over a day ago](reference.md#what-can-actually-expire), including unpublished work. The [disk guard](reference.md#disk-reserve-for-new-work) pauses claims but does not reserve storage. |
 
 Concurrency and time limits are not a spending cap. Retries, reviews and model probes consume capacity. Keep a provider-side budget and inspect repeated failures. Local records and optional traces aren't substitutes for verifying publication.
 

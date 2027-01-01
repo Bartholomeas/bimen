@@ -169,8 +169,6 @@ export type LocalRunFacts = {
 	readonly engineProfile?: string;
 	readonly releaseCommit?: string;
 	readonly sandbox: string;
-	readonly cleanupWork?: true;
-	readonly cleanupPlatform?: string;
 	readonly checksFailedRepair?: true;
 	readonly checksRepair?: ChecksRepair;
 	readonly knowledgeMaintenance?: true;
@@ -250,8 +248,6 @@ export function localRunFrom(content: string, what: string): LocalRunFacts {
 			? { releaseCommit: fields.releaseCommit }
 			: {}),
 		sandbox: textOrEmpty(fields, "sandbox") || NO_SANDBOX,
-		...(fields.cleanupWork === true ? { cleanupWork: true } : {}),
-		...(typeof fields.cleanupPlatform === "string" ? { cleanupPlatform: fields.cleanupPlatform } : {}),
 		...(fields.checksFailedRepair === true ? { checksFailedRepair: true } : {}),
 		...checksRepairIn(fields.checksRepair),
 		...(fields.knowledgeMaintenance === true ? { knowledgeMaintenance: true } : {}),

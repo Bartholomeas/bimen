@@ -1,23 +1,18 @@
 import { hash } from "node:crypto";
 import { type BigIntStats, lstatSync, opendirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LOCAL_RUN_FILE, OVER_FILE, PUBLICATION_RECEIPT, RESULT_FILE } from "../extension/record.ts";
-import { fieldsOf } from "../github/api-json.ts";
-import { readHandoff } from "../github/handoff.ts";
+import { LOCAL_RUN_FILE, OVER_FILE } from "../extension/record.ts";
 import { parseRunId, runId } from "../github/names.ts";
 import { FULL_COMMIT } from "./build.ts";
-import { CLEANUP_CLOSURE, CLEANUP_SCAFFOLD } from "./cleanup-closure.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import { readDisk } from "./disk-reserve.ts";
 import type { DockerCacheRow } from "./docker-cache-state.ts";
 import type { E2eProject, E2eScope } from "./e2e-state.ts";
 import { pinnedPrivateEntry, privateFolder } from "./private-inventory.ts";
-import { confirmsPublication, publicationSource } from "./publication-receipt.ts";
-import { knownReason, quarantined } from "./retirement.ts";
+import { knownReason, quarantined } from "./retirement-guard.ts";
 import {
 	type LocalRunFacts,
 	localRunFrom,
-	localRunText,
 	MOST_LOCAL_BYTES,
 	matchesRunFolder,
 	type RunFolder,
@@ -27,10 +22,6 @@ import type { Host } from "./tick-state.ts";
 
 export const EXACT = { bigint: true } as const;
 
-export const STATUS = "cleanup.json";
-
-export const MAX_RECORD_BYTES = 1024 * 1024;
-
 export const MAX_RUNS = 10_000;
 
 export const PROOF_MS = 15 * 60_000;
@@ -39,13 +30,11 @@ export const CANDIDATE = /^([A-Za-z0-9_.+-]{1,255}):(\d{1,15}\.[0-9a-f]{64})$/;
 
 export const PROOF = /^(\d{1,15})\.([0-9a-f]{64})$/;
 
-export const SHA256 = /^[a-f0-9]{64}$/;
-
 export const identity = (entry: BigIntStats) => `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
 
 export const digest = (value: unknown) => hash("sha256", JSON.stringify(value));
 
-export const positiveInteger = (value: unknown): value is number =>
+const positiveInteger = (value: unknown): value is number =>
 	typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 export type CleanupState = "active" | "unverified" | "blocked" | "eligible" | "removed" | "absent" | "interrupted";
@@ -210,89 +199,6 @@ export function endTime(run: Run, now: () => number) {
 	return { overFile, over };
 }
 
-type RecordMode = { platform: string; now: () => number; legacy: boolean };
-
-function publicationEvidence(run: Run, id: string, { platform, legacy }: RecordMode, over: number) {
-	const { facts, role, folder } = run;
-	const closure = readRecord(run, CLEANUP_CLOSURE, 8192);
-	if (closure) {
-		const entry = fieldsOf(JSON.parse(closure.text), CLEANUP_CLOSURE);
-		if (
-			entry.v !== 1 ||
-			entry.id !== id ||
-			entry.repository !== facts.repository ||
-			entry.issue !== facts.issue ||
-			entry.run !== facts.run ||
-			entry.attempt !== facts.attempt ||
-			entry.started !== facts.started ||
-			entry.role !== role ||
-			entry.head !== facts.pushed ||
-			entry.platform !== platform ||
-			!positiveInteger(entry.endedAt) ||
-			!positiveInteger(entry.completedAt) ||
-			entry.completedAt < entry.endedAt ||
-			entry.completedAt > over ||
-			!positiveInteger(entry.commentId)
-		) {
-			refuse("invalid-closure");
-		}
-		return { endedAt: entry.endedAt, commentId: entry.commentId, closureStamp: closure.stamp };
-	}
-	const receipt = readRecord(run, PUBLICATION_RECEIPT, 128);
-	if (!receipt) {
-		refuse("no-publication-proof");
-	}
-	if (!legacy) {
-		refuse("legacy-excluded");
-	}
-	const source = publicationSource(folder);
-	const sandboxMatches =
-		(platform === "darwin" && facts.sandbox === "sandbox-exec") || (platform === "linux" && facts.sandbox === "bwrap");
-	if (
-		!source ||
-		role !== "builder" ||
-		!sandboxMatches ||
-		!facts.branchOnRemote ||
-		localRunText(facts) !== run.local ||
-		!confirmsPublication(receipt, source, run.local, facts.started, over)
-	) {
-		refuse("invalid-receipt");
-	}
-	return { endedAt: Number(receipt.text.split(" ")[1]), commentId: undefined, closureStamp: [receipt.stamp, source] };
-}
-
-export function records(run: Run, id: string, mode: RecordMode) {
-	const { over, overFile } = endTime(run, mode.now);
-	const { facts, role } = run;
-	if (facts.pushing) {
-		refuse("pending");
-	}
-	if (!FULL_COMMIT.test(facts.base) || !FULL_COMMIT.test(facts.pushed)) {
-		refuse("identity");
-	}
-	const result = readRecord(run, RESULT_FILE, MAX_RECORD_BYTES);
-	const handoff = result && readHandoff(result.text);
-	if (!handoff || handoff.role !== role) {
-		refuse("handoff");
-	}
-	const outcome = handoff.role === "reviewer" ? handoff.verdict : handoff.outcome;
-	const { endedAt, commentId, closureStamp } = publicationEvidence(run, id, mode, over);
-	if (facts.started > endedAt || endedAt > over) {
-		refuse("invalid-closure");
-	}
-	const scaffold = facts.cleanupWork ? readRecord(run, CLEANUP_SCAFFOLD, MAX_RECORD_BYTES) : undefined;
-	if (facts.cleanupWork && (facts.cleanupPlatform !== mode.platform || !scaffold)) {
-		refuse("invalid-scaffold");
-	}
-	return {
-		endedAt,
-		commentId,
-		outcome,
-		stamp: digest([identity(run.record), run.localStamp, closureStamp, overFile.stamp, result.stamp, scaffold?.stamp]),
-		scaffold,
-	};
-}
-
 export function cleanupIds(root: string): string[] {
 	privateFolder(root);
 	const dir = opendirSync(root);
@@ -338,18 +244,8 @@ export function cleanupStatus(root: string): CleanupReport {
 				if (!readRecord(run, OVER_FILE, 25)) {
 					return row(id, run, "active", "not-over");
 				}
-				const last = readRecord(run, STATUS, 4096);
-				if (last) {
-					const { v, state, reason, workBytes } = fieldsOf(JSON.parse(last.text), STATUS);
-					if (
-						v === 1 &&
-						(state === "blocked" || state === "unverified" || state === "removed" || state === "interrupted") &&
-						typeof reason === "string" &&
-						/^[a-z-]+$/.test(reason) &&
-						(workBytes === null || (typeof workBytes === "string" && /^\d+$/.test(workBytes)))
-					) {
-						return row(id, run, state, reason, workBytes);
-					}
+				if (!lstatSync(run.folder.work, { throwIfNoEntry: false })) {
+					return row(id, run, "absent", "no-work");
 				}
 				return row(id, run, "unverified", "not-previewed");
 			} catch (error) {
@@ -357,26 +253,4 @@ export function cleanupStatus(root: string): CleanupReport {
 			}
 		}),
 	);
-}
-
-export function readyForArchive(run: Run) {
-	const status = readRecord(run, STATUS, 4096);
-	if (!status) {
-		return false;
-	}
-	const saved = fieldsOf(JSON.parse(status.text), STATUS);
-	return saved.v === 1 && saved.state === "removed" && saved.archiveAfterMerge === true;
-}
-
-export function optedInRunIsOver(root: string, id: string) {
-	try {
-		const run = runAt(root, id);
-		return (
-			run.facts.cleanupWork &&
-			Boolean(lstatSync(join(run.folder.record, OVER_FILE), { throwIfNoEntry: false })) &&
-			(Boolean(lstatSync(run.folder.work, { throwIfNoEntry: false })) || readyForArchive(run))
-		);
-	} catch {
-		return false;
-	}
 }

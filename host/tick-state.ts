@@ -32,7 +32,6 @@ export type Host = {
 	readonly build: string;
 	readonly fullBuild?: string | undefined;
 	readonly runsRoot: string;
-	readonly cleanupWork?: boolean;
 	readonly managedE2e?: (
 		run: string,
 		sandbox: string,
