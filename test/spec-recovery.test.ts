@@ -19,7 +19,7 @@ function chain(count: number) {
 	});
 	const ready = () => github.comments.some((row) => row.issue === 7 && row.body.includes("<!-- limen-spec "));
 	world.afterEachTick.push(({ number }) => {
-		if (number > 50) {
+		if (number > 60) {
 			world.controller.abort();
 		}
 	});
