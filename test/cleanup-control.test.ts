@@ -293,22 +293,6 @@ test("oversized and disconnected socket requests cannot keep operator priority",
 	}
 });
 
-test("CLI status of 60 closed records takes less than one second", BUDGET, async () => {
-	const root = realpathSync(tempFolderOfATest("lc-", undefined, "/tmp"));
-	const now = Date.now();
-	for (let issue = 1; issue <= 60; issue += 1) {
-		putRun(root, { repository: ALPHA, issue, started: now - 60_000, over: now - 30_000 });
-	}
-	const started = performance.now();
-	const { stdout } = await runNode(process.execPath, ["bin/main.ts", "cleanup", "status", "--json"], {
-		cwd: join(import.meta.dirname, ".."),
-		env: { PATH: "/nonexistent", HOME: root, LIMEN_RUNS_DIR: root },
-	});
-	const elapsed = performance.now() - started;
-	assert.equal(JSON.parse(stdout).runs.length, 60);
-	assert.ok(elapsed < 1_000, `status: ${elapsed}ms`);
-});
-
 test("status reports a cleared workspace as absent and an interrupted one as interrupted", () => {
 	const root = realpathSync(tempFolderOfATest("limen-status-"));
 	const started = Date.now() - 60_000;

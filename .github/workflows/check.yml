@@ -48,7 +48,7 @@ jobs:
           regular=()
           for file in test/*.test.ts; do
             case "$file" in
-              test/cleanup-artifacts.test.ts|test/retirement-tree.test.ts|test/retirement.test.ts|test/watch-clean.test.ts)
+              test/cleanup-artifacts.test.ts|test/cleanup-control.test.ts|test/retirement-tree.test.ts|test/watch-clean.test.ts)
                 bwrap --unshare-pid --as-pid-1 --bind / / --dev-bind /dev /dev --proc /proc \
                   node --test --test-timeout=120000 "$file"
                 ;;
