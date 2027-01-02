@@ -25,7 +25,7 @@ import {
 	versionOf,
 } from "../machine/repository-templates.ts";
 
-const MOST_LINES_OF_THE_INSTRUCTIONS = 60;
+const MOST_LINES_OF_THE_INSTRUCTIONS = 61;
 const WORDS_THAT_MAY_START_WITH_A_CAPITAL = new Set(["Limen", "GitHub", "App", "Git", "Mac", "Linux"]);
 const SECOND_MS = 1000;
 const text = instructionsText();

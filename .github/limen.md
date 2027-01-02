@@ -48,6 +48,7 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 - The comment that ends a run on the issue: the handoff of the run or the reason of its end, and in its last line the run, its machine, its sandbox, its role, and the provider and model of its engine. A hidden line of that comment holds the ended mark of the run. A run that works has no comment.
 
 ## The rule file
+
 `.github/limen.json` on the default branch is the rule that code reads. This file only explains it. With no rule file, each field has its default.
 
 - `review`: `label` (the default: a review only with the label `review`), `always` or `never`.
