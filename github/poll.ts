@@ -335,11 +335,10 @@ function evidenceForRun(
 	return { ...titles, parents, repeated, unverifiedPulls, localHeadsAgree, defaultHead };
 }
 
-type CheckPage = (page: Observation) => void;
 export function pollRepository(
 	gh: Exec,
 	repository: string,
-	check?: CheckPage,
+	check?: (page: Observation) => void,
 	target?: string,
 	previous?: PollSize,
 ): Poll {
@@ -386,8 +385,7 @@ export function pollRepository(
 			return undefined;
 		}
 		const first = scopeOf(observations, name, base);
-		const atStart = current !== undefined ? gh : undefined;
-		return first && evidenceForRun(atStart, observations, pullRequests, first, current);
+		return first && evidenceForRun(current === undefined ? undefined : gh, observations, pullRequests, first, current);
 	};
 	return {
 		newestBase,
