@@ -63,6 +63,7 @@ function pullNodeOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 	const ofAnApp = SUFFIX_THAT_GRAPHQL_LEAVES_OUT.test(pull.author);
 	return {
 		number: pull.number,
+		isDraft: pull.draft === true,
 		headRefOid: pull.polledHead ?? headOf(pull, bare),
 		headRef: tip ? { target: { oid: tip } } : null,
 		headRefName: pull.head,
@@ -132,6 +133,37 @@ function refsOf(github: FakeGitHub, bare: string, target: string | undefined) {
 	};
 }
 
+function landingFamilyNode(github: FakeGitHub, number: number, query: string, depth = 0): object | undefined {
+	const issue = github.issues.get(number);
+	if (!issue) {
+		return undefined;
+	}
+	const identity = (n: number) => ({ number: n, id: `issue-${n}`, repository: { databaseId: github.databaseId } });
+	if (!query.includes("subIssues(")) {
+		const fields = query.split(`issue${number}: issue(number: ${number})`)[1]?.split("\n")[0];
+		const body = fields?.includes(" body") ? issue.body : undefined;
+		const author = { __typename: issue.user.type, login: issue.user.login };
+		return {
+			...identity(number),
+			title: issue.title,
+			state: issue.state.toUpperCase(),
+			body,
+			author,
+			timelineItems: { nodes: [] },
+			lastEditedAt: null,
+			editor: null,
+		};
+	}
+	if (depth === 5) {
+		return { id: identity(number).id };
+	}
+	const parent = issue.parent === undefined ? null : landingFamilyNode(github, issue.parent, query, depth + 1);
+	const children = [...github.issues.values()].filter((child) => child.parent === number);
+	const limit = Number(/subIssues\(first: (\d+)\)/.exec(query)?.[1]);
+	const nodes = children.slice(0, limit).map((child) => identity(child.number));
+	return { ...identity(number), parent, subIssues: { totalCount: children.length, nodes } };
+}
+
 export function graphqlApi({ path, call, github }: Api, bare: string): Answer | undefined {
 	if (path !== "graphql") {
 		return undefined;
@@ -161,10 +193,16 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 	const scope = scopeOf(github, field("owner"));
 	const issuesInTheQuery = [...(query ?? "").matchAll(ISSUE_THAT_THE_QUERY_NAMES)];
 	if (issuesInTheQuery.length > 0) {
-		const titles = Object.fromEntries(
-			issuesInTheQuery.map(([, alias, number]) => [alias, issueTitleOf(github.issues.get(Number(number)), scope)]),
+		const landing = query?.startsWith("query LandingFamily(");
+		const nodes = Object.fromEntries(
+			issuesInTheQuery.map(([, alias, number]) => [
+				alias,
+				landing && query
+					? landingFamilyNode(github, Number(number), query)
+					: issueTitleOf(github.issues.get(Number(number)), scope),
+			]),
 		);
-		return ok({ data: { repository: { ...scope, ...titles } } });
+		return ok({ data: { repository: { ...scope, ...nodes } } });
 	}
 	const issues =
 		field("issues") === "true"

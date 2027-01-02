@@ -7,8 +7,10 @@ import { limenPlacesOf } from "../host/limen-home.ts";
 import { DRAIN_FILE } from "../host/machine.ts";
 import { OPERATOR_PAUSE_FILE } from "../host/operator-pause.ts";
 import { readOperatorSlots } from "../host/operator-slots.ts";
+import { type Folder, inFolder, inRunsRoot, namesIn, smallText } from "../host/preview-tree.ts";
 import { processPresence } from "../host/process.ts";
 import {
+	emptyStart,
 	type LocalRunFacts,
 	localRunFrom,
 	MOST_LOCAL_BYTES,
@@ -19,7 +21,6 @@ import {
 import { settingsOf } from "../host/settings.ts";
 import { repositoryName } from "../host/tick-state.ts";
 import type { WatchParts } from "../host/watch-hosts.ts";
-import { type Folder, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
 import { validPid, watchState } from "./watch-receipt.ts";
 
 export type CapacityFacts = Pick<WatchParts, "home" | "environment" | "hostName" | "platform" | "now">;
@@ -175,7 +176,7 @@ function countsIn(root: Folder, now: number) {
 				liveMaintainers++;
 			} else if (state === "unfinished") {
 				counts.unfinishedWithoutLiveEngine++;
-			} else if (state === "interrupted") {
+			} else if (state === "interrupted" && !emptyStart(root, name)) {
 				interrupted++;
 			}
 		}

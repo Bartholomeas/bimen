@@ -49,12 +49,12 @@ type FakeComment = {
 };
 export type FakeRename = { readonly filename: string; readonly previous_filename: string };
 export type FakePullRequest = {
-	draft?: boolean;
 	number: number;
 	state: "open" | "closed";
 	labels: string[];
 	reviews: FakeReview[];
 	files: (string | FakeRename)[];
+	draft?: boolean;
 	mergeableState: string;
 	computesTo: string;
 	updated_at: string;

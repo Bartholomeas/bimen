@@ -188,8 +188,8 @@ test("AGENTS.md that points to the instruction file already is left alone, and a
 	);
 });
 
-test("older Limen instructions are offered an update and project text is kept", async () => {
-	for (const version of [0, 17, 24]) {
+test("older Limen instructions, including version 26, are offered an update and project text is kept", async () => {
+	for (const version of [0, 17, 24, 26]) {
 		const previous = instructionsText().replace(/^Version \d+ of this file\./m, `Version ${version} of this file.`);
 		const before = prepareWorld(github, { files: { ".github/limen.md": previous } });
 		assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], before.parts), 0);

@@ -26,6 +26,7 @@ import {
 import { WATCH_LOCK_FILE } from "../extension/watch-lock.ts";
 import { lockReference } from "../github/claim.ts";
 import { readRunsFolder } from "../host/machine.ts";
+import { estimate, inFolder, inRunsRoot } from "../host/preview-tree.ts";
 import { processAlive } from "../host/process.ts";
 import { cleanupStatus } from "../host/retirement-record.ts";
 import {
@@ -37,7 +38,6 @@ import {
 	runFolderName,
 	writeLocalRun,
 } from "../host/run-folder.ts";
-import { estimate, inFolder, inRunsRoot } from "../machine/preview-tree.ts";
 import { retentionPreview } from "../machine/retention-preview.ts";
 import { commandWorld } from "./command-world.ts";
 import { newPullRequestFields, ok, runMarksOf } from "./fake-gh.ts";

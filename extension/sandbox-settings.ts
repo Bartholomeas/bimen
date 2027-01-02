@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SANDBOX_SETTINGS_FILE } from "./record.ts";
 import { type Reference, referenceList } from "./references.ts";
+import type { SkillSource } from "./skills.ts";
 
 export const SANDBOX_NAMES = ["sandbox-exec", "bwrap", "none"] as const;
 export type SandboxName = (typeof SANDBOX_NAMES)[number];
@@ -34,6 +35,7 @@ export type SandboxSettings = {
 	readonly commandVariables: CommandVariables;
 	readonly managedE2e?: ManagedE2eEnvironment;
 	readonly shared?: string;
+	readonly skills?: readonly SkillSource[];
 	readonly artifactCommit?: string;
 	readonly references?: readonly Reference[];
 	readonly knowledge?: readonly Reference[];
@@ -50,6 +52,7 @@ const FIELDS_OF_THE_SETTINGS = [
 	"managedE2e",
 	"shared",
 	"artifactCommit",
+	"skills",
 	"references",
 	"knowledge",
 	"builderRepository",
@@ -233,6 +236,14 @@ function repositoryAt(value: unknown, field: string, name: SandboxName): string 
 	return value;
 }
 
+function skillSources(value: unknown): readonly SkillSource[] {
+	const sources = listAt(value, "skills");
+	if (sources.every((source) => source === "limen" || source === "checkout" || source === "base")) {
+		return sources;
+	}
+	throw wrong("skills", "must name only skill sources of the run");
+}
+
 function settingsOf(content: unknown, platform: string): SandboxSettings {
 	const fields = fieldsOfTheSettings(content);
 	const name = nameOfTheSandboxAt(fields.name, platform);
@@ -253,6 +264,7 @@ function settingsOf(content: unknown, platform: string): SandboxSettings {
 	return {
 		name,
 		...artifactSettings(fields.artifactCommit, name),
+		...("skills" in fields ? { skills: skillSources(fields.skills) } : {}),
 		...(issue ? { scoutIssue: issue } : {}),
 		...(builder ? { builderRepository: builder } : {}),
 		...(scout ? { scoutRepository: scout } : {}),

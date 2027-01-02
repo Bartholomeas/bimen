@@ -3,10 +3,25 @@ import { LOCAL_RUN_FILE, OVER_FILE, PUBLICATION_RECEIPT, RESULT_FILE } from "../
 import { hasRunIdShape, parseRunId } from "../github/names.ts";
 import { codeOf } from "../host/error-facts.ts";
 import { WATCH_LOCK_FILE } from "../host/lock-file.ts";
+import {
+	estimate,
+	type Folder,
+	hasRegularFile,
+	inFolder,
+	inRunsRoot,
+	namesIn,
+	smallText,
+} from "../host/preview-tree.ts";
 import { processAlive } from "../host/process.ts";
 import { confirmsPublication, publicationSource } from "../host/publication-receipt.ts";
-import { localRunFrom, MOST_LOCAL_BYTES, matchesRunFolder, RECORD_FOLDER, WORK_FOLDER } from "../host/run-folder.ts";
-import { estimate, type Folder, hasRegularFile, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
+import {
+	emptyStart,
+	localRunFrom,
+	MOST_LOCAL_BYTES,
+	matchesRunFolder,
+	RECORD_FOLDER,
+	WORK_FOLDER,
+} from "../host/run-folder.ts";
 
 const CEILING_MS = 48 * 60 * 60 * 1000;
 const MOST_MARKER_BYTES = 25;
@@ -152,8 +167,10 @@ function inventory(root: Folder, now: number, sizes: boolean) {
 		}
 		const { issue, role, attempt } = parsed;
 		const row = reportRun(root, name, now, budget);
-		const markerAtLeast48h = row.overAgeMs === null ? null : row.overAgeMs >= CEILING_MS;
-		runs.push({ id, issue, role, attempt, ...row, markerAtLeast48h });
+		if (row.retain !== UNREADABLE || !emptyStart(root, name)) {
+			const markerAtLeast48h = row.overAgeMs === null ? null : row.overAgeMs >= CEILING_MS;
+			runs.push({ id, issue, role, attempt, ...row, markerAtLeast48h });
+		}
 	}
 	const coverage = { matched: runs.length, unmatched: unmatched.length, hidden };
 	return { watchLockObserved, truncated, runs, unmatched, coverage };

@@ -17,8 +17,7 @@ import {
 	type LocalRunHere,
 	localRunsHere,
 	machineViewFor,
-	readRunsFolder,
-	type SayNotARun,
+	type RunsFolder,
 } from "./machine.ts";
 import { MOST_MS_FOR_THE_BASES_OF_A_TICK } from "./newest-base.ts";
 import { noteWhatIsNew } from "./notes.ts";
@@ -100,7 +99,7 @@ const startActionOf = (start: WantsAStart): ActionOf<"claim-and-start"> => ({
 });
 
 export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, settings: Settings, say: Say): Decided {
-	const { host, order, runsHere } = repository;
+	const { host, order, runsHere, nearby } = repository;
 	const now = host.now();
 	const slots = readOperatorSlots(host.runsRoot);
 	const limits = slots === undefined ? settings.machine : { ...settings.machine, mostRunsAtOneTime: slots ?? 0 };
@@ -114,11 +113,9 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 	const candidates = new Map<number, Pick<Start, "state" | "oldestUnseen">>();
 	const wanted: { readonly start: WantsAStart; readonly candidate: Start }[] = [];
 	const waits: { issue: number; reason: string }[] = [];
-	const children = new Set(
-		repository.nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number),
-	);
-	const newestBase = repository.nearby?.poll.newestBase;
-	const stateOf = (read: IssueRead): TickState => ({ ...tickStateOf(host, read, runsHere), newestBase });
+	const children = new Set(nearby?.poll.issues.filter((issue) => issue.hasParent).map((issue) => issue.number));
+	const baseState = { host, runsHere, newestBase: nearby?.poll.newestBase, ...(nearby && { nearby }) };
+	const stateOf = (read: IssueRead): TickState => ({ ...baseState, read });
 	const starts: Start[] = [];
 	const ready: Ready[] = [];
 	let appliedAnAction = false;
@@ -157,23 +154,21 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		if (!read) {
 			continue;
 		}
-		const candidate = candidates.get(action.issue);
-		const state = stateOf(read);
 		if (action.kind === "merge") {
-			collectForLanding(ready, state, action);
+			collectForLanding(ready, stateOf(read), action);
 			continue;
 		}
 		if (repository.landingOnly?.has(action.issue)) {
 			continue;
 		}
 		if (action.kind === "claim-and-start") {
+			const candidate = candidates.get(action.issue);
 			if (candidate) {
-				const { state, oldestUnseen } = candidate;
-				const start = repository.nearby ? { ...state, nearby: repository.nearby } : state;
-				starts.push({ order, oldestUnseen, state: start, action });
+				starts.push({ order, ...candidate, action });
 			}
 			continue;
 		}
+		const state = stateOf(read);
 		const line = applyOne(state, action);
 		appliedAnAction = true;
 		if (line) {
@@ -249,11 +244,11 @@ function tickOfARepository(
 	{ host, order }: Omit<Repository, "runsHere">,
 	memory: WatchMemory,
 	settings: Settings,
-	{ print, sayNotARun }: { readonly print: Print; readonly sayNotARun: SayNotARun },
+	print: Print,
 	send: SendTrace | undefined,
-	folder = readRunsFolder(host.runsRoot),
+	folder: RunsFolder,
 ): OfARepository {
-	const runsHere = activeRunsIn(folder, sayNotARun);
+	const runsHere = activeRunsIn(folder);
 	const reads = readsOfRepository(host, runsHere, memory, settings, print);
 	const { issues, roleQuestions, anIssueChanged, repositoryId, nearby } = reads;
 	for (const [issue, place] of roleQuestions) {
@@ -327,10 +322,9 @@ export function watchTick(
 	memory: WatchMemory,
 	settings: Settings,
 	print: Print,
-	sayNotARun: SayNotARun,
+	inventory: RunsFolder,
 	send: SendTrace | undefined,
 	hasSpace?: () => boolean,
-	inventory?: ReturnType<typeof readRunsFolder>,
 	publishQueue?: (queue: WatchQueue) => void,
 ) {
 	const hostOfThisMachine = repositories
@@ -348,14 +342,7 @@ export function watchTick(
 			return NOT_READ;
 		}
 		try {
-			return tickOfARepository(
-				{ host: { ...host, timeForBases }, order },
-				memory,
-				settings,
-				{ print, sayNotARun },
-				send,
-				inventory,
-			);
+			return tickOfARepository({ host: { ...host, timeForBases }, order }, memory, settings, print, send, inventory);
 		} catch (error) {
 			print(`${repository}: skipped in this tick: ${messageOf(error)}`);
 			return NOT_READ;

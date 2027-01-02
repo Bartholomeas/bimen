@@ -11,6 +11,7 @@ import { withTheTokenAsGitCredential, withTokens } from "./github-token.ts";
 import { limenFoldersOf, limenPlacesOf } from "./limen-home.ts";
 import type { RunToDrain } from "./machine.ts";
 import { type Outage, outageMemoryOf } from "./outage.ts";
+import { extensionsForRun } from "./run-extensions.ts";
 import { artifactGrant, type EngineSettings, type Settings, sandboxForStart } from "./settings.ts";
 import type { Host } from "./tick-state.ts";
 import type { StartPass } from "./upkeep-process.ts";
@@ -86,6 +87,7 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 			: openLocks({ git, remote: cloneUrl, folder, identity: writer.commitIdentity }),
 		localCopy: { folder: localCopyFolderOf(places.localCopies, repository), say: parts.print },
 		engine: engineOf(parts, settings),
+		extensionsForRun: extensionsForRun(settings, parts, repository, places.runs),
 		...(settings.engines
 			? { engines: settings.engines.map((profile) => ({ profile: profile.name, ...engineOf(parts, profile) })) }
 			: {}),

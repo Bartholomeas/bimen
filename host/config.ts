@@ -16,36 +16,37 @@ import {
 	wrong,
 } from "./config-fields.ts";
 import type { DockerPin } from "./docker-pin.ts";
-import { type EngineDefaults, type EngineProfiles, engineAt, enginesAt, extensionListsOf } from "./engine-config.ts";
+import { type EngineConfig, engineAt, enginesAt, extensionGrantsOf, extensionListsOf } from "./engine-config.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LimenPlaces } from "./limen-home.ts";
 import { checkReferenceBoundary, type Grants, grantsOf } from "./reference-grants.ts";
 import { type MachineOfTheSandbox, type SandboxConfig, sandboxChoiceOf } from "./sandbox-choice.ts";
-import { refuseAnEntryInAWritableFolder, SANDBOX_FIELDS, sandboxFieldsOf } from "./sandbox-config.ts";
+import { refuseAnEntryInAWritableFolder, sandboxFieldsOf } from "./sandbox-config.ts";
+import { type SkillGrant, skillGrants } from "./skills.ts";
 import { type TraceProjects, traceProjectsOf } from "./trace-projects.ts";
 
 export { NAME_IN_A_LABEL } from "./config-fields.ts";
 export type { EngineDefaults } from "./engine-config.ts";
 
 type ConfiguredLimits = Partial<Limits> & { readonly tickMs?: number; readonly mostRunsAtOneTime?: number };
-export type MachineConfig = SandboxConfig & {
-	readonly file: string;
-	readonly repositories: readonly string[];
-	readonly pushOnEvents?: readonly string[];
-	readonly taskOwnerIds?: Readonly<Record<string, number>>;
-	readonly targetBranches?: Readonly<Record<string, string>>;
-	readonly baseArtifacts?: ArtifactRecipes;
-	readonly mergeCheck?: MergeChecks;
-	readonly references?: Grants;
-	readonly knowledge?: Grants;
-	readonly traceProjects?: TraceProjects;
-	readonly machine?: string;
-	readonly places?: readonly string[];
-	readonly limits: ConfiguredLimits;
-	readonly engine: EngineDefaults;
-	readonly engines?: EngineProfiles;
-	readonly cleanup?: { readonly docker?: DockerPin };
-};
+export type MachineConfig = SandboxConfig &
+	EngineConfig & {
+		readonly file: string;
+		readonly repositories: readonly string[];
+		readonly pushOnEvents?: readonly string[];
+		readonly taskOwnerIds?: Readonly<Record<string, number>>;
+		readonly targetBranches?: Readonly<Record<string, string>>;
+		readonly baseArtifacts?: ArtifactRecipes;
+		readonly mergeCheck?: MergeChecks;
+		readonly references?: Grants;
+		readonly knowledge?: Grants;
+		readonly skills?: Readonly<Record<string, SkillGrant>>;
+		readonly traceProjects?: TraceProjects;
+		readonly machine?: string;
+		readonly places?: readonly string[];
+		readonly limits: ConfiguredLimits;
+		readonly cleanup?: { readonly docker?: DockerPin };
+	};
 type ConfigPath = { readonly path: string };
 
 const LIMIT_FIELDS = [
@@ -58,6 +59,11 @@ const LIMIT_FIELDS = [
 	"mostReviewRounds",
 	"mostRunsAtOneTime",
 ] as const;
+const WRITABLE_FOLDERS_FIELD = "writableFolders";
+const MACH_SERVICES_FIELD = "machServices";
+const LOCAL_SOCKETS_FIELD = "localSockets";
+const COMMAND_VARIABLES_FIELD = "commandVariables";
+const RUNS_FOLDER_FIELD = "runsFolder";
 const TOP_FIELDS = [
 	"repositories",
 	"pushOnEvents",
@@ -69,12 +75,20 @@ const TOP_FIELDS = [
 	"limits",
 	"engine",
 	"engines",
+	"extensionGrants",
 	"references",
 	"knowledge",
+	"skills",
 	"traceProjects",
 	"cleanup",
 	"mergeCheck",
-	...SANDBOX_FIELDS,
+	"sandbox",
+	"readOnlyFolders",
+	WRITABLE_FOLDERS_FIELD,
+	MACH_SERVICES_FIELD,
+	LOCAL_SOCKETS_FIELD,
+	COMMAND_VARIABLES_FIELD,
+	RUNS_FOLDER_FIELD,
 ] as const;
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export const thisMachine = (): MachineOfTheSandbox => ({
@@ -195,18 +209,18 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		engine,
 		...(engines ? { engines } : {}),
 		...("cleanup" in top ? { cleanup: cleanupAt(top.cleanup, repositories) } : {}),
+		...("extensionGrants" in top ? { extensionGrants: extensionGrantsOf(top.extensionGrants, repositories) } : {}),
 		...sandbox,
-		...("references" in top ? { references: grantsOf(top.references, repositories) } : {}),
-		...("knowledge" in top ? { knowledge: grantsOf(top.knowledge, repositories, "knowledge") } : {}),
+		...partOf(top, ["references", "knowledge"], (value, field) => grantsOf(value, repositories, field)),
+		...("skills" in top ? { skills: skillGrants(top.skills, repositories) } : {}),
 		...("traceProjects" in top ? { traceProjects: traceProjectsOf(top.traceProjects, repositories) } : {}),
 	};
 }
 
-export const configPathOf = (flag: string | undefined, places: LimenPlaces): ConfigPath => ({
-	path: flag || places.configFile,
-});
+export const configPathOf = (flag: string | undefined, { configFile }: LimenPlaces) => ({ path: flag || configFile });
 
 const FIELDS_THAT_MAP_NAMES = [
+	"skills",
 	"knowledge",
 	"traceProjects",
 	"references",
@@ -214,6 +228,7 @@ const FIELDS_THAT_MAP_NAMES = [
 	"cleanup",
 	"targetBranches",
 	"engines",
+	"extensionGrants",
 	"baseArtifacts",
 	"mergeCheck",
 ];

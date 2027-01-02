@@ -168,14 +168,15 @@ export function watchWorld(names: readonly string[], choices: WatchChoices = {})
 	const calls: Call[] = [];
 	const exec = routedTo(repositories, calls);
 	const gitCalls: Call[] = [];
-	const home = tempFolderOfATest("limen-watch-home-");
+	const home = realpathSync(tempFolderOfATest("limen-watch-home-"));
 	const configFile = limenPlacesOf({ home, environment: {} }).configFile;
 	mkdirSync(dirname(configFile), { recursive: true });
 	const lines: string[] = [];
 	const controller = new AbortController();
 	const ticks: Tick[] = [];
 	const afterEachTick: ((tick: Tick) => void)[] = [];
-	const end = Date.now() + LONGEST_COMMAND_RUN_IN_A_TEST_MS;
+	const startedAt = Date.now();
+	const end = startedAt + LONGEST_COMMAND_RUN_IN_A_TEST_MS;
 	let offset = 0;
 	let counted = 0;
 	let gitCounted = 0;
@@ -203,7 +204,7 @@ export function watchWorld(names: readonly string[], choices: WatchChoices = {})
 			}
 			await pause(choices.realPauseMs ?? 0);
 		},
-		now: () => Date.now() + offset,
+		now: () => startedAt + offset,
 		hostName: "studio.local",
 		build: "b0b0b0b",
 		platform: "darwin",

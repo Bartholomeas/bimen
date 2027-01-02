@@ -209,6 +209,14 @@ function remoteBranchesOf(git: Exec, code: string): RemoteBranch[] {
 		});
 }
 
+function branchHeads(remote: readonly RemoteBranch[]) {
+	return new Map(
+		remote.filter((ref) => !ref.pointsTo).map((ref) => [ref.name.slice(REMOTE_BRANCHES.length), ref.commit]),
+	);
+}
+
+export const remoteHeadsOf = (git: Exec, code: string) => branchHeads(remoteBranchesOf(git, code));
+
 const identityOfTheClone = (identity: GitIdentity | undefined) =>
 	identity ? ["--config", `user.name=${identity.name}`, "--config", `user.email=${identity.email}`] : [];
 
@@ -248,9 +256,7 @@ export function prepareWorkspace(
 	cloneOf(source, ["--no-checkout", ...settings], code);
 	const remote = remoteBranchesOf(git, code);
 	const defaultName = remote.find((each) => each.name === REMOTE_DEFAULT)?.pointsTo ?? "";
-	const remoteHeads = new Map(
-		remote.filter((ref) => !ref.pointsTo).map((ref) => [ref.name.slice(REMOTE_BRANCHES.length), ref.commit]),
-	);
+	const remoteHeads = branchHeads(remote);
 	const remoteDefault = defaultName.slice(REMOTE_BRANCHES.length);
 	if (!defaultName.startsWith(REMOTE_BRANCHES) || !remoteHeads.has(remoteDefault)) {
 		throw new Error(`The clone has no default branch: ${REMOTE_DEFAULT} names no branch of ${REMOTE}.`);
