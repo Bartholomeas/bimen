@@ -68,8 +68,10 @@ export const endedWithTheTaskOpen = (mark: RunMark) =>
 	(whatTheOutcomeDoes(mark.role, mark.outcome).continuesTheTask === true || waitsForAnotherIssue(mark));
 const countsAgainstTheRequest = (mark: RunMark) => !wasStopped(mark);
 
-export const countedRunsOfTheNewestRequest = (issue: IssueView) =>
-	runsOfTheNewestRequest(issue).filter(countsAgainstTheRequest);
+export const countedRunsSince = (runs: readonly RunMark[], requestAt: number) =>
+	runs.filter((mark) => mark.sawUpTo >= requestAt && countsAgainstTheRequest(mark));
+
+export const countedRunsOfTheNewestRequest = (issue: IssueView) => countedRunsSince(issue.runs, newestRequestAt(issue));
 
 export function runsAtTheLimit(issue: IssueView, limits: Limits): readonly RunMark[] | undefined {
 	const counted = countedRunsOfTheNewestRequest(issue);

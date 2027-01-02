@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { budgetQuestionLine, LINE_OF_A_QUESTION_TO_THE_OWNER, questionLimitLine } from "../github/answers.ts";
 import { hiddenLine } from "../github/hidden-line.ts";
+import { originLine } from "../github/origin.ts";
 import { endedMarkLine } from "../github/run-mark.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { runFolderName, runFolderOf } from "../host/run-folder.ts";
@@ -21,6 +23,88 @@ const markLine = `${endedMarkLine({
 	commit: COMMIT,
 })}\n`;
 const visualBody = "## Visual targets\n\n- docs/home.png\n- docs/menu.png\n";
+
+function runLine(attempt: number, outcome: "died" | "blocked" | "stopped", sawUpTo: number) {
+	return endedMarkLine({
+		run: `ink-7-builder-${attempt}`,
+		role: "builder",
+		machine: "studio",
+		state: "ended",
+		outcome,
+		sawUpTo,
+		lastSeen: sawUpTo + 1,
+		endedAt: sawUpTo + 2,
+	});
+}
+
+for (const question of ["published run limit", "blocked final run"] as const) {
+	test(`the duty agent leaves an exhausted budget to the owner: ${question}`, async () => {
+		const explicit = question === "published run limit";
+		const world = dutyWorld(undefined, { limits: { mostRunsForOneIssue: explicit ? 3 : 2 } });
+		world.say("person", "@limen Build the page.");
+		const requestAt = Date.parse("2026-12-14T12:00:00Z");
+		world.minute();
+		world.say("builder[bot]", runLine(1, "died", requestAt));
+		world.minute();
+		const finalRun = runLine(2, explicit ? "died" : "blocked", requestAt);
+		let id: number;
+		if (explicit) {
+			world.say("builder[bot]", finalRun);
+			world.minute();
+			id = world.say(
+				"builder[bot]",
+				[
+					"Continue?",
+					LINE_OF_A_QUESTION_TO_THE_OWNER,
+					budgetQuestionLine("ink-7-builder-2"),
+					questionLimitLine({ kind: "total-runs", count: 2, limit: 2 }),
+					originLine({ run: "loop", machine: "studio", sandbox: "test", role: "builder", model: "fake" }),
+				].join("\n"),
+			);
+		} else {
+			id = world.ask("Can I use a different approach?", `${finalRun}\n`);
+		}
+		world.decides(() => answerOf("Go on."));
+		assert.equal((await world.tick()).code, 0);
+		assert.deepEqual(world.posts, []);
+		const [decision] = (await world.status()).decisions;
+		assert.equal(decision.state, "for-owner");
+		assert.match(decision.reason, /run limit/);
+		assert.equal((await world.tick()).code, 0);
+		assert.deepEqual((await world.status()).decisions, [decision]);
+		assert.deepEqual(world.posts, []);
+		assert.equal(world.asked.length, 0);
+		assert.equal((await world.bimen("duty-answer", String(id), "Try once more.")).code, 0);
+		await world.tick();
+		assert.deepEqual(world.posts, ["Try once more."]);
+		assert.equal((await world.status()).decisions[0].by, "owner");
+	});
+}
+
+for (const freshRequest of [false, true]) {
+	const input = freshRequest ? "a new request" : "a prior reply";
+	test(`duty checks the watch's budget at a later hold with ${input}`, async () => {
+		const world = dutyWorld(undefined, { limits: { mostRunsForOneIssue: 2 } });
+		const requestAt = Date.parse("2026-12-14T12:00:00Z");
+		world.say("builder[bot]", runLine(1, "died", requestAt));
+		world.minute();
+		world.ask("Can I change the approach?", `${runLine(2, "blocked", requestAt)}\n`);
+		world.minute();
+		world.say("person", freshRequest ? "@limen Use the API." : "Use the API.");
+		world.minute();
+		world.say("builder[bot]", runLine(3, "stopped", requestAt + 120_000));
+		world.minute();
+		world.ask("Which endpoint?", `${runLine(4, "blocked", requestAt + 120_000)}\n`);
+		world.decides(() => answerOf("Use the existing endpoint."));
+		assert.equal((await world.tick()).code, 0);
+		if (freshRequest) {
+			assert.deepEqual(world.posts, ["Use the existing endpoint.\n\nDecided by the duty agent on the owner's behalf."]);
+		} else {
+			assert.deepEqual(world.posts, []);
+			assert.equal((await world.status()).decisions[0].state, "for-owner");
+		}
+	});
+}
 
 test("the duty agent answers a question once and keeps the reason", async () => {
 	const world = dutyWorld();

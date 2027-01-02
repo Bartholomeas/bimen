@@ -9,15 +9,19 @@ import {
 	inputKindOf,
 	permissionsLookedUpOnce,
 	readComments,
+	timeOf,
 } from "../github/comments.ts";
 import { hasLabel, NEEDS_OWNER_LABEL, STOP_LABEL } from "../github/names.ts";
 import { ownerComments } from "../github/owner-task.ts";
+import { marksIn } from "../github/run-mark.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import type { MachineConfig } from "../host/config.ts";
 import { messageOf } from "../host/error-facts.ts";
 import { type Exec, succeeded } from "../host/exec.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
+import { PROPOSED_LIMITS } from "../host/settings.ts";
 import type { WatchParts } from "../host/watch-hosts.ts";
+import { countedRunsSince } from "../loop/budget.ts";
 import { INVENTORY_CHANGED } from "./decision-inbox.ts";
 import { appendDecision, type CheckFailure, type Decision, dutyPlacesOf, readDecisions } from "./duty-journal.ts";
 import { type AgentFacts, askTheAgent, type Question, rejectedTargetsOf } from "./duty-question.ts";
@@ -30,6 +34,7 @@ type Tick = AgentFacts & {
 	readonly watch: WatchParts;
 	readonly gh: Exec;
 	readonly owners: MachineConfig["taskOwnerIds"];
+	readonly mostRunsForOneIssue: number;
 };
 type Change = Pick<Decision, "state"> & Partial<Decision>;
 
@@ -107,11 +112,25 @@ function commentsOn({ gh, owners, writer }: Tick, repository: string, issue: num
 	return pin ? ownerComments({ gh, repository, markAuthor: writer }, issue, pin) : readComments(gh, repository, issue);
 }
 
+function inputsFrom(gh: Exec, repository: string) {
+	const permissionOf = permissionsLookedUpOnce(gh, repository);
+	const isACollaborator = collaboratorsLookedUpOnce(gh, repository);
+	return (comments: readonly CommentOnGitHub[]) => {
+		const inputs: Question["inputs"][number][] = [];
+		for (const comment of comments) {
+			const kind = inputKindOf(comment, permissionOf, isACollaborator);
+			if (kind !== undefined) {
+				inputs.push({ ...comment, kind });
+			}
+		}
+		return inputs;
+	};
+}
+
 function questionsOf(tick: Tick, repository: string) {
 	const { gh, writer } = tick;
 	const path = `repos/${repository}/issues?labels=${NEEDS_OWNER_LABEL}&state=open&per_page=100`;
-	const permissionOf = permissionsLookedUpOnce(gh, repository);
-	const isACollaborator = collaboratorsLookedUpOnce(gh, repository);
+	const inputsOf = inputsFrom(gh, repository);
 	return readPages(gh, path, "the issues that wait for the owner").flatMap((value) => {
 		const issue = fieldsOf(value, "an issue");
 		if (issue.pull_request) {
@@ -128,9 +147,10 @@ function questionsOf(tick: Tick, repository: string) {
 			issue: number,
 			title: textIn(issue, "title", "an issue"),
 			body: textOrEmpty(issue, "body"),
+			openedAt: timeOf(issue, "an issue"),
 			comment,
 			comments,
-			inputs: comments.filter((each) => inputKindOf(each, permissionOf, isACollaborator) !== undefined),
+			inputs: inputsOf(comments),
 		};
 		return [{ question, stopped: hasLabel(labelNamesOf(issue), STOP_LABEL) }];
 	});
@@ -165,12 +185,35 @@ async function inboxItemOf({ watch, program }: Tick, { repository, issue, commen
 
 type InboxItem = NonNullable<Awaited<ReturnType<typeof inboxItemOf>>>;
 
+function runLimitReason({ writer, mostRunsForOneIssue }: Tick, question: Question, item: InboxItem) {
+	const reason = "Only the owner can continue after the run limit is reached.";
+	if (item.budget?.kind === "total-runs") {
+		return reason;
+	}
+	if ((item.attemptsOnRecord ?? 0) < mostRunsForOneIssue) {
+		return undefined;
+	}
+	const { at } = question.comment;
+	let requestAt = question.openedAt;
+	for (const input of question.inputs) {
+		if (input.at < at && input.kind === "request") {
+			requestAt = Math.max(requestAt, input.at);
+		}
+	}
+	const runs = marksIn(question.comments, writer).map(({ mark }) => mark);
+	return countedRunsSince(runs, requestAt).length >= mostRunsForOneIssue ? reason : undefined;
+}
+
 function reasonForTheOwner(tick: Tick, question: Question, item: InboxItem, before: Decision | undefined) {
 	if (item.kind === "unconfirmed") {
 		return "The question could not be verified on the issue.";
 	}
 	if (item.kind === "merge-by-hand") {
 		return "Only the owner merges by hand.";
+	}
+	const runLimit = runLimitReason(tick, question, item);
+	if (runLimit) {
+		return runLimit;
 	}
 	if (before && before.attempts >= MOST_ATTEMPTS) {
 		return `The duty agent failed ${before.attempts} times. ${before.reason ?? "It ended without a decision."}`;
@@ -202,10 +245,8 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 			return;
 		}
 		const targets = visualTargets(question.body);
-		const permissionOf = permissionsLookedUpOnce(tick.gh, question.repository);
-		const isACollaborator = collaboratorsLookedUpOnce(tick.gh, question.repository);
 		const comments = commentsOn(tick, question.repository, question.issue);
-		const inputs = comments.filter((each) => inputKindOf(each, permissionOf, isACollaborator) !== undefined);
+		const inputs = inputsFrom(tick.gh, question.repository)(comments);
 		const composed = composedBody(verdict, { inputs, targets, commit, rejected });
 		if ("refused" in composed) {
 			throw new Error(composed.refused);
@@ -213,6 +254,11 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 		const still = await inboxItemOf(tick, question);
 		if (!still || still.kind === "unconfirmed") {
 			record(tick, first, { state: "closed", reason });
+			return;
+		}
+		const runLimit = runLimitReason(tick, { ...question, comments, inputs }, still);
+		if (runLimit) {
+			record(tick, first, { state: "for-owner", reason: runLimit });
 			return;
 		}
 		const { body } = composed;
@@ -268,6 +314,7 @@ function tickOf(watch: WatchParts, program: Tick["program"], config: MachineConf
 		program,
 		gh: withToken(program(GH), owner.token),
 		owners: config.taskOwnerIds,
+		mostRunsForOneIssue: config.limits.mostRunsForOneIssue ?? PROPOSED_LIMITS.mostRunsForOneIssue,
 		places: dutyPlacesOf(watch),
 		writer: botLoginOf(slug),
 		runsRoot: places.runs,

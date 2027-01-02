@@ -6,6 +6,7 @@ import type { CommentOnGitHub } from "../github/comments.ts";
 import { marksIn, runMarkOf } from "../github/run-mark.ts";
 import { type Exec, firstLineOf } from "../host/exec.ts";
 import { runFolderName, runFolderOf } from "../host/run-folder.ts";
+import type { InputKind } from "../loop/world.ts";
 import type { DutyPlaces } from "./duty-journal.ts";
 import { currentExceptions, type Verdict, verdictOf } from "./duty-verdict.ts";
 
@@ -14,9 +15,10 @@ export type Question = {
 	readonly issue: number;
 	readonly title: string;
 	readonly body: string;
+	readonly openedAt: number;
 	readonly comment: CommentOnGitHub;
 	readonly comments: readonly CommentOnGitHub[];
-	readonly inputs: readonly CommentOnGitHub[];
+	readonly inputs: readonly (CommentOnGitHub & { readonly kind: InputKind })[];
 };
 
 export type Asking = {
