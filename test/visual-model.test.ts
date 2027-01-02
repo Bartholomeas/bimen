@@ -470,7 +470,56 @@ test("the answer must fully match the verdict protocol and successful completion
 	});
 });
 
-test("invalid image types, text-only models and the non-isolated Claude bridge never dispatch", async () => {
+test("the Claude bridge gets both images in a request apart from the builder's session", async () => {
+	provider(() => assert.fail("The direct path of the bridge accepts only text."));
+	const observed: { request: Request; options: object }[] = [];
+	let answer = async (): Promise<unknown> => message('["changes","Restore the drawer inset."]');
+	const ctx = {
+		...session(),
+		model: { ...MODEL, api: "claude-bridge" },
+		modelRegistry: {
+			getApiKeyAndHeaders: auth,
+			streamSimple: (_model: unknown, request: Request, options: object) => {
+				observed.push({ request, options });
+				return { result: () => answer() };
+			},
+		},
+	};
+	assert.deepEqual(await assessVisualPair(ctx, WEBP, PNG, stop()), {
+		verdict: "changes",
+		findings: "Restore the drawer inset.",
+	});
+	const [call] = observed;
+	assert.ok(call);
+	assert.deepEqual(Object.keys(call.options), ["signal"]);
+	assert.equal(call.request.tools, undefined);
+	assert.equal(call.request.messages.length, 1);
+	assert.deepEqual(call.request.messages[0]?.content, [
+		{ type: "text", text: "Design reference (target):" },
+		{ type: "image", mimeType: "image/webp", data: WEBP.toString("base64") },
+		{ type: "text", text: "Implementation screenshot (actual):" },
+		{ type: "image", mimeType: "image/png", data: PNG.toString("base64") },
+	]);
+	assert.doesNotMatch(JSON.stringify(observed), /private-builder-history|builder-session-id/);
+
+	for (const failure of [
+		async () => ({ ...message('["pass",""]', "error"), errorMessage: "private-bridge-error" }),
+		async () => {
+			throw new Error("private-bridge-error");
+		},
+	]) {
+		answer = failure;
+		const result = await assessVisualPair(ctx, PNG, PNG, stop());
+		assert.equal(result.verdict, "blocked");
+		assert.doesNotMatch(result.findings, /private-bridge-error/);
+	}
+	const oldPi = { ...ctx, modelRegistry: { getApiKeyAndHeaders: auth } };
+	const unavailable = await assessVisualPair(oldPi, PNG, PNG, stop());
+	assert.equal(unavailable.verdict, "blocked");
+	assert.match(unavailable.findings, /Update Pi/);
+});
+
+test("invalid image types and text-only models never dispatch", async () => {
 	let calls = 0;
 	provider(() => calls++);
 	const ctx = session();
@@ -482,9 +531,6 @@ test("invalid image types, text-only models and the non-isolated Claude bridge n
 	]) {
 		assert.equal(result.verdict, "blocked");
 	}
-	const bridge = await assessVisualPair({ ...ctx, model: { ...MODEL, api: "claude-bridge" } }, PNG, PNG, stop());
-	assert.equal(bridge.verdict, "blocked");
-	assert.match(bridge.findings, /does not support isolated image reviews/);
 	assert.equal(calls, 0);
 });
 

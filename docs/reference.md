@@ -188,7 +188,7 @@ You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets 
 
 When the visual review rejected the commit of the question, `question.json` lists the targets and findings under `rejected`. The review does not read plain text, so `answer` is refused then, and `visual-exceptions` must list every rejected target. This needs the private record of the run that asked on this machine.
 
-`touches` lists `data-loss`, `production`, `security` or `money`. Anything in it leaves the question to you. So do a merge by hand, a question that cannot be verified, two failed attempts and a fifth question on one issue within a day. Once a request reaches its run limit or review limit, the duty agent leaves the question to you without starting a decision, even if the final run asks how to resolve a block. Its answers to other questions start the next run but give no new runs or reviews.
+`touches` lists `data-loss`, `production`, `security` or `money`. Anything in it leaves the question to you. So do a merge by hand, a question that cannot be verified, two failed attempts and a fifth question on one issue within a day. The duty agent also leaves the question to you without starting a decision when the question says the review limit is reached, and whenever the request has reached its run limit, even if the final run asks how to resolve a block. Its answers to other questions start the next run but give no new runs or reviews.
 
 `bimen watch duty-status` lists the decisions with their reasons, those waiting for you first. The journal is `~/.local/share/limen/duty/journal.jsonl`. To answer one yourself or change a decision, use `bimen watch duty-answer <id> <text>`. It posts a new comment, so it can start another attempt.
 
@@ -566,7 +566,7 @@ The reviewer gets these rules with every pair, and ignores only the differences 
 node bin/visual-compare.ts --reference design.png --actual http://127.0.0.1:3000/account --out comparison
 ```
 
-Use a new output directory. Local HTML rendering requires Chromium. No pixel threshold decides acceptance. At handoff a separate request uses the same model without builder history or tools. A difference counts only when a second separate request also reports one for that target. Missing evidence, unsupported providers (including the Claude bridge) and provider failures cannot approve a design.
+Use a new output directory. Local HTML rendering requires Chromium. No pixel threshold decides acceptance. At handoff a separate request uses the same model without builder history or tools. A difference counts only when a second separate request also reports one for that target. Any image-capable model works, including Claude through the Claude bridge. Missing evidence, text-only models and provider failures cannot approve a design.
 
 To approve specific differences for the whole issue, use an account authorized to answer and post this format on the ticket before starting the next run:
 

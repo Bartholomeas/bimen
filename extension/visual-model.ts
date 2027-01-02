@@ -20,6 +20,7 @@ type AuthOptions = {
 };
 type ModelRegistry = {
 	getApiKeyAndHeaders(model: Model): Promise<({ ok: true; baseUrl?: string } & AuthOptions) | { ok: false }>;
+	streamSimple?(model: Model, context: ReviewContext, options: { signal: AbortSignal }): { result(): Promise<unknown> };
 };
 type PiAi = {
 	completeSimple(
@@ -187,6 +188,12 @@ async function runReview(
 	context: ReviewContext,
 	signal: AbortSignal,
 ): Promise<Assessment> {
+	if (model.api === "claude-bridge") {
+		if (typeof registry.streamSimple !== "function") {
+			return block("This version of Pi cannot send image reviews through the Claude bridge. Update Pi.");
+		}
+		return parseAnswer(await registry.streamSimple(model, context, { signal }).result());
+	}
 	const pi = await loadCompletion().catch(() => undefined);
 	signal.throwIfAborted();
 	if (!pi) {
@@ -249,11 +256,6 @@ export async function assessVisualPair(
 	const registry: unknown = Reflect.get(session, "modelRegistry");
 	if (!modelOf(model) || !registryOf(registry) || !model.input.includes("image")) {
 		return block("Visual review needs an image-capable model configured in Pi.");
-	}
-	if (model.api === "claude-bridge") {
-		return block(
-			"The Claude bridge does not support isolated image reviews. Select a direct image-capable Pi provider.",
-		);
 	}
 	const referenceMime = imageMime(reference);
 	if (!referenceMime || imageMime(actual) !== "image/png") {
