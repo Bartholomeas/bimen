@@ -62,6 +62,19 @@ test("an answer gives a new budget: a request whose runs used the budget, or who
 	assert.equal(decided(issue({ inputs: [request, answer], runs: died })).length, 2);
 });
 
+test("an answer of the duty agent starts a run while budget remains and gives no new budget", () => {
+	const inputs: Input[] = [request, { ...answer, byTheDutyAgent: true }];
+	assert.deepEqual(decided(issue({ inputs })), [
+		{ kind: "owner-answered", issue: 7 },
+		{ kind: "claim-and-start", issue: 7, attempt: 2 },
+	]);
+	const [answered, asked, ...more] = decided(issue({ inputs, runs: [ended(1, "ready"), ended(2, "blocked")] }));
+	assert.equal(answered?.kind, "owner-answered");
+	assert.ok(asked?.kind === "ask-owner");
+	assert.deepEqual(asked.budget, { kind: "total-runs", count: 2, limit: 2 });
+	assert.deepEqual(more, []);
+});
+
 test("an answer that a run already handled does not lift a newer question to the owner", () => {
 	const runs = [ended(1, "blocked"), ended(2, "blocked", answer.at)];
 	assert.deepEqual(decided(issue({ inputs: [request, answer], runs })), []);

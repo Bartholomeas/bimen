@@ -24,10 +24,13 @@ export const newestSeen = (marks: readonly RunMark[]) =>
 	Math.max(Number.NEGATIVE_INFINITY, ...marks.map((mark) => mark.sawUpTo));
 const isByTheReviewer = (input: Input) => input.kind === INPUT_OF_A_REVIEW && input.byTheReviewer === true;
 
-export function newestRequestAt(issue: IssueView): number {
-	const requests = issue.inputs.filter((input) => INPUTS_THAT_GIVE_A_NEW_BUDGET.includes(input.kind));
+function newestRequestOrAnswerAt(inputs: readonly Input[]): number {
+	const requests = inputs.filter((input) => INPUTS_THAT_GIVE_A_NEW_BUDGET.includes(input.kind));
 	return Math.max(Number.NEGATIVE_INFINITY, ...requests.map((input) => input.at));
 }
+
+export const newestRequestAt = (issue: IssueView) =>
+	newestRequestOrAnswerAt(issue.inputs.filter((input) => !input.byTheDutyAgent));
 
 function runsOfTheNewestRequest(issue: IssueView) {
 	const at = newestRequestAt(issue);
@@ -118,7 +121,8 @@ function questionAtRunLimit(issue: IssueView, limits: Limits): QuestionToTheOwne
 }
 
 function deathsInARowOf(issue: IssueView): RunMark[] {
-	const runs = runsOfTheNewestRequest(issue);
+	const at = newestRequestOrAnswerAt(issue.inputs);
+	const runs = issue.runs.filter((mark) => mark.sawUpTo >= at);
 	return runs.slice(runs.findLastIndex((mark) => !died(mark)) + 1);
 }
 
@@ -130,7 +134,7 @@ export function repeatedFailureQuestion(issue: IssueView, role: RunMark["role"])
 		return undefined;
 	}
 	const recent = issue.runs.slice(-IDENTICAL_FAILURE_LIMIT);
-	const request = newestRequestAt(issue);
+	const request = newestRequestOrAnswerAt(issue.inputs);
 	if (
 		recent.length < IDENTICAL_FAILURE_LIMIT ||
 		recent.some((mark) => !died(mark) || mark.role !== role || mark.failure !== last.failure || mark.sawUpTo < request)

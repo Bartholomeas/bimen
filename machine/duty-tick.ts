@@ -185,10 +185,12 @@ async function inboxItemOf({ watch, program }: Tick, { repository, issue, commen
 
 type InboxItem = NonNullable<Awaited<ReturnType<typeof inboxItemOf>>>;
 
-function runLimitReason({ writer, mostRunsForOneIssue }: Tick, question: Question, item: InboxItem) {
+function limitReason({ writer, mostRunsForOneIssue }: Tick, question: Question, item: InboxItem) {
 	const reason = "Only the owner can continue after the run limit is reached.";
-	if (item.budget?.kind === "total-runs") {
-		return reason;
+	if (item.budget) {
+		return item.budget.kind === "total-runs"
+			? reason
+			: "Only the owner can continue after the review limit is reached.";
 	}
 	if ((item.attemptsOnRecord ?? 0) < mostRunsForOneIssue) {
 		return undefined;
@@ -211,9 +213,9 @@ function reasonForTheOwner(tick: Tick, question: Question, item: InboxItem, befo
 	if (item.kind === "merge-by-hand") {
 		return "Only the owner merges by hand.";
 	}
-	const runLimit = runLimitReason(tick, question, item);
-	if (runLimit) {
-		return runLimit;
+	const limit = limitReason(tick, question, item);
+	if (limit) {
+		return limit;
 	}
 	if (before && before.attempts >= MOST_ATTEMPTS) {
 		return `The duty agent failed ${before.attempts} times. ${before.reason ?? "It ended without a decision."}`;
@@ -256,9 +258,9 @@ async function decide(tick: Tick, question: Question, item: InboxItem, before: D
 			record(tick, first, { state: "closed", reason });
 			return;
 		}
-		const runLimit = runLimitReason(tick, { ...question, comments, inputs }, still);
-		if (runLimit) {
-			record(tick, first, { state: "for-owner", reason: runLimit });
+		const limit = limitReason(tick, { ...question, comments, inputs }, still);
+		if (limit) {
+			record(tick, first, { state: "for-owner", reason: limit });
 			return;
 		}
 		const { body } = composed;

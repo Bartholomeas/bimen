@@ -188,7 +188,7 @@ You provide the agent as an executable at `~/.config/limen/duty-agent`. It gets 
 
 When the visual review rejected the commit of the question, `question.json` lists the targets and findings under `rejected`. The review does not read plain text, so `answer` is refused then, and `visual-exceptions` must list every rejected target. This needs the private record of the run that asked on this machine.
 
-`touches` lists `data-loss`, `production`, `security` or `money`. Anything in it leaves the question to you. So do a merge by hand, a question that cannot be verified, two failed attempts and a fifth question on one issue within a day. Once a request reaches its run limit, the duty agent leaves the question to you without starting a decision, even if the final run asks how to resolve a block.
+`touches` lists `data-loss`, `production`, `security` or `money`. Anything in it leaves the question to you. So do a merge by hand, a question that cannot be verified, two failed attempts and a fifth question on one issue within a day. Once a request reaches its run limit or review limit, the duty agent leaves the question to you without starting a decision, even if the final run asks how to resolve a block. Its answers to other questions start the next run but give no new runs or reviews.
 
 `bimen watch duty-status` lists the decisions with their reasons, those waiting for you first. The journal is `~/.local/share/limen/duty/journal.jsonl`. To answer one yourself or change a decision, use `bimen watch duty-answer <id> <text>`. It posts a new comment, so it can start another attempt.
 
@@ -993,7 +993,7 @@ Both shortcuts require a successful check run or commit status on the current he
 Limen sets `needs-owner` when:
 
 - a run ends blocked and names no prerequisite, or a builder finds nothing to do;
-- the request needs another run but has used its budget: 8 runs by default across all machines. Every run except `stopped` counts, including `continue` and a death before the first tool call. Your answer gives a fresh budget. While runs remain, a death delays the next attempt by 1, 3 and then 10 minutes, or not at all after another machine took over an expired lease;
+- the request needs another run but has used its budget: 8 runs by default across all machines. Every run except `stopped` counts, including `continue` and a death before the first tool call. Your answer gives a fresh budget, an answer of the duty agent does not. While runs remain, a death delays the next attempt by 1, 3 and then 10 minutes, or not at all after another machine took over an expired lease;
 - the issue has more than one `engine:` label;
 - the reviewer asked for changes more times than `mostReviewRounds`;
 - the pull request still conflicts with the base or has failed checks after a repair made no new commit or after the request used its run budget;
@@ -1003,7 +1003,7 @@ Limen sets `needs-owner` when:
 - a [prerequisite](#an-issue-that-needs-another-one-first) of the issue cannot be met as it stands;
 - the project text of the repository cannot be built.
 
-The comment next to the label gives the reason. It mentions the person who asked. Your next comment on the issue is the answer, unless it starts with a mention of somebody: code removes the label and starts a run with your answer. You can also remove the label by hand. A label that you remove by hand gives no new budget of runs: a comment does. Only a comment of a person with write access counts. An agent that writes with your login counts as you.
+The comment next to the label gives the reason. It mentions the person who asked. Your next comment on the issue is the answer, unless it starts with a mention of somebody: code removes the label and starts a run with your answer. You can also remove the label by hand. A label that you remove by hand gives no new budget of runs: a comment does. Only a comment of a person with write access counts. An agent that writes with your login counts as you, except that a comment signed by the duty agent gives no new budget.
 
 ## Safety model
 

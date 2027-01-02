@@ -160,6 +160,30 @@ test("older rejections explain the next escalation without changing the reset or
 	}
 });
 
+test("an answer of the duty agent resets neither the change requests nor the reviews of a request", () => {
+	const answer: Input = { id: "duty", kind: "answer", at: 9 };
+	const inputs = (input: Input) => [request, changes(6), changes(8), input, changes(10)];
+	const builders = [run(1, "builder", "ready", 5)];
+	assert.deepEqual(decided(issue({ inputs: inputs(answer), runs: builders })), [
+		{ kind: "claim-and-start", issue: 7, attempt: 2 },
+	]);
+	const [rejected] = decided(issue({ inputs: inputs({ ...answer, byTheDutyAgent: true }), runs: builders }));
+	assert.ok(rejected?.kind === "ask-owner");
+	assert.deepEqual(rejected.budget, { kind: "change-requests", count: 3, limit: 2 });
+
+	const runs = [
+		run(1, "builder", "ready", 5),
+		run(2, "reviewer", "approve", 5),
+		run(3, "reviewer", "approve", 5),
+		run(4, "builder", "ready", 9),
+		run(5, "reviewer", "approve", 9),
+	];
+	assert.deepEqual(decided(issue({ inputs: [request, answer], runs })), [reviewerStart(6)]);
+	const [reviewed] = decided(issue({ inputs: [request, { ...answer, byTheDutyAgent: true }], runs }));
+	assert.ok(reviewed?.kind === "ask-owner");
+	assert.deepEqual(reviewed.budget, { kind: "reviewer-verdicts", count: 3, limit: 3 });
+});
+
 test("one ceiling for each kind of run: a reviewer run counts against the runs of a request, with a verdict or after a death, so two rounds are five runs; a reviewer run that a person stopped does not count; and two deaths in a row start the next reviewer run after their backoff and ask nobody", () => {
 	const healthy = [
 		run(1, "builder", "ready", 5),

@@ -125,6 +125,7 @@ export type Input = {
 	readonly kind: InputKind;
 	readonly at: number;
 	readonly byTheReviewer?: boolean;
+	readonly byTheDutyAgent?: true;
 	readonly asksForARun?: true;
 };
 export type RunMark = MarkLine & { readonly attempt: number };

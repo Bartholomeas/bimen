@@ -21,6 +21,8 @@ export function withoutTheDutySignature(body: string): string {
 		: text;
 }
 
+export const isSignedByTheDutyAgent = (body: string) => withoutTheDutySignature(body) !== body.trim();
+
 const holdsTheLine = (body: string, wanted: string) => body.split("\n").some((line) => line.trim() === wanted);
 
 export const asksTheOwner = (body: string) => holdsTheLine(body, LINE_OF_A_QUESTION_TO_THE_OWNER);

@@ -81,6 +81,50 @@ for (const question of ["published run limit", "blocked final run"] as const) {
 	});
 }
 
+for (const kind of ["change-requests", "reviewer-verdicts"] as const) {
+	test(`the duty agent leaves an exhausted review limit to the owner: ${kind}`, async () => {
+		const world = dutyWorld();
+		world.say("person", "@limen Build the page.");
+		const sawUpTo = Date.parse("2026-12-14T12:00:00Z");
+		for (const attempt of [1, 2, 3]) {
+			world.minute();
+			world.say(
+				"builder[bot]",
+				endedMarkLine({
+					run: `ink-7-reviewer-${attempt}`,
+					role: "reviewer",
+					machine: "studio",
+					state: "ended",
+					outcome: "request-changes",
+					sawUpTo,
+					lastSeen: sawUpTo + attempt,
+					endedAt: sawUpTo + attempt,
+				}),
+			);
+		}
+		world.minute();
+		const id = world.say(
+			"builder[bot]",
+			[
+				"Continue?",
+				LINE_OF_A_QUESTION_TO_THE_OWNER,
+				questionLimitLine({ kind, count: 3, limit: kind === "change-requests" ? 2 : 3 }),
+				originLine({ run: "loop", machine: "studio", sandbox: "test", role: "builder", model: "fake" }),
+			].join("\n"),
+		);
+		world.decides(() => answerOf("Go on."));
+		assert.equal((await world.tick()).code, 0);
+		const [decision] = (await world.status()).decisions;
+		assert.equal(decision.state, "for-owner");
+		assert.match(decision.reason, /review limit/);
+		assert.deepEqual(world.posts, []);
+		assert.equal(world.asked.length, 0);
+		assert.equal((await world.bimen("duty-answer", String(id), "Try once more.")).code, 0);
+		await world.tick();
+		assert.deepEqual(world.posts, ["Try once more."]);
+	});
+}
+
 for (const freshRequest of [false, true]) {
 	const input = freshRequest ? "a new request" : "a prior reply";
 	test(`duty checks the watch's budget at a later hold with ${input}`, async () => {

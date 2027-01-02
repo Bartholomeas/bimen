@@ -2,7 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import { ROLE_WHEN_NONE_IS_NAMED } from "../extension/roles.ts";
 import { type Exec, succeeded } from "../host/exec.ts";
 import type { Input, IssueView, QuestionBudget } from "../loop/world.ts";
-import { answersTheOwner, newestQuestionAsksToMergeByHand, newestQuestionBudget } from "./answers.ts";
+import {
+	answersTheOwner,
+	isSignedByTheDutyAgent,
+	newestQuestionAsksToMergeByHand,
+	newestQuestionBudget,
+} from "./answers.ts";
 import {
 	type Fields,
 	fieldsOf,
@@ -91,7 +96,8 @@ export function commentInputs(gh: Exec, repository: string, comments: readonly C
 		if (kind) {
 			const answer = isAnAnswer(comment);
 			const asksForARun = kind === "request" ? ({ asksForARun: true } as const) : {};
-			inputs.push({ id, kind: answer ? "answer" : kind, at: comment.at, ...asksForARun });
+			const byTheDutyAgent = isSignedByTheDutyAgent(comment.body) ? ({ byTheDutyAgent: true } as const) : {};
+			inputs.push({ id, kind: answer ? "answer" : kind, at: comment.at, ...asksForARun, ...byTheDutyAgent });
 			texts.push({ id, author: comment.login, at: comment.at, body: comment.body, ...(answer ? { answer } : {}) });
 		}
 	}

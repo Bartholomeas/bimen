@@ -10,6 +10,7 @@ import {
 	mergeByHandComment,
 	newestQuestionAsksToMergeByHand,
 	newestQuestionBudget,
+	signedByTheDutyAgent,
 } from "../github/answers.ts";
 import { lockReference } from "../github/claim.ts";
 import type { CommentOnGitHub } from "../github/comments.ts";
@@ -157,6 +158,29 @@ test("identical startup errors stop retries but a changed failure or conflict pa
 		const changed = failedStarts(t, messages);
 		assert.deepEqual(changed.studio().actions, [{ kind: "claim-and-start", issue: 40, attempt: 4 }]);
 	}
+});
+
+test("an answer of the duty agent retries a repeated failure but leaves a used budget to the owner", (t) => {
+	const failure = "private startup diagnostic";
+	const answer = signedByTheDutyAgent("Try again.");
+	const repeated = failedStarts(t, [failure, failure, failure]);
+	repeated.studio();
+	repeated.github.addComment(40, answer, { user: PERSON, created_at: at(31) });
+	const input = repeated.read().view.inputs.at(-1);
+	assert.deepEqual([input?.kind, input?.byTheDutyAgent], ["answer", true]);
+	assert.deepEqual(repeated.studio().actions, [
+		{ kind: "owner-answered", issue: 40 },
+		{ kind: "claim-and-start", issue: 40, attempt: 4 },
+	]);
+
+	const { github, read, questions, studio } = requestWithDeaths(t);
+	studio();
+	assert.equal(questions().length, 1);
+	github.addComment(40, answer, { user: PERSON, created_at: at(31) });
+	assert.ok(!studio().actions.some(({ kind }) => kind === "claim-and-start"));
+	github.addComment(40, "Try again.", { user: PERSON, created_at: at(32) });
+	assert.equal(read().view.inputs.at(-1)?.byTheDutyAgent, undefined);
+	assert.ok(studio().actions.some(({ kind }) => kind === "claim-and-start"));
 });
 
 test("a new run before the owner lock is acquired cancels a stale repeated failure question", (t) => {
