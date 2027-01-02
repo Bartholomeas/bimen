@@ -93,27 +93,29 @@ function uniqueEnd(host: Writer, read: Issue, previous: MarkOnGitHub) {
 	return { mark, comment, origin, line };
 }
 
+export function publishedBuilderEnd(host: Writer, read: Issue, written: MarkOnGitHub) {
+	const { mark, commentId } = written;
+	if (!publishedBuilder(written) || !canonicalRun(host, read.issue.number, mark, read.marks.length + 1)) {
+		return undefined;
+	}
+	const end = uniqueEnd(host, read, written);
+	return end && { mark, commentId, at: end.comment.at };
+}
+
 export function latestPublishedBuilderEnd(host: Writer, read: Issue) {
 	const latest = read.marks.findLast(({ mark }) => isARoleOfAnIssue(mark.role));
-	if (!latest || !publishedBuilder(latest)) {
-		return undefined;
-	}
-	const { mark, commentId } = latest;
-	if (!canonicalRun(host, read.issue.number, mark, read.marks.length + 1)) {
-		return undefined;
-	}
-	const end = uniqueEnd(host, read, latest);
+	const end = latest && publishedBuilderEnd(host, read, latest);
 	if (!end) {
 		return undefined;
 	}
 	for (const comment of read.comments) {
 		const origin = comment.isBot && originByTheWriter(comment, host.markAuthor);
 		const named = origin && parseRunId(origin.run);
-		if (named && isARoleOfAnIssue(named.role) && named.attempt > mark.attempt) {
+		if (named && isARoleOfAnIssue(named.role) && named.attempt > end.mark.attempt) {
 			return undefined;
 		}
 	}
-	return { mark, commentId, at: end.comment.at };
+	return end;
 }
 
 function handoffOf(host: Writer, read: Issue, previous: MarkOnGitHub) {

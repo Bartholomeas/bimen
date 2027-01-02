@@ -54,7 +54,7 @@ export function prepareVisualReview(
 		"# Visual acceptance",
 		...(accepted
 			? [
-					`The owner accepted the appearance of ${accepted} only. Preserve that revision unless work is required. Do not make an empty commit. Run normal checks. Only a new revision needs new captures.`,
+					`The owner accepted the appearance of ${accepted}. It holds at finish while HEAD is that commit or differs from it only in *.test.* and *.spec.* JavaScript or TypeScript files. Preserve that appearance unless work is required. Do not make an empty commit. Run normal checks. Any other difference needs new captures.`,
 				]
 			: []),
 		...(exceptions

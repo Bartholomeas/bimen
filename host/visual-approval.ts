@@ -2,10 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inPrivateRecord } from "../extension/record.ts";
 import { VISUAL_DECISION, type VisualPlan, visualDecision } from "../extension/visual-plan.ts";
-import { asksTheOwner, withoutTheDutySignature } from "../github/answers.ts";
-import { sameName } from "../github/names.ts";
+import { answersTheQuestion, newestQuestionToTheOwner, withoutTheDutySignature } from "../github/answers.ts";
 import type { IssueRead } from "../github/read.ts";
-import { latestPublishedBuilderEnd } from "./previous-handoff.ts";
+import { publishedBuilderEnd } from "./previous-handoff.ts";
 import { runFolderName, runFolderOf } from "./run-folder.ts";
 import type { Host } from "./tick-state.ts";
 
@@ -52,38 +51,40 @@ export function visualExceptions(
 export function visualApprovals(
 	host: Parameters<typeof acceptedVisualHead>[0],
 	read: Parameters<typeof acceptedVisualHead>[1],
-	head: string,
 	plan: VisualPlan,
 ): Pick<VisualPlan, "accepted" | "exceptions" | "rejected"> {
 	const approved = visualExceptions(read, plan.targets);
-	const accepted = acceptedVisualHead(host, read, head, { ...plan, ...approved });
+	const accepted = acceptedVisualHead(host, read, { ...plan, ...approved });
 	return { ...approved, ...(accepted && { accepted }) };
 }
 
+const DECISION = /^(?:Accept|Iterate) visual\b/i;
+
 export function acceptedVisualHead(
 	host: Pick<Host, "repository" | "markAuthor" | "runsRoot">,
-	read: Pick<IssueRead, "comments" | "marks" | "texts"> & { issue: { number: number } },
-	head: string,
+	read: Pick<IssueRead, "comments" | "marks"> & {
+		issue: { number: number };
+		readonly texts: { has(name: string): boolean };
+	},
 	plan: VisualPlan,
 ): string | undefined {
-	const end = latestPublishedBuilderEnd(host, read);
-	if (
-		!end ||
-		end.commentId !== read.marks.at(-1)?.commentId ||
-		end.mark.outcome !== "blocked" ||
-		end.mark.commit !== head
-	) {
+	const trusted = read.comments.filter((comment) => read.texts.has(`comment-${comment.id}`));
+	const decided = trusted.findLast((comment) => DECISION.test(comment.body.trim()));
+	if (!decided) {
 		return;
 	}
-	const question = read.comments.findLast((c) => sameName(c.login, host.markAuthor) && asksTheOwner(c.body));
-	if (question?.id !== end.commentId) {
+	const before = read.comments.filter((comment) => comment.at < decided.at);
+	const question = newestQuestionToTheOwner(before, host.markAuthor);
+	const mark = question && read.marks.find(({ commentId }) => commentId === question.id);
+	const end = mark && publishedBuilderEnd(host, read, mark);
+	const head = end?.mark.commit;
+	if (!question || !head || end.mark.outcome !== "blocked") {
 		return;
 	}
-	const answer = read.comments.findLast((c) => c.at > end.at && read.texts.has(`comment-${c.id}`));
-	if (!answer || !read.texts.get(`comment-${answer.id}`)?.answer) {
+	if (trusted.findLast(answersTheQuestion(read.comments, host.markAuthor, question)) !== decided) {
 		return;
 	}
-	if (withoutTheDutySignature(answer.body) !== `Accept visual ${head}`) {
+	if (withoutTheDutySignature(decided.body) !== `Accept visual ${head}`) {
 		return;
 	}
 	const folder = runFolderOf(host.runsRoot, runFolderName(host.repository, end.mark.run));

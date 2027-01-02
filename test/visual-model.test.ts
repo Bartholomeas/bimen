@@ -168,18 +168,17 @@ test("only an authorized answer to the recorded visual question accepts this exa
 		replies(question, [`Accept visual ${base}`]),
 		{ ...read, issue: { number: 45 } },
 	]) {
-		assert.equal(acceptedVisualHead(host, other, head, plan), undefined);
+		assert.equal(acceptedVisualHead(host, other, plan), undefined);
 	}
-	assert.equal(acceptedVisualHead(host, read, head, { ...plan, targets: ["changed.png"] }), undefined);
-	assert.equal(acceptedVisualHead(host, read, base, plan), undefined);
+	assert.equal(acceptedVisualHead(host, read, { ...plan, targets: ["changed.png"] }), undefined);
 	const exceptions = [{ target: "target.png", difference: "Wider gap" }];
 	const changedSince = replies(question, ["Visual exceptions\n- target.png: Wider gap", accept]);
-	assert.deepEqual(visualApprovals(host, changedSince, head, plan), { exceptions });
+	assert.deepEqual(visualApprovals(host, changedSince, plan), { exceptions });
 	const rejectedSince = replies(question, ["Visual exceptions\n- unknown.png: Wider gap", accept]);
-	assert.equal(visualApprovals(host, rejectedSince, head, plan).accepted, undefined);
+	assert.equal(visualApprovals(host, rejectedSince, plan).accepted, undefined);
 	const resume = (name: string, reply = read) => {
 		const record = openRunRecord(join(host.runsRoot, name));
-		prepareVisualReview(record, "builder", enabled, ticket, base, (p) => visualApprovals(host, reply, head, p));
+		prepareVisualReview(record, "builder", enabled, ticket, base, (p) => visualApprovals(host, reply, p));
 		return runOnRealFilesAndGit({ code, recordDir: record.dir });
 	};
 	const accepted = resume("accepted");
@@ -218,11 +217,11 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 	const body = `${ticket}\nVisual reference: other.png`;
 	prepareVisualReview(record, "builder", enabled, body, base, (plan) => {
 		const ask = LINE_OF_A_QUESTION_TO_THE_OWNER;
-		const approval = visualApprovals(host, replies(ask, [reply, "Resume review"]), head, plan);
+		const approval = visualApprovals(host, replies(ask, [reply, "Resume review"]), plan);
 		assert.deepEqual(approval, { exceptions: [{ target: "target.png", difference: exception }] });
-		assert.deepEqual(visualApprovals(host, replies(ask, [reply]), base, plan), approval);
+		assert.deepEqual(visualApprovals(host, replies(ask, [reply]), plan), approval);
 		const replacement = replies(ask, [reply, `${command}\n- other.png: Shorter title`]);
-		assert.deepEqual(visualApprovals(host, replacement, head, plan), {
+		assert.deepEqual(visualApprovals(host, replacement, plan), {
 			exceptions: [{ target: "other.png", difference: "Shorter title" }],
 		});
 		for (const read of [
@@ -230,7 +229,7 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 			replies(ask, [reply, command]),
 			replies(ask, [`${command} look fine to me`]),
 		]) {
-			assert.deepEqual(visualApprovals(host, read, head, plan), {});
+			assert.deepEqual(visualApprovals(host, read, plan), {});
 		}
 		for (const [bad, reason] of [
 			[`${command}\n- unknown.png: Not assigned`, /^line 2 .*not assigned/],
@@ -240,7 +239,7 @@ test("issue-wide exceptions survive new commits and still reject a difference on
 			[`${command} ${head}\n- target.png: ${exception}`, /without a commit/],
 			[`${command} ${head}`, /without a commit/],
 		] as const) {
-			const { rejected, ...rest } = visualApprovals(host, replies(ask, [reply, bad]), head, plan);
+			const { rejected, ...rest } = visualApprovals(host, replies(ask, [reply, bad]), plan);
 			assert.deepEqual(rest, {});
 			assert.match(rejected ?? "", reason);
 		}
@@ -298,7 +297,7 @@ test("a rejected exception list asks the owner at the first visual difference", 
 	const { base, code, commit, host, record } = visualTask();
 	const head = commit(1);
 	const bad = replies(LINE_OF_A_QUESTION_TO_THE_OWNER, ["Visual exceptions\n- unknown.png: Not assigned"]);
-	prepareVisualReview(record, "builder", enabled, ticket, base, (plan) => visualApprovals(host, bad, head, plan));
+	prepareVisualReview(record, "builder", enabled, ticket, base, (plan) => visualApprovals(host, bad, plan));
 	const run = runOnRealFilesAndGit({ code, recordDir: record.dir });
 	provider(() => message('["changes","private observation"]'));
 	await run.reflect(handoff);
@@ -314,7 +313,7 @@ test("a rejected exception list asks the owner at the first visual difference", 
 	assert.doesNotMatch(text, /private observation|three corrections/);
 	const plan = { base, targets: ["target.png"] };
 	const answer = replies(publishedQuestion(saved, head, base), [`Accept visual ${head}`]);
-	assert.equal(acceptedVisualHead(host, answer, head, { ...plan, ...visualApprovals(host, bad, head, plan) }), head);
+	assert.equal(acceptedVisualHead(host, answer, { ...plan, ...visualApprovals(host, bad, plan) }), head);
 });
 
 test("a passing provider preserves ready and identifies the reviewed revision and scope", async () => {

@@ -41,6 +41,18 @@ export function answersTheOwner(comments: readonly CommentOnGitHub[], writer: st
 	if (questions.length === 0) {
 		return () => false;
 	}
+	return answersTo(questions, byTheWriter);
+}
+
+export function answersTheQuestion(comments: readonly CommentOnGitHub[], writer: string, question: CommentOnGitHub) {
+	const byTheWriter = comments.filter((comment) => sameName(comment.login, writer));
+	const isAnAnswer = answersTo([question], byTheWriter);
+	const laterQuestions = byTheWriter.filter((comment) => comment.at > question.at && asksTheOwner(comment.body));
+	const askedAgainAt = Math.min(Number.POSITIVE_INFINITY, ...laterQuestions.map((comment) => comment.at));
+	return (comment: CommentOnGitHub) => isAnAnswer(comment) && comment.at <= askedAgainAt;
+}
+
+function answersTo(questions: readonly CommentOnGitHub[], byTheWriter: readonly CommentOnGitHub[]) {
 	const askedAt = Math.max(...questions.map((comment) => comment.at));
 	const runThatAsked = questions.flatMap((comment) => originOfDocument(comment.body)?.run ?? []);
 	const sawOfTheRunsThatEndedAfterIt = byTheWriter.flatMap((comment) => {

@@ -41,6 +41,28 @@ function git(root: string, ...args: string[]) {
 	});
 }
 
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+function acceptanceAt(root: string, accepted: string | undefined, head: string): string | undefined {
+	if (!accepted) {
+		return undefined;
+	}
+	try {
+		const compare = ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none"];
+		const changed = git(root, ...compare, accepted, head)
+			.toString()
+			.split("\0")
+			.filter(Boolean);
+		if (!changed.every((path) => TEST_FILE.test(path))) {
+			return undefined;
+		}
+	} catch {
+		return undefined;
+	}
+	const since = head === accepted ? "" : ` Only test files differ at ${head}.`;
+	return `The owner accepted the appearance of ${accepted}.${since} Normal code review still applies.`;
+}
+
 async function referenceImage(root: string, base: string, target: string, dir: string) {
 	const source = referenceSource(target);
 	if (source === "original") {
@@ -150,7 +172,7 @@ function changes(review: Review, attempts: Map<string, Decision>, head: string, 
 				? `Can you post the whole corrected list as a new comment? Your latest \`Visual exceptions\` comment was not applied: ${plan.rejected}.`
 				: "Is this close enough to your design after three corrections?",
 			`Open \`record/visual-report.html\` in the worker's private run folder. Its name starts with \`${basename(dirname(record.dir)).split("+")[0]}+\` followed by the run ID from the footer.`,
-			`Reply with \`Accept visual ${head}\` to accept only this appearance, or \`Iterate visual\` with optional feedback to try again. Normal code review still applies.`,
+			`Reply with \`Accept visual ${head}\` to accept only this appearance, also after changes to test files only, or \`Iterate visual\` with optional feedback to try again. Normal code review still applies.`,
 		].join("\n\n"),
 	};
 }
@@ -195,8 +217,9 @@ export function visualReviewFor(record: RunRecord, checkout: string | undefined,
 		let findings: string[] | Decision;
 		try {
 			head = current();
-			if (head === review.plan.accepted) {
-				return approved(head, `The owner accepted the appearance of ${head} only. Normal code review still applies.`);
+			const acceptance = acceptanceAt(root, review.plan.accepted, head);
+			if (acceptance) {
+				return approved(head, acceptance);
 			}
 			const prior = attempts.get(head);
 			if (prior) {

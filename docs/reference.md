@@ -581,7 +581,7 @@ One wrong line rejects the whole list, and so does a commit after `Visual except
 
 Otherwise, after the initial rejection and three rejected corrections on distinct commits, `needs-owner` points to `record/visual-report.html` under the named run. Open it on the worker. Keep the adjacent images private. The record stays for one day after the run ends, then it can [expire](#what-can-actually-expire). The report is there from the first rejection, so you can also answer a builder that stopped earlier with its own question. Reply on the issue using an account authorized to answer:
 
-- `Accept visual <full commit>` as the entire reply, or with only the line that names the duty agent after it, accepts only that appearance for the same targets and exceptions. It also holds when the base branch has moved since. The next builder needs the original machine's record. A different commit requires fresh evidence.
+- `Accept visual <full commit>` as the entire reply, or with only the line that names the duty agent after it, accepts only that appearance for the same targets and exceptions. It also holds when the base branch has moved since. It keeps holding in later runs, and on later commits while only `*.test.*` and `*.spec.*` JavaScript or TypeScript files differ from the accepted commit. Any other difference requires fresh evidence. A later `Iterate visual` ends it. Each builder run needs the original machine's record when it starts.
 - `Iterate visual` with optional feedback starts another builder run with a fresh correction budget. Other replies do not grant approval.
 
 Neither answer approves code or authorizes a merge.

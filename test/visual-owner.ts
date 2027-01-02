@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { LINE_OF_A_QUESTION_TO_THE_OWNER } from "../github/answers.ts";
+import { withOrigin } from "../github/documents.ts";
 import type { Handoff } from "../github/handoff.ts";
 import { planPublication } from "../github/publication.ts";
 import { commentInputs } from "../github/read.ts";
-import { marksIn } from "../github/run-mark.ts";
+import { endedMarkLine, marksIn } from "../github/run-mark.ts";
 import { loadTemplates } from "../github/templates.ts";
 
 export const repository = "octo/alpha";
@@ -40,11 +41,24 @@ export function publishedBlock(result: Handoff, commit: string, base: string) {
 	return step.body;
 }
 
-export function replies(question: string, answers: string[], permission = "write") {
-	const comments = [
-		{ id: 1, body: question, at: 4, login: markAuthor, isBot: true },
-		...answers.map((body, i) => ({ id: i + 2, body, at: 5 + i, login: "person", isBot: false })),
-	];
+export function laterEnd(attempt: number, outcome: string, sawUpTo: number, commit: string) {
+	const run = `alpha-44-builder-${attempt}`;
+	const { role, machine } = origin;
+	const ended = { state: "ended", outcome, sawUpTo, lastSeen: sawUpTo, endedAt: sawUpTo, commit } as const;
+	const asks = outcome === "blocked" ? [LINE_OF_A_QUESTION_TO_THE_OWNER] : [];
+	return withOrigin(["Report", ...asks, endedMarkLine({ run, role, machine, ...ended })], { ...origin, run });
+}
+
+export const replies = (question: string, answers: string[], permission = "write") =>
+	thread([{ bot: question }, ...answers.map((owner) => ({ owner }))], permission);
+
+export function thread(written: ({ bot: string } | { owner: string })[], permission = "write") {
+	const comments = written.map((comment, i) => {
+		const at = { id: i + 1, at: 4 + i };
+		return "bot" in comment
+			? { ...at, body: comment.bot, login: markAuthor, isBot: true }
+			: { ...at, body: comment.owner, login: "person", isBot: false };
+	});
 	const { texts } = commentInputs(
 		() => ({ status: 0, stdout: JSON.stringify({ permission }), stderr: "" }),
 		repository,

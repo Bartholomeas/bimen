@@ -170,7 +170,7 @@ function startInFolder(
 	};
 	const guidesThatLimit = guidesThatLimitTheRun(host, mark.role, fixedPrompt);
 	const visual = prepareVisualReview(record, mark.role, fixedPrompt.text, read.issue.body, workspace.base, (plan) =>
-		visualApprovals(host, read, workspace.head, plan),
+		visualApprovals(host, read, plan),
 	);
 	const environment = { sandbox, granted, guidesThatLimit };
 	record.replaceWhole(TASK_FILE, taskForRun(tick, claimed, workspace, details, environment, folder.code) + visual);
