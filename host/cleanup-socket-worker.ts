@@ -44,13 +44,22 @@ if (old) {
 	unlinkSync(path);
 }
 
+const REFUSAL_MS = 5_000;
+
 let serial = 0;
 let scope = handshake.scope;
 let active: { id: number; reply: (reply: CleanupReply) => void; socket: Socket } | undefined;
 const server = createServer((socket) => {
 	socket.on("error", () => socket.destroy());
 	if (active) {
-		socket.end(`${JSON.stringify({ error: "cleanup-request-in-progress" })}\n`, () => socket.destroy());
+		const limit = setTimeout(() => socket.destroy(), REFUSAL_MS);
+		socket.once("close", () => clearTimeout(limit));
+		socket.setEncoding("utf8");
+		socket.on("data", (text: string) => {
+			if (text.endsWith("\n")) {
+				socket.end(`${JSON.stringify({ error: "cleanup-request-in-progress" })}\n`, () => socket.destroy());
+			}
+		});
 		return;
 	}
 	const id = ++serial;

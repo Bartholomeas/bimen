@@ -246,7 +246,9 @@ test(
 			const result = requestWatchCleanup(handshake, request);
 			await fixture.woken(1);
 			assert.equal(control.operatorPending(), true);
-			await assert.rejects(requestWatchCleanup(handshake, request), /cleanup-request-in-progress/);
+			for (let attempt = 0; attempt < 50; attempt += 1) {
+				await assert.rejects(requestWatchCleanup(handshake, request), /cleanup-request-in-progress/);
+			}
 			assert.equal(control.tick(scope, "first"), true);
 			await fixture.woken(2);
 			assert.equal(control.tick(scope, "second"), true);
